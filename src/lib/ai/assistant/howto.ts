@@ -123,7 +123,7 @@ Ask me *"meetings this week"* or *"overdue review meetings"* any time.`,
     match: /\b(insurance|policy|policies|premium)\b/i,
     body: `**Insurance**
 
-- Add and track policies in [Insurance Policies](/dashboard/insurance) — insurer, plan, premium, sum assured and the next premium due date.
+- Add and track policies in [Life Insurance](/dashboard/insurance/life) or [General Insurance](/dashboard/insurance/general) — insurer, plan, premium, sum assured / insured and the next premium due date.
 - Claims live in [Insurance Claims](/dashboard/insurance-claims).
 - Because due dates are tracked, you can ask me *"renewals due in 30 days"* and I'll list them.`,
   },

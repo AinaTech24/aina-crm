@@ -24,6 +24,7 @@ import { eachPeriod, installmentOf } from "@/lib/insurance/premium";
 import { RecordProvenance } from "@/components/common/RecordProvenance";
 import { cellText, policyDetailLines, policyDetailTables } from "@/lib/insurance/extra-fields";
 import { insuranceExtraFieldsOn } from "@/lib/insurance/extra-fields-server";
+import { registerHref, SEGMENT_LABEL, segmentOfType, withSegment } from "@/lib/insurance/segment";
 
 const TYPE_LABEL: Record<string, string> = {
   term: "Term Life",
@@ -98,6 +99,7 @@ export default async function InsuranceDetailPage({
   let familyLink = false;
   try { requireFamilyView(session); familyLink = true; } catch { /* no access to the Families pages: show the name only */ }
   const familyName = fam ? (fam.name || (fam.head ? `${fam.head} Family` : "Family")) : null;
+  const side = segmentOfType(p.policyType);
   const dueSoon =
     p.status === "active" &&
     p.nextPremiumDueDate &&
@@ -107,13 +109,13 @@ export default async function InsuranceDetailPage({
     <div className="space-y-6 max-w-5xl">
       <div className="flex items-center justify-between flex-wrap">
         <Link
-          href="/dashboard/insurance"
+          href={registerHref(side)}
           className="text-sm text-muted-foreground hover:underline hover:text-foreground flex items-center gap-1 transition-colors"
         >
-          <ChevronLeft className="size-4" /> Back to policies
+          <ChevronLeft className="size-4" /> Back to {SEGMENT_LABEL[side]}
         </Link>
         <Link
-          href={`/dashboard/insurance/new?edit=${p.id}`}
+          href={withSegment(`/dashboard/insurance/new?edit=${p.id}`, side)}
           className="btn-secondary text-xs flex items-center gap-1.5 px-3 py-1.5"
         >
           <Pencil className="size-3.5" /> Edit Policy
@@ -178,7 +180,7 @@ export default async function InsuranceDetailPage({
       <div className="grid grid-cols-4 gap-3">
         <Tile
           icon={IndianRupee}
-          label="Sum assured"
+          label={side === "life" ? "Sum assured" : "Sum insured"}
           value={p.sumAssured ? formatINR(Number(p.sumAssured)) : "—"}
           accent="cyan"
         />
@@ -243,7 +245,7 @@ export default async function InsuranceDetailPage({
             label="Premium frequency"
             value={String(p.premiumFrequency).replace(/_/g, " ")}
           />
-          <KV label="Maturity" value={p.maturityDate ? formatDate(p.maturityDate) : "—"} />
+          <KV label={side === "life" ? "Maturity" : "Expiry"} value={p.maturityDate ? formatDate(p.maturityDate) : "—"} />
           <KV
             label="Last premium"
             value={p.lastPremiumDate ? formatDate(p.lastPremiumDate) : "—"}

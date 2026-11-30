@@ -957,6 +957,35 @@ and stores `annualFrom(amount, frequency)`; editing shows it back per payment
 "Annual premium" and read back as 2,500 an installment. The policy page and the
 register show the per-payment figure under the annual one.
 
+## Life Insurance and General Insurance (2026-11-30)
+
+The Insurance module is split in two, for **every firm** (the owner's decision;
+it was first asked for one firm). `lib/insurance/segment.ts` (pure) and its SQL
+twin `segment-sql.ts` are the only definition — never list the life types again.
+
+- **A side is not a column**: it follows `policy_type`. Life = term, ulip,
+  endowment, money_back, life_other. General = every other value, health,
+  critical illness and unknown types included, so the two add up to the register.
+  It is NOT the Personal / Commercial Lines split of `book.ts` (dashboards).
+- **Sidebar**: Life Insurance (`/dashboard/insurance/life`) and General
+  Insurance (`/dashboard/insurance/general`) replace the one Insurance item (and
+  "Insurance Policies" in the `insuranceFolder`). Both keep the access key
+  `/dashboard/insurance` — no grant, package list or Module Control changed.
+  `replaces` + `expandReplaced` (`lib/nav/insurance-items.ts`) swap them into a
+  saved sidebar or pin where Insurance was.
+- **Shared pages take `?segment=`**: renewals, claims (and scorecard), protection
+  gap (life gap / health gap), commission, import, the claim form, exports. No
+  segment = both. `/dashboard/insurance` stays the combined register, which the
+  dashboards' drill-downs open, so their counts still match. A new insurance link
+  inside a side keeps it with `withSegment`.
+- **Claims** follow the linked policy; a claim with no linked policy is General.
+  **Commission entries** follow the policy they name (link, else policy number),
+  else `meta.segment` (the page they were recorded from), else General.
+- **The policy form** shows one side's types, with a switch at the top; Life
+  says "Maturity date", General "Expiry date". A document of the other side asks
+  before switching.
+- Dashboards, reports and the client page are unchanged (both sides).
+
 ## Policy upload → auto-fill (2026-11-05)
 
 `POST /api/insurance/extract` reads a policy PDF / photo (`lib/insurance/extract/`:

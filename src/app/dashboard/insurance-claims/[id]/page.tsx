@@ -24,6 +24,7 @@ import { claimTatDays, claimAgeDays, OPEN_CLAIM_STATUSES } from "@/lib/insurance
 import { ClaimDocuments } from "@/components/insurance/ClaimDocuments";
 import { claimDetailLines } from "@/lib/insurance/extra-fields";
 import { insuranceExtraFieldsOn } from "@/lib/insurance/extra-fields-server";
+import { segmentOfType, withSegment } from "@/lib/insurance/segment";
 
 export const dynamic = "force-dynamic";
 
@@ -75,6 +76,8 @@ export default async function ClaimDetailPage({ params }: { params: Promise<{ id
   if (!data) notFound();
   const { c, inv, policy, rmName } = data;
   const meta = STATUS_META[c.claimStatus] ?? STATUS_META.empty;
+  // By the linked policy's type; a claim with no linked policy is General.
+  const side = segmentOfType(policy?.policyType);
   // The firm's extra claim fields (insuranceExtraFields): claim no., hospital, diagnosis…
   const extraLines = (await insuranceExtraFieldsOn(session.tenantId, session.roles))
     ? claimDetailLines(c.details as Record<string, unknown>)
@@ -131,13 +134,13 @@ export default async function ClaimDetailPage({ params }: { params: Promise<{ id
     <div className="space-y-6 max-w-5xl">
       <div className="flex items-center justify-between flex-wrap gap-2">
         <Link
-          href="/dashboard/insurance-claims"
+          href={withSegment("/dashboard/insurance-claims", side)}
           className="text-sm text-muted-foreground hover:underline hover:text-foreground flex items-center gap-1 transition-colors"
         >
           <ChevronLeft className="size-4" /> Back to claims
         </Link>
         <Link
-          href={`/dashboard/insurance-claims/new?edit=${c.id}`}
+          href={withSegment(`/dashboard/insurance-claims/new?edit=${c.id}`, side)}
           className="btn-secondary text-xs flex items-center gap-1.5 px-3 py-1.5"
         >
           <Pencil className="size-3.5" /> Edit claim
@@ -273,7 +276,7 @@ export default async function ClaimDetailPage({ params }: { params: Promise<{ id
             <User className="size-4 text-brand-cyan-deep shrink-0 mt-0.5" />
             <div className="flex-1">
               <div className="font-semibold">
-                <Link href={`/dashboard/insurance/${policy.id}`} className="hover:underline">
+                <Link href={withSegment(`/dashboard/insurance/${policy.id}`, side)} className="hover:underline">
                   {policy.planName}
                 </Link>
               </div>

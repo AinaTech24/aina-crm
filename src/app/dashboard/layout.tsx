@@ -56,6 +56,8 @@ import {
   Truck,
   FileText,
   CalendarClock,
+  HeartPulse,
+  Umbrella,
 } from "lucide-react";
 import { eq, sql } from "drizzle-orm";
 import { withTenant } from "@/db/client";
@@ -93,6 +95,7 @@ import { overdueTaskSql } from "@/lib/metrics/tasks";
 import { formatDate } from "@/lib/format";
 import { INSURANCE_FOLDER_FLAG } from "@/lib/nav/insurance-folder";
 import { worksOnSql } from "@/lib/tasks/collaborators-sql";
+import { INSURANCE_NAV_KEY } from "@/lib/nav/insurance-items";
 
 export const dynamic = "force-dynamic";
 
@@ -117,6 +120,9 @@ type NavItem = {
   /** The group this item used to sit in: a saved sidebar that still has it
    *  there moves it to its new group once (CustomizableNav reconcile). */
   movedFrom?: string;
+  /** The item this one took over from: a saved sidebar or pin that holds it
+   *  shows this one in its place (CustomizableNav expandReplaced). */
+  replaces?: string;
 };
 
 type NavSection = { title: string; items: NavItem[] };
@@ -200,8 +206,11 @@ const NAV: NavSection[] = [
         roles: ["owner", "rm", "branch_head", "back_office", "ops", "compliance"] },
       { href: "/dashboard/proposals", label: "Proposals", icon: FileSignature, module: "proposals",
         roles: ["owner", "rm", "branch_head", "back_office", "ops", "compliance"] },
-      // Claims / Renewals / Protection-gap / Commission are tabs inside this module.
-      { href: "/dashboard/insurance", label: "Insurance", icon: Shield, module: "insurance",
+      // Life and General Insurance. Claims / Renewals / Protection-gap /
+      // Commission are tabs inside each. Both keep the one Insurance grant.
+      { href: "/dashboard/insurance/life", accessKey: INSURANCE_NAV_KEY, replaces: INSURANCE_NAV_KEY, label: "Life Insurance", icon: HeartPulse, module: "insurance",
+        roles: ["owner", "rm", "branch_head", "back_office", "ops", "compliance"] },
+      { href: "/dashboard/insurance/general", accessKey: INSURANCE_NAV_KEY, replaces: INSURANCE_NAV_KEY, label: "General Insurance", icon: Umbrella, module: "insurance",
         roles: ["owner", "rm", "branch_head", "back_office", "ops", "compliance"] },
     ],
   },
@@ -308,7 +317,8 @@ const INSURANCE_ROLES = ["owner", "rm", "branch_head", "back_office", "ops", "co
 const INSURANCE_FOLDER: NavSection = {
   title: "Insurance",
   items: [
-    { href: "/dashboard/insurance", label: "Insurance Policies", icon: Shield, module: "insurance", roles: INSURANCE_ROLES, movedFrom: "Planning Tools" },
+    { href: "/dashboard/insurance/life", accessKey: INSURANCE_NAV_KEY, replaces: INSURANCE_NAV_KEY, label: "Life Insurance", icon: HeartPulse, module: "insurance", roles: INSURANCE_ROLES, movedFrom: "Planning Tools" },
+    { href: "/dashboard/insurance/general", accessKey: INSURANCE_NAV_KEY, replaces: INSURANCE_NAV_KEY, label: "General Insurance", icon: Umbrella, module: "insurance", roles: INSURANCE_ROLES, movedFrom: "Planning Tools" },
     { href: "/dashboard/insurance/renewals", label: "Insurance Renewals", icon: CalendarClock, module: "insurance", roles: INSURANCE_ROLES },
     { href: "/dashboard/insurance-claims", label: "Insurance Claims", icon: FileText, module: "insurance", roles: INSURANCE_ROLES },
     { href: "/dashboard/insurance/protection-gap", label: "Protection-Gap Radar", icon: ShieldAlert, module: "insurance", roles: INSURANCE_ROLES },
@@ -316,11 +326,11 @@ const INSURANCE_FOLDER: NavSection = {
   ],
 };
 
-/** NAV with the Insurance folder in place of the single Insurance item. */
+/** NAV with the Insurance folder in place of the two items under Planning Tools. */
 function navWithInsuranceFolder(nav: NavSection[]): NavSection[] {
   const out: NavSection[] = [];
   for (const section of nav) {
-    out.push({ ...section, items: section.items.filter((i) => i.href !== "/dashboard/insurance") });
+    out.push({ ...section, items: section.items.filter((i) => i.accessKey !== INSURANCE_NAV_KEY) });
     if (section.title === "Business") out.push(INSURANCE_FOLDER);
   }
   return out;
@@ -657,6 +667,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
       badge: navBadges[item.href] > 0 ? navBadges[item.href] : undefined,
       beta: !!item.beta || moduleControls[item.accessKey ?? item.href] === "beta",
       ...(item.movedFrom ? { movedFrom: item.movedFrom } : {}),
+      ...(item.replaces ? { replaces: item.replaces } : {}),
     }))
   );
   // The palette searches the menu plus the pages that left it.

@@ -17,7 +17,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   Pencil, Check, Plus, Search, GripVertical, X, RotateCcw, Circle, ChevronDown, ChevronUp, Star,
   // ── nav module icons (rendered here by name; see ICONS map) ──
@@ -32,12 +32,13 @@ import {
   FileCheck, UserCheck, ClipboardList, Newspaper, Stamp, BellRing, Package, FolderOpen,
   LineChart, Scissors, Shuffle, Building2, TrendingDown, Network, IndianRupee,
   LifeBuoy, MessageSquareWarning, Zap, GraduationCap,
-  CopyCheck, Settings, Trash2, Landmark, Crosshair, DoorOpen, Truck,
+  CopyCheck, Settings, Trash2, Landmark, Crosshair, DoorOpen, Truck, HeartPulse, Umbrella,
   // ── group heading icons (GROUP_ICON) ──
   House, SquareCheckBig, Contact, Compass, BriefcaseBusiness, Lightbulb, UsersRound, Building, Database, Folder,
   type LucideIcon,
 } from "lucide-react";
 import { confirmDialog } from "@/components/ui/ConfirmProvider";
+import { expandReplaced, insuranceSideItem } from "@/lib/nav/insurance-items";
 
 /**
  * Name → component map for every icon the sidebar nav uses. The server passes a
@@ -57,7 +58,7 @@ const ICON_LIST: LucideIcon[] = [
   FileCheck, UserCheck, ClipboardList, Newspaper, Stamp, BellRing, Package, FolderOpen,
   LineChart, Scissors, Shuffle, Building2, TrendingDown, Network, IndianRupee,
   LifeBuoy, MessageSquareWarning, Zap, GraduationCap,
-  CopyCheck, Settings, Trash2, Landmark, Crosshair, DoorOpen, Truck,
+  CopyCheck, Settings, Trash2, Landmark, Crosshair, DoorOpen, Truck, HeartPulse, Umbrella,
 ];
 
 /* Keyed by each icon's lucide `displayName` (the canonical name) — which is
@@ -89,6 +90,9 @@ export type NavItemData = {
    *  reset every firm's sidebar). Moved once: after that the saved layout has
    *  it in its new group and the user may move it freely. */
   movedFrom?: string;
+  /** The item this one took over from. A saved layout or pin that holds that
+   *  item shows this one in its place (Life and General for Insurance). */
+  replaces?: string;
 };
 
 type Group = { id: string; title: string; items: string[] /* hrefs */ };
@@ -167,7 +171,7 @@ function reconcile(saved: SavedLayout | null, items: NavItemData[]): Group[] {
   const groups: Group[] = saved.groups.map((g) => ({
     id: g.id,
     title: RENAMED_GROUPS[g.title ?? ""] ?? g.title ?? "",
-    items: (g.items || []).filter((h) => {
+    items: expandReplaced(g.items || [], items).filter((h) => {
       const moved = available.get(h)?.movedFrom;
       if (moved && moved === (RENAMED_GROUPS[g.title ?? ""] ?? g.title)) return false; // re-homed below
       if (available.has(h) && !seen.has(h)) {
@@ -235,6 +239,7 @@ export function CustomizableNav({
   storageKey: string;
 }) {
   const pathname = usePathname() ?? "";
+  const segment = useSearchParams()?.get("segment");
   const router = useRouter();
   const itemMap = useMemo(() => new Map(items.map((i) => [i.href, i])), [items]);
 
@@ -336,7 +341,7 @@ export function CustomizableNav({
   useEffect(() => {
     try {
       const raw = localStorage.getItem(pinKey);
-      if (raw) setPinned((JSON.parse(raw) as string[]).slice(0, MAX_PINNED));
+      if (raw) setPinned(expandReplaced(JSON.parse(raw) as string[], items).slice(0, MAX_PINNED));
     } catch {
       /* ignore */
     }
@@ -370,7 +375,12 @@ export function CustomizableNav({
   // Most-specific match wins: a link is active only if NO other nav item has a
   // longer href that also matches. Fixes "/dashboard/sips" (SIP Tracker) lighting
   // up on "/dashboard/sips/at-risk" (SIP At-Risk).
+  // A page both Insurance sides share belongs to the side in its address,
+  // unless the menu has an item of its own for that page (the Insurance folder).
+  const sideItem = insuranceSideItem(pathname, segment);
+  const sideOnly = !!sideItem && !items.some((i) => i.href !== sideItem && matchesPath(i.href));
   const isActive = (href: string) => {
+    if (sideOnly) return href === sideItem;
     if (!matchesPath(href)) return false;
     return !items.some((i) => i.href !== href && i.href.length > href.length && matchesPath(i.href));
   };
