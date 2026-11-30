@@ -21,7 +21,7 @@ import { textList } from "@/lib/metrics";
 import { OPPORTUNITY_PRODUCTS, productLabel, type OpportunityPipeline } from "./products";
 import { stageName } from "./stages";
 
-import { BOARD_COLUMNS, OPEN_COLUMNS, columnOf, type BoardColumnKey } from "./board-columns";
+import { BOARD_COLUMNS, OPEN_COLUMNS, columnOf, columnsFor, type BoardColumnKey } from "./board-columns";
 export { BOARD_COLUMNS, columnOf, type BoardColumnKey };
 
 export type BoardRow = {
@@ -236,9 +236,9 @@ export async function loadBoardKpis(tx: any, session: SessionUser): Promise<Boar
 }
 
 /** The columns a board shows: the open ones, plus Won / Lost when closed rows are in view. */
-export function boardColumns(status: string | undefined) {
+export function boardColumns(status: string | undefined, insuranceJourneys = false) {
   if (status === "won") return BOARD_COLUMNS.filter((c) => c.key === "won");
   if (status === "lost") return BOARD_COLUMNS.filter((c) => c.key === "lost");
-  if (status === "all") return [...BOARD_COLUMNS];
-  return [...OPEN_COLUMNS];
+  if (status === "all") return columnsFor(BOARD_COLUMNS, insuranceJourneys);
+  return columnsFor(OPEN_COLUMNS, insuranceJourneys);
 }
