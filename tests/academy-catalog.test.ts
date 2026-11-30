@@ -24,6 +24,8 @@ describe("AINA Academy catalog", () => {
           expect(q.answer, `${at}: ${q.q}`).toBeLessThan(q.options.length);
           expect(q.why.length, at).toBeGreaterThan(10);
         }
+        expect(l.simple?.story, `${at} needs "In simple words"`).toBeTruthy();
+        expect(l.simple!.words.length, at).toBeGreaterThan(0);
         if (l.openIn) expect(l.openIn.href, at).toMatch(/^\/dashboard(\/|$)/);
       }
     }

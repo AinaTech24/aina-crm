@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { AlertTriangle, ArrowRight, BookOpen, ChevronLeft, Clock, ExternalLink, Lightbulb, ListOrdered, MessageCircleQuestion, Target } from "lucide-react";
+import { AlertTriangle, ArrowRight, BookOpen, ChevronLeft, Clock, ExternalLink, Lightbulb, ListOrdered, MessageCircleQuestion, Sparkles, Target } from "lucide-react";
 import { PageHeaderCard } from "@/components/layout/PageHeaderCard";
 import { buttonClass } from "@/components/ui/button-class";
 import { withTenant } from "@/db/client";
@@ -37,6 +37,28 @@ export default async function AcademyLessonPage({ params }: { params: Promise<{ 
       </PageHeaderCard>
 
       <LessonVideo lessonKey={key} title={lesson.title} video={lesson.video ?? null} startAt={progress?.videoPosition ?? 0} />
+
+      {lesson.simple && (
+        <section className="card-surface space-y-4 border-primary/25 bg-primary/5 p-5 sm:p-6">
+          <h2 className="section-title flex items-center gap-2">
+            <Sparkles className="size-4 text-primary" /> In simple words
+          </h2>
+          <p className="text-base leading-relaxed"><Rich text={lesson.simple.story} /></p>
+          {lesson.simple.words.length > 0 && (
+            <div className="space-y-2">
+              <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Words to know</div>
+              <dl className="grid gap-2 sm:grid-cols-2">
+                {lesson.simple.words.map((w) => (
+                  <div key={w.term} className="rounded-lg bg-card p-3 text-sm">
+                    <dt className="font-semibold text-primary">{w.term}</dt>
+                    <dd className="mt-0.5 text-muted-foreground">{w.meaning}</dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+          )}
+        </section>
+      )}
 
       <article className="card-surface space-y-7 p-5 sm:p-6 text-sm leading-relaxed">
         <GuideSection title="What it is" icon={<BookOpen className="size-4 text-primary" />}>

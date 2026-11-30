@@ -10,6 +10,7 @@
 import type { Lesson, QuizQuestion, Track } from "./types";
 import { START_HERE } from "./content/start-here";
 import { RUN_YOUR_BUSINESS } from "./content/run-your-business";
+import { SIMPLE } from "./content/simple";
 
 const soon = (t: Omit<Track, "lessons"> & { upcoming: string[] }): Track => ({ ...t, lessons: [] });
 
@@ -54,6 +55,9 @@ export const TRACKS: Track[] = [
 ];
 
 export const lessonKey = (track: Track, lesson: Lesson) => `${track.key}.${lesson.slug}`;
+
+// Every lesson opens with its plain-language picture and glossary.
+for (const t of TRACKS) for (const l of t.lessons) l.simple ??= SIMPLE[lessonKey(t, l)];
 
 export function getTrack(key: string): Track | undefined {
   return TRACKS.find((t) => t.key === key);
