@@ -751,10 +751,12 @@ export const businessLineCatalog: SubjectCatalog = {
     // old Mutual Fund module (MFT-OLD-…), another Zoho module, or the CRM.
     { key: "entry_source", label: "Recorded in", type: "string", sql: "(SELECT CASE WHEN e.notes ~ '^Zoho MFT-OLD-' THEN 'Zoho Mutual Fund (old module)' WHEN e.notes ~ '^Zoho MFT[0-9]' THEN 'Zoho MF Transaction' WHEN e.notes ~ '^Zoho ' THEN 'Zoho (other module)' ELSE 'CRM' END FROM business_entries e WHERE e.id = bl.entry_id)", ops: COMMON_STRING_OPS },
     { key: "amount", label: "Amount (₹)", type: "currency", sql: "bl.amount", ops: COMMON_NUMBER_OPS },
-    // We Care plants a tree for every ₹10,000 of a single fresh SIP (2026-11-19):
-    // each SIP on its own, never added together; not top-ups, Daily SIPs,
-    // stops or rejected lines (a rejected line is txn_type other).
-    { key: "trees", label: "Trees (1 per ₹10,000 SIP)", type: "number", sql: "(CASE WHEN bl.txn_type = 'sip' AND COALESCE(bl.type_label, '') !~* 'daily' THEN FLOOR(bl.amount / 10000)::int ELSE 0 END)", ops: COMMON_NUMBER_OPS },
+    // We Care plants ONE tree per MF Transaction that carries a SIP of ₹10,000
+    // or more that was not rejected (2026-11-30, matching Zoho's "Trees"
+    // report: unique MF Transactions, SIP Amount ≥ 10,000, Status not
+    // Rejected). Only the entry's first such line counts 1, so summing the
+    // field over lines gives the number of transactions.
+    { key: "trees", label: "Trees (1 per MF Transaction with a SIP of ₹10,000+)", type: "number", sql: "(CASE WHEN bl.id = (SELECT l2.id FROM business_entry_lines l2 WHERE l2.entry_id = bl.entry_id AND l2.txn_type = 'sip' AND l2.amount >= 10000 AND COALESCE(l2.type_label, '') NOT LIKE '%(rejected)' ORDER BY l2.sort_order, l2.id LIMIT 1) THEN 1 ELSE 0 END)", ops: COMMON_NUMBER_OPS },
     { key: "client_pan", label: "Client PAN", type: "string", sql: "(SELECT i.pan FROM business_entries e JOIN investors i ON i.id = e.investor_id WHERE e.id = bl.entry_id)", ops: COMMON_STRING_OPS },
     { key: "client_phone", label: "Client phone", type: "string", sql: "(SELECT i.phone FROM business_entries e JOIN investors i ON i.id = e.investor_id WHERE e.id = bl.entry_id)", ops: COMMON_STRING_OPS },
     { key: "client_email", label: "Client email", type: "string", sql: "(SELECT i.email FROM business_entries e JOIN investors i ON i.id = e.investor_id WHERE e.id = bl.entry_id)", ops: COMMON_STRING_OPS },
