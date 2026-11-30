@@ -2056,6 +2056,9 @@ the public site's links. The static `/kb/*.jpg` files stay unauthenticated. Its 
   "find it in the menu" shot per module). A shipped guide is updated by a later migration only while nobody has edited
   it (`updated_at = created_at`). To add or change a shipped guide: edit its data file, add the JPEG, regenerate with
   `scripts/gen-kb-guides-migration.ts` into a NEW migration number (migrations are append-only) — or just edit it in the admin.
+  Name the changed slugs (`… gen-kb-guides-migration.ts guide-a guide-b`) to ship only those, as UPDATEs of unedited
+  guides that create nothing (migration 0305, the insurance guides — their screenshots still show the single
+  Insurance menu from before the Life / General split).
   `tests/kb-help-centre.test.ts` checks every shot is placed, its file exists and internal links resolve.
 - The sidebar ("Articles in this folder", "You may like to read") comes from
   `loadArticleContext` in `lib/kb/help.ts`; the landing header and footer link
