@@ -13,6 +13,7 @@ export const RUN_YOUR_BUSINESS: Track = {
       slug: "six-numbers",
       title: "The six numbers of an MFD practice",
       minutes: 5,
+      video: { version: 1, seconds: 73 },
       hook: "AUM, SIP book, net business, net SIP, active clients, trail — and how each one feeds the next.",
       what:
         "Six numbers describe a mutual fund distribution practice: **AUM** (what clients hold through you), the **SIP book** (monthly money that comes in on its own), **net business** (purchases minus redemptions), **net SIP** (SIPs added minus stopped), **active clients**, and **trail income** (what the AMCs pay you each year on AUM).",
@@ -55,6 +56,7 @@ export const RUN_YOUR_BUSINESS: Track = {
       slug: "aum-vs-net-business",
       title: "AUM vs net business: market vs effort",
       minutes: 4,
+      video: { version: 1, seconds: 55 },
       hook: "Pay and praise people for the money they moved, not for what the market did.",
       what:
         "AUM is a **balance** — it moves with the market every day. Net business is **flow** — purchases and SIP instalments minus redemptions in a period. The CRM labels balances \"Balance today\" so nobody reads them as sales.",
@@ -95,6 +97,7 @@ export const RUN_YOUR_BUSINESS: Track = {
       slug: "sip-book",
       title: "The SIP book: your recurring revenue",
       minutes: 4,
+      video: { version: 1, seconds: 60 },
       hook: "A stopped SIP is not one lost month — it is years of lost trail.",
       what:
         "The SIP book is the total monthly value of all active SIPs of live clients (quarterly and other frequencies converted to a monthly figure). It has three movements: **SIPs added, SIPs stopped, and SIPs rejected** (a debit that failed).",
@@ -135,6 +138,7 @@ export const RUN_YOUR_BUSINESS: Track = {
       slug: "sip-rejections",
       title: "SIP rejections and at-risk SIPs",
       minutes: 4,
+      video: { version: 1, seconds: 63 },
       hook: "A bounced SIP left alone becomes a stopped SIP. Act within 48 hours.",
       what:
         "A rejection is a SIP debit that failed — insufficient funds, a mandate problem, a closed account. **At risk** SIPs are those showing warning signs (repeated rejections, a mandate ending, a tenure closing). Both come from the registrar files.",
@@ -177,6 +181,7 @@ export const RUN_YOUR_BUSINESS: Track = {
       slug: "concentration",
       title: "Client concentration",
       minutes: 3,
+      video: { version: 1, seconds: 61 },
       hook: "If ten clients are 40% of your AUM, one unhappy family is a bad year.",
       what:
         "Concentration is how much of your AUM sits with your biggest clients and families. The **Top clients** card on the Owner Dashboard shows them; the client book and client mix show how the rest is spread.",
@@ -217,6 +222,7 @@ export const RUN_YOUR_BUSINESS: Track = {
       slug: "retention",
       title: "Retention and churn signals",
       minutes: 4,
+      video: { version: 1, seconds: 56 },
       hook: "Clients rarely leave without warning. The signals are already in the CRM.",
       what:
         "Churn is a client leaving — full redemption, SIPs stopped, money moved elsewhere. The signals come first: **stopped or bouncing SIPs, partial redemptions, no contact for months, complaints, an RM change**. The Churn-risk Radar in Reports brings them together.",
@@ -257,6 +263,7 @@ export const RUN_YOUR_BUSINESS: Track = {
       slug: "lead-funnel",
       title: "The lead funnel",
       minutes: 4,
+      video: { version: 1, seconds: 56 },
       hook: "Where your prospects stall, and which sources actually turn into clients.",
       what:
         "Every prospect moves through the Leads board's stages, from a new enquiry to a meeting, a proposal and finally Won (converted to a client) or Lost. The **Lead funnel** and **Lead sources** cards show how many reach each stage and where they came from.",
@@ -297,6 +304,7 @@ export const RUN_YOUR_BUSINESS: Track = {
       slug: "team-performance",
       title: "Team performance: targets, incentives and work",
       minutes: 5,
+      video: { version: 1, seconds: 57 },
       hook: "Coach with facts — booked business, confirmed business and the work behind both.",
       what:
         "Each RM has targets (set in Settings → Targets) measured against **booked business**. Incentives are paid on business the **registrar confirmed**. The Team card, Team Scorecard and each RM's dashboard also show the work: overdue tasks, meetings, reviews done.",
@@ -338,6 +346,7 @@ export const RUN_YOUR_BUSINESS: Track = {
       slug: "revenue-and-costs",
       title: "Revenue and costs",
       minutes: 4,
+      video: { version: 1, seconds: 52 },
       hook: "Know what the practice earns, what it spends, and what each crore of AUM costs to serve.",
       what:
         "Revenue is mainly **trail and upfront brokerage** from AMCs, plus insurance commission and other products. Costs are mostly **people** (salaries, incentives), then office and technology. **Brokerage Reconciliation** checks what the AMCs paid; **Practice Finances** holds the firm's own income and expenses.",
@@ -379,6 +388,7 @@ export const RUN_YOUR_BUSINESS: Track = {
       slug: "compliance-health",
       title: "Compliance health",
       minutes: 5,
+      video: { version: 1, seconds: 65 },
       hook: "Your ARN is the business. Compliance gaps are how you lose it.",
       what:
         "Compliance for an MFD covers **valid ARN and EUINs**, client **KYC**, **nominations**, suitability (a risk profile before advice), **complaints handled on time**, and records kept for audit (AMFI due-diligence, SEBI). The Owner Dashboard shows **Compliance gaps**, **Expiries** and **Complaints**; DDQ readiness scores the firm.",
@@ -421,6 +431,7 @@ export const RUN_YOUR_BUSINESS: Track = {
       slug: "review-ritual",
       title: "Your weekly and monthly review ritual",
       minutes: 4,
+      video: { version: 1, seconds: 53 },
       hook: "Twenty minutes on Monday and an hour at month-end keep the whole practice on course.",
       what:
         "A fixed routine for reading the numbers: a **weekly** look at what needs action, a **monthly** look at business and the team, and a **yearly** look at strategy. The dashboards are built for exactly this order.",
