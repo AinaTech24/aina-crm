@@ -52,7 +52,12 @@ export type BusinessImportResult = {
   unchanged: number;
   /** With refreshExisting: changed MFTs left alone (edited or cancelled in the CRM). */
   keptAsIs: Array<{ mft: string; reason: string }>;
+  /** With associateAsRm: each Zoho associate, its MFTs in the file, and the CRM user it maps to (null = no such user). */
+  associates: Array<{ associate: string; entries: number; user: { id: string; name: string } | null }>;
 };
+
+/** An associate's name as typed in Zoho, matched to a user: "Dixita Patel(Bhopabhai)" → "Dixita Patel". */
+const associateKeys = (name: string) => [ownerKey(name), ownerKey(name.replace(/\(.*?\)/g, " ").trim())];
 
 class Rollback extends Error {
   constructor(public result: BusinessImportResult) {
@@ -63,7 +68,14 @@ class Rollback extends Error {
 export async function importZohoBusiness(
   actor: ImportActor,
   sheets: { parent: Record<string, unknown>[]; sip: Record<string, unknown>[]; purchase: Record<string, unknown>[] },
-  opts: { dryRun: boolean; unmatchedOwnersToMe: boolean; refreshExisting?: boolean; tx?: Tx }
+  opts: {
+    dryRun: boolean;
+    unmatchedOwnersToMe: boolean;
+    refreshExisting?: boolean;
+    /** Book an MFT that has an Associate under that associate's CRM user, when one exists (We Care, 2026-11-30). */
+    associateAsRm?: boolean;
+    tx?: Tx;
+  }
 ): Promise<BusinessImportResult> {
   const plan = planBusiness(sheets.parent, sheets.sip, sheets.purchase);
 
@@ -84,6 +96,7 @@ export async function importZohoBusiness(
       refreshed: 0,
       unchanged: 0,
       keptAsIs: [],
+      associates: [],
     };
     const skipped = new Map<string, number>();
     const skip = (reason: string) => skipped.set(reason, (skipped.get(reason) ?? 0) + 1);
@@ -107,6 +120,25 @@ export async function importZohoBusiness(
         return { owner, entries, user: u ? { id: u.id, name: u.name } : null };
       })
       .sort((a, b) => b.entries - a.entries);
+    // Associates → users (only with associateAsRm).
+    const associateUser = (name: string) => {
+      if (!opts.associateAsRm || !name) return undefined;
+      for (const k of associateKeys(name)) {
+        const u = userByKey.get(k);
+        if (u) return u;
+      }
+      return undefined;
+    };
+    if (opts.associateAsRm) {
+      const ac = new Map<string, number>();
+      for (const e of plan.entries) if (e.associate) ac.set(e.associate, (ac.get(e.associate) ?? 0) + 1);
+      result.associates = [...ac.entries()]
+        .map(([associate, entries]) => {
+          const u = associateUser(associate);
+          return { associate, entries, user: u ? { id: u.id, name: u.name } : null };
+        })
+        .sort((a, b) => b.entries - a.entries);
+    }
     const unmatched = result.owners.filter((o) => o.owner && !o.user);
     if (unmatched.length && !opts.dryRun && !opts.unmatchedOwnersToMe) {
       throw new ZohoFileError(`Create these users first (or choose to take their entries yourself): ${unmatched.map((o) => o.owner).join(", ")}.`);
@@ -147,7 +179,7 @@ export async function importZohoBusiness(
           refreshSeen.add(k);
           const c = e.clientZohoId ? matcher.resolve(e.clientZohoId) : undefined;
           const o = e.ownerText ? userByKey.get(ownerKey(e.ownerText)) : undefined;
-          toRefresh.push({ planned: e, existing: ex, client: c ? { id: c.id } : null, ownerId: o?.id ?? null });
+          toRefresh.push({ planned: e, existing: ex, client: c ? { id: c.id } : null, ownerId: associateUser(e.associate)?.id ?? o?.id ?? null });
         } else {
           skip("Already imported");
         }
@@ -162,7 +194,7 @@ export async function importZohoBusiness(
         unlinkedSeen.add(e.mft);
       }
       const owner = e.ownerText ? userByKey.get(ownerKey(e.ownerText)) : undefined;
-      const rmId = owner?.id ?? (e.ownerText ? actor.userId : client?.rm_id ?? actor.userId);
+      const rmId = associateUser(e.associate)?.id ?? owner?.id ?? (e.ownerText ? actor.userId : client?.rm_id ?? actor.userId);
 
       const inputs: LineInputT[] = e.lines.map((l) => ({
         schemeName: l.schemeName,

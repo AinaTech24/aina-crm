@@ -535,8 +535,9 @@ function BusinessStep() {
   const [done, setDone] = useState<BusinessImportResult | null>(null);
   const [toMe, setToMe] = useState(false);
   const [refresh, setRefresh] = useState(false);
+  const [assocRm, setAssocRm] = useState(false);
 
-  async function send(f: File, dryRun: boolean, refreshExisting = refresh) {
+  async function send(f: File, dryRun: boolean, refreshExisting = refresh, associateAsRm = assocRm) {
     setBusy(dryRun ? "preview" : "import");
     setErr(null);
     try {
@@ -545,6 +546,7 @@ function BusinessStep() {
       fd.append("dryRun", dryRun ? "1" : "0");
       fd.append("unmatchedToMe", toMe ? "1" : "0");
       fd.append("refreshExisting", refreshExisting ? "1" : "0");
+      fd.append("associateAsRm", associateAsRm ? "1" : "0");
       const res = await fetch("/api/imports/zoho/business", { method: "POST", body: fd });
       const j = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -620,6 +622,18 @@ function BusinessStep() {
               />
               Also update transactions already imported that changed in Zoho
             </label>
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={assocRm}
+                disabled={!!busy}
+                onChange={(e) => {
+                  setAssocRm(e.target.checked);
+                  if (file) void send(file, true, refresh, e.target.checked);
+                }}
+              />
+              Book an associate&apos;s transactions under the associate&apos;s user
+            </label>
           </div>
         )}
         {err && <div className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">{err}</div>}
@@ -671,6 +685,9 @@ function BusinessStep() {
                   </table>
                 </div>
               </details>
+            )}
+            {(r.associates ?? []).length > 0 && (
+              <PeopleTable rows={r.associates.map((a) => ({ owner: `Associate: ${a.associate}`, count: a.entries, user: a.user }))} unit="Entries" />
             )}
             {(r.keptAsIs ?? []).length > 0 && (
               <details className="text-sm">
