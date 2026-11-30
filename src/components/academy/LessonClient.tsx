@@ -104,9 +104,8 @@ export function LessonVideo({
         playsInline
         className="aspect-video w-full rounded-xl border border-border bg-foreground"
         aria-label={title}
-      >
-        <track kind="captions" src={`${src}?captions=1`} srcLang="hi" label="Captions" default />
-      </video>
+        /* Captions are burned into the video, as in the pilot the firm approved. */
+      />
       <div className="flex items-center justify-end gap-1">
         <span className="mr-1 text-xs text-muted-foreground">Speed</span>
         <div className="dash-seg">

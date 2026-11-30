@@ -33,8 +33,8 @@ export type Lesson = {
   mistakes: { mistake: string; cost: string }[];
   openIn?: { href: string; label: string };
   quiz: QuizQuestion[];
-  /** "In simple words": an everyday picture and the words to know (content/simple.ts). */
-  simple?: { story: string; words: { term: string; meaning: string }[] };
+  /** Key terms the lesson uses, explained for a newcomer (content/key-terms.ts). */
+  terms?: { term: string; meaning: string }[];
   /** Set once the video is recorded and uploaded to academy/<key>/v<version>.mp4. */
   video?: { version: number; seconds: number };
 };
