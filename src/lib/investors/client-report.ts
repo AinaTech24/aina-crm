@@ -86,6 +86,8 @@ type Ctx = {
   valuations: Map<string, InvestorValuation>;
   /** The insurance section's status / type choice (null = every policy). */
   policyFilter: PolicyFilter | null;
+  /** A copy for the client / family: no health declarations. */
+  clientCopy: boolean;
 };
 
 /** The Member column, first in each table of a family report. */
@@ -135,6 +137,7 @@ async function makeCtx(
     nameOf: (id) => (id ? names.get(String(id)) ?? "" : "Family"),
     valuations,
     policyFilter: null,
+    clientCopy: false,
   };
 }
 
@@ -499,7 +502,7 @@ async function insuranceSection(c: Ctx, blocks: ReportBlock[]) {
         ["Lives covered", p.lives_covered ? String(p.lives_covered) : ""],
         ["Nominee", join(p.nominee_name, label(p.nominee_relation))],
         ["Riders", Array.isArray(p.riders) ? p.riders.map((r: unknown) => (typeof r === "string" ? r : txt((r as Row | null)?.name))).filter(Boolean).join(", ") : ""],
-        ...policyDetailLines(p.policy_type, det).map((l) => [plainLabel(l.label), asShown(l.label, l.value)] as [string, string]),
+        ...policyDetailLines(p.policy_type, det, { omitSensitive: c.clientCopy }).map((l) => [plainLabel(l.label), asShown(l.label, l.value)] as [string, string]),
         ["Lapse reason", txt(p.lapse_reason)],
         ["Remarks", txt(p.remarks)],
       ],
@@ -760,6 +763,7 @@ export async function buildClientReport(
   const i: Row = inv;
   const c = await makeCtx(tx, session, license, [{ id, inv: i, role: "" }], null, false, sections.includes("portfolio") || showFor(license).aum);
   c.policyFilter = opts.policyFilter ?? null;
+  c.clientCopy = opts.clientCopy;
   const { show } = c;
   const blocks: ReportBlock[] = [];
 
@@ -871,6 +875,7 @@ export async function buildFamilyReport(
   }
   const c = await makeCtx(tx, session, license, members, familyId, true, true);
   c.policyFilter = opts.policyFilter ?? null;
+  c.clientCopy = opts.clientCopy;
   const { show } = c;
   const t = await totals(c);
 

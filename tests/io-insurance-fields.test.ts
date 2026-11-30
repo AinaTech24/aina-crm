@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { mapIoClaim, mapIoPolicy } from "@/lib/imports/zoho/io/modules";
 import { mergeDetails, refillPolicy } from "@/lib/imports/zoho/io/run";
 import {
+  CLAIM_EXTRA_FIELDS,
   claimDetailLines,
   cleanClaimDetails,
   extraBlockFor,
@@ -122,7 +123,10 @@ describe("refill of policies already imported", () => {
 describe("extra fields — forms and pages", () => {
   it("each line has its block; the page lists filled values with option labels", () => {
     expect(extraBlockFor("motor")?.fields.map((f) => f.key)).toContain("paOwnerDriverPremium");
-    expect(extraBlockFor("health")).toBeNull();
+    // Life and health ask the proposer's profile and medical declaration (Zoho, 2026-11-30).
+    expect(extraBlockFor("health")?.fields.map((f) => f.key)).toEqual(expect.arrayContaining(["occupation", "diabetes", "illnessDescription"]));
+    expect(extraBlockFor("term")?.title).toBe(extraBlockFor("health")?.title);
+    expect(extraBlockFor("group_health")).toBeNull();
     const lines = policyDetailLines("marine", { transitMode: "road", paymentMode: "Online", empty: "" });
     expect(lines).toEqual(expect.arrayContaining([{ label: "Mode of transit", value: "Road", type: "select" }, { label: "Payment mode", value: "Online", type: undefined }]));
   });
@@ -131,5 +135,36 @@ describe("extra fields — forms and pages", () => {
     expect(cleanClaimDetails({ claimNo: " ", deductionAmount: "300", junk: 1 })).toEqual({ claimNo: " ", deductionAmount: 300 });
     expect(mergeClaimDetails({ zohoId: "1", claimNo: "A", hospitalName: "H" }, { claimNo: "B", hospitalName: "" })).toEqual({ zohoId: "1", claimNo: "B" });
     expect(claimDetailLines({ hospitalName: "H", zohoId: "1" })).toEqual([{ label: "Hospital / garage", value: "H", type: undefined }]);
+  });
+});
+
+describe("Zoho insurance layout — 2026-11-30 additions", () => {
+  it("motor add-ons are a multi-pick and show joined on the page", () => {
+    const f = extraBlockFor("motor")?.fields.find((x) => x.key === "addOns");
+    expect(f?.type).toBe("multi");
+    const lines = policyDetailLines("motor", { addOns: ["Zero Dep", "RTI"], vehicleType: "Four Wheeler" });
+    expect(lines.find((l) => l.label === "Add-ons")?.value).toBe("Zero Dep, RTI");
+    expect(lines.find((l) => l.label === "Vehicle type")?.value).toBe("Four Wheeler");
+  });
+  it("medical answers stay off a copy meant for the client", () => {
+    const d = { occupation: "Business", diabetes: "Yes" };
+    expect(policyDetailLines("health", d).map((l) => l.label)).toEqual(expect.arrayContaining(["Occupation", "Diabetes"]));
+    const copy = policyDetailLines("health", d, { omitSensitive: true }).map((l) => l.label);
+    expect(copy).toContain("Occupation");
+    expect(copy).not.toContain("Diabetes");
+  });
+  it("a Zoho claim brings job type, product, policy period, file received and the latest status", () => {
+    const c = mapIoClaim({
+      id: "1", Name: "C1", Job_Transaction_Type: "HPR Claims", Product_Name: "My Health Care", Sum_Insured: 20631,
+      Policy_Period_From_Date: "2026-04-20", Policy_Period_To_Date: "2027-04-19", Vehicle_No: "-",
+      File_Recieved_Date: "2026-10-15", Recent_Claim_Status: "CLAIM SETTLED", Last_Status_Date: "2026-10-21",
+    });
+    expect(c.details).toMatchObject({
+      job: "HPR Claims", productName: "My Health Care", sumInsured: 20631, policyFrom: "2026-04-20", policyTo: "2027-04-19",
+      fileReceivedOn: "2026-10-15", recentStatus: "CLAIM SETTLED", lastStatusOn: "2026-10-21",
+    });
+    expect(c.details).not.toHaveProperty("vehicleNo");
+    const keys = CLAIM_EXTRA_FIELDS.map((f) => f.key);
+    for (const k of Object.keys(c.details ?? {}).filter((k) => k !== "zohoId")) expect(keys).toContain(k);
   });
 });

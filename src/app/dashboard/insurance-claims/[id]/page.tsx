@@ -79,9 +79,12 @@ export default async function ClaimDetailPage({ params }: { params: Promise<{ id
   // By the linked policy's type; a claim with no linked policy is General.
   const side = segmentOfType(policy?.policyType);
   // The firm's extra claim fields (insuranceExtraFields): claim no., hospital, diagnosis…
-  const extraLines = (await insuranceExtraFieldsOn(session.tenantId, session.roles))
-    ? claimDetailLines(c.details as Record<string, unknown>)
-    : [];
+  const extraOn = await insuranceExtraFieldsOn(session.tenantId, session.roles);
+  const extraLines = extraOn ? claimDetailLines(c.details as Record<string, unknown>) : [];
+  // Zoho's "Difference Amount": what was claimed and not paid, once settled.
+  if (extraOn && Number(c.claimedAmount) > 0 && Number(c.settledAmount) > 0) {
+    extraLines.push({ label: "Difference (claimed − settled)", value: formatINR(Number(c.claimedAmount) - Number(c.settledAmount)) });
+  }
 
   const isOpen = OPEN.includes(c.claimStatus);
   const tat = claimTatDays(c.intimationDate, c.settlementDate);

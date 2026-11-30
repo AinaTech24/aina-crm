@@ -17,6 +17,9 @@ import { requireSession } from "@/lib/auth/session";
 import { requireInvestorView } from "@/lib/investors/access";
 import { canWorkOpportunities } from "@/lib/opportunities/access";
 import { BOARD_COLUMNS, boardColumns, loadBoardKpis, loadBoardRows, type BoardFilters } from "@/lib/opportunities/board";
+import { columnsFor } from "@/lib/opportunities/board-columns";
+import { INSURANCE_JOURNEYS_FLAG } from "@/lib/opportunities/stages";
+import { loadTenantLicense } from "@/lib/auth/license";
 import { OPPORTUNITY_PRODUCTS } from "@/lib/opportunities/products";
 import { PageHeaderCard } from "@/components/layout/PageHeaderCard";
 import { CompactFilterBar } from "@/components/common/CompactFilterBar";
@@ -34,6 +37,8 @@ const csv = (v?: string) => (v ?? "").split(",").map((x) => x.trim()).filter(Boo
 
 export default async function OpportunitiesPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const session = await requireSession();
+  // The firm's insurance journeys add their own board columns (lib/opportunities/stages.ts).
+  const insuranceJourneys = (await loadTenantLicense(session.tenantId, session.roles)).featureFlags?.[INSURANCE_JOURNEYS_FLAG] === true;
   requireInvestorView(session);
   const sp = await searchParams;
   const view = sp.view === "list" ? "list" : "board";
@@ -117,7 +122,7 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
                 },
                 {
                   type: "multi", key: "stage", label: "Step",
-                  options: BOARD_COLUMNS.filter((c) => c.key !== "won" && c.key !== "lost").map((c) => ({ value: c.key, label: c.label })),
+                  options: columnsFor(BOARD_COLUMNS, insuranceJourneys).filter((c) => c.key !== "won" && c.key !== "lost").map((c) => ({ value: c.key, label: c.label })),
                 },
                 { type: "multi", key: "product", label: "Product", options: OPPORTUNITY_PRODUCTS.map((p) => ({ value: p.key, label: p.label })) },
                 ...(data.owners.length
@@ -146,7 +151,7 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
           </div>
 
           {view === "board"
-            ? <OpportunityBoard columns={boardColumns(filters.status)} rows={rows} />
+            ? <OpportunityBoard columns={boardColumns(filters.status, insuranceJourneys)} rows={rows} />
             : <section className="card-surface p-2 sm:p-3"><OpportunitiesTable rows={rows} canDelete={canWork} /></section>}
           {rows.length >= 500 && (
             <p className="text-xs text-muted-foreground">Showing the first 500 — narrow the filters to see the rest.</p>

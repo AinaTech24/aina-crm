@@ -53,6 +53,18 @@ function ClaimForm() {
   const [extraOn, setExtraOn] = useState(false);
   const [extra, setExtra] = useState<Record<string, string>>({});
   const setX = (k: string, v: string) => setExtra((s) => ({ ...s, [k]: v }));
+  /** Team names for the "who did it" fields (intimated by, hospital visit by…). */
+  const [team, setTeam] = useState<string[]>([]);
+  useEffect(() => {
+    if (!extraOn) return;
+    fetch("/api/employees")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        const rows = Array.isArray(j?.rows) ? (j.rows as Array<{ name?: string; status?: string }>) : [];
+        setTeam([...new Set(rows.filter((x) => x.name && x.status !== "inactive").map((x) => String(x.name)))].sort());
+      })
+      .catch(() => {});
+  }, [extraOn]);
 
   useEffect(() => {
     fetch("/api/me").then((r) => (r.ok ? r.json() : null)).then((j) => setExtraOn(j?.license?.featureFlags?.[INSURANCE_EXTRA_FIELDS_FLAG] === true)).catch(() => { });
@@ -205,6 +217,16 @@ function ClaimForm() {
                 <Field label={f.label}>
                   {f.type === "date" ? (
                     <DateField value={extra[f.key] ?? ""} onChange={(e) => setX(f.key, e.target.value)} />
+                  ) : f.type === "select" ? (
+                    <SelectField value={extra[f.key] ?? ""} onChange={(e) => setX(f.key, e.target.value)}>
+                      <option value="">Select</option>
+                      {f.options?.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+                      {extra[f.key] && !f.options?.some(([k]) => k === extra[f.key]) && <option value={extra[f.key]}>{extra[f.key]}</option>}
+                    </SelectField>
+                  ) : f.type === "team" ? (
+                    <>
+                      <input value={extra[f.key] ?? ""} onChange={(e) => setX(f.key, e.target.value)} list="claim-team" placeholder="Pick or type a name" className="input-base" />
+                    </>
                   ) : (
                     <input type={f.type === "number" ? "number" : "text"} value={extra[f.key] ?? ""} onChange={(e) => setX(f.key, e.target.value)} className="input-base" />
                   )}
@@ -212,6 +234,11 @@ function ClaimForm() {
               </div>
             ))}
           </div>
+        )}
+        {extraOn && (
+          <datalist id="claim-team">
+            {team.map((n) => <option key={n} value={n} />)}
+          </datalist>
         )}
         <Field label="Comments">
           <textarea value={form.comments} onChange={(e) => set("comments", e.target.value)} rows={2} placeholder="Status notes, follow-up, settlement remarks…" className="input-base" />

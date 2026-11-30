@@ -17,13 +17,17 @@ export const INSURANCE_EXTRA_FIELDS_FLAG = "insuranceExtraFields";
 export type ExtraField = {
   key: string;
   label: string;
-  type?: "text" | "number" | "date" | "select";
+  /** "multi": several of `options`, stored as an array. "team": a person's
+   *  name, typed or picked from the firm's team (claims). */
+  type?: "text" | "number" | "date" | "select" | "multi" | "team";
   options?: [string, string][];
   placeholder?: string;
   /** Takes a whole row of the grid. */
   wide?: boolean;
   /** Bound to a policy COLUMN the form already holds, not to details. */
   formKey?: "livesCovered";
+  /** Health data: never printed on a copy meant for the client or family. */
+  sensitive?: boolean;
 };
 
 export type ExtraTable = {
@@ -35,6 +39,9 @@ export type ExtraTable = {
 export type ExtraBlock = { title: string; fields: ExtraField[]; tables?: ExtraTable[] };
 
 const money = (key: string, label: string): ExtraField => ({ key, label: `${label} (₹)`, type: "number" });
+/** A picklist whose stored value is the label itself (as Zoho keeps it). */
+const pick = (...labels: string[]): [string, string][] => labels.map((l) => [l, l]);
+const YES_NO = pick("Yes", "No");
 
 /** On every policy: what Zoho kept beside the total premium. */
 export const PAYMENT_BLOCK: ExtraBlock = {
@@ -49,12 +56,47 @@ export const PAYMENT_BLOCK: ExtraBlock = {
 const MOTOR: ExtraBlock = {
   title: "More motor details",
   fields: [
-    { key: "vehicleType", label: "Vehicle type", placeholder: "Two wheeler / Private car" },
+    { key: "vehicleType", label: "Vehicle type", type: "select", options: pick("Two Wheeler", "Three Wheeler", "Four Wheeler", "HMV Vehicle") },
     { key: "ownedBy", label: "Vehicle owned by", type: "select", options: [["individual", "Individual"], ["company", "Company"]] },
     { key: "odTpTerm", label: "OD + TP term", placeholder: "1 (OD) + 5 (TP)" },
     money("paOwnerDriverPremium", "PA owner-driver premium"),
     money("llPaidDriverPremium", "LL to paid driver premium"),
     money("cngKitPremium", "CNG / LPG kit premium"),
+    money("invoiceValue", "Invoice value"),
+    { key: "addOns", label: "Add-ons", type: "multi", wide: true, options: pick("Zero Dep", "Engine Protect", "RTI", "Roadside Assistance", "Consumables", "Tyre Protect") },
+  ],
+};
+
+/**
+ * Life and health: the proposer's profile and the medical declaration the
+ * insurer's proposal form asks for (Zoho Insurance → "Common Information" and
+ * "Medical Details", 2026-11-30).
+ */
+const PROPOSAL: ExtraBlock = {
+  title: "Proposer profile & medical declaration",
+  fields: [
+    { key: "occupation", label: "Occupation", type: "select", options: pick("Private Sector", "Public / Government Sector", "Business", "Professional", "Housewife", "Retired", "Student", "Agriculturist", "Forex Dealer") },
+    { key: "companyName", label: "Company name" },
+    money("annualIncome", "Annual income"),
+    { key: "education", label: "Education", type: "select", options: pick("10th", "12th", "Diploma", "Graduate", "Post Graduate", "Doctor / Dentist", "Chartered Accountant", "Engineer", "Lawyer", "Pharmacist", "Architect") },
+    { key: "maritalStatus", label: "Marital status", type: "select", options: pick("Married", "Unmarried", "Single", "Widow", "Divorce", "Minor") },
+    { key: "residentialStatus", label: "Residential status", type: "select", options: pick("Resident Indian", "Non-Resident Indian", "Overseas Citizen of India", "Foreign National") },
+    { key: "height", label: "Height (cm / ft)", sensitive: true },
+    { key: "weight", label: "Weight (kg)", sensitive: true },
+    { key: "asthma", label: "Asthma", type: "select", options: YES_NO, sensitive: true },
+    { key: "bloodPressure", label: "Blood pressure", type: "select", options: YES_NO, sensitive: true },
+    { key: "cholesterol", label: "Cholesterol", type: "select", options: YES_NO, sensitive: true },
+    { key: "diabetes", label: "Diabetes", type: "select", options: YES_NO, sensitive: true },
+    { key: "alcohol", label: "Alcohol", type: "select", options: YES_NO, sensitive: true },
+    { key: "alcoholFrequency", label: "Alcohol — how often", sensitive: true },
+    { key: "tobacco", label: "Tobacco", type: "select", options: YES_NO, sensitive: true },
+    { key: "tobaccoFrequency", label: "Tobacco — how often", sensitive: true },
+    { key: "smoking", label: "Smoking", type: "select", options: YES_NO, sensitive: true },
+    { key: "smokingFrequency", label: "Smoking — how often", sensitive: true },
+    { key: "illnessDescription", label: "Illness / disease / injury / surgery", wide: true, sensitive: true },
+    { key: "medicationDescription", label: "Medication — prescription", wide: true, sensitive: true },
+    { key: "surgeryDescription", label: "Surgery", wide: true, sensitive: true },
+    { key: "travelHistory", label: "Travelling history", wide: true, sensitive: true },
   ],
 };
 
@@ -165,6 +207,13 @@ export function extraBlockFor(policyType: string): ExtraBlock | null {
     case "burglary": return PROPERTY;
     case "travel": return TRAVEL;
     case "general_other": return GENERAL;
+    case "health":
+    case "critical_illness":
+    case "term":
+    case "endowment":
+    case "money_back":
+    case "ulip":
+    case "life_other": return PROPOSAL;
     default: return null;
   }
 }
@@ -212,10 +261,15 @@ const FORM_DETAIL_LABELS: [string, string][] = [
 
 export type DetailLine = { label: string; value: string; type?: ExtraField["type"] };
 
-const shown = (v: unknown) => v != null && v !== "" && !(Array.isArray(v) && v.length === 0) && typeof v !== "object";
+const isStringList = (v: unknown): v is string[] => Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === "string");
+const shown = (v: unknown) => (v != null && v !== "" && typeof v !== "object") || isStringList(v);
 
 /** Every filled, labelled details value of a policy, in form order, for its page. */
-export function policyDetailLines(policyType: string, details: Record<string, unknown> | null | undefined): DetailLine[] {
+export function policyDetailLines(
+  policyType: string,
+  details: Record<string, unknown> | null | undefined,
+  opts: { omitSensitive?: boolean } = {},
+): DetailLine[] {
   const d = details ?? {};
   const out: DetailLine[] = [];
   const seen = new Set<string>();
@@ -224,12 +278,15 @@ export function policyDetailLines(policyType: string, details: Record<string, un
     seen.add(key);
     const v = d[key];
     if (!shown(v)) return;
-    const value = typeof v === "boolean" ? (v ? "Yes" : "No") : options?.find(([k]) => k === String(v))?.[1] ?? String(v);
+    const value = isStringList(v) ? v.join(", ") : typeof v === "boolean" ? (v ? "Yes" : "No") : options?.find(([k]) => k === String(v))?.[1] ?? String(v);
     out.push({ label, value, type });
   };
   for (const [k, l] of FORM_DETAIL_LABELS) push(k, l);
   const block = extraBlockFor(policyType);
-  for (const f of [...(block?.fields ?? []), ...PAYMENT_BLOCK.fields]) if (!f.formKey) push(f.key, f.label, f.type, f.options);
+  for (const f of [...(block?.fields ?? []), ...PAYMENT_BLOCK.fields]) {
+    if (f.formKey || (opts.omitSensitive && f.sensitive)) continue;
+    push(f.key, f.label, f.type, f.options);
+  }
   return out;
 }
 
@@ -268,6 +325,18 @@ export const cellText = (v: unknown): string =>
 // ── Claims ───────────────────────────────────────────────────────────────
 
 export const CLAIM_EXTRA_FIELDS: ExtraField[] = [
+  // Zoho Insurance Claim (2026-11-30): job type, product and policy period,
+  // file received, the latest status and when it was last checked.
+  { key: "job", label: "Job / transaction type", type: "select", options: pick("Claim", "Additional Claim", "HPR Claims", "GMC Claims", "GPA Claims", "Other Claims") },
+  { key: "productName", label: "Product" },
+  money("sumInsured", "Sum insured"),
+  { key: "policyFrom", label: "Policy period from", type: "date" },
+  { key: "policyTo", label: "Policy period to", type: "date" },
+  { key: "vehicleNo", label: "Vehicle no." },
+  { key: "fileReceivedOn", label: "File received on", type: "date" },
+  { key: "recentStatus", label: "Recent claim status", wide: true },
+  { key: "lastStatusOn", label: "Last status date", type: "date" },
+  { key: "associates", label: "Associates" },
   { key: "claimNo", label: "Claim no." },
   { key: "intimationNo", label: "Intimation no." },
   { key: "patientName", label: "Patient name" },
@@ -278,10 +347,10 @@ export const CLAIM_EXTRA_FIELDS: ExtraField[] = [
   { key: "processDate", label: "Processed on", type: "date" },
   { key: "paymentReceivedOn", label: "Payment (ECS) received on", type: "date" },
   money("deductionAmount", "Deduction"),
-  { key: "intimatedBy", label: "Intimated by" },
-  { key: "submittedBy", label: "Submitted / uploaded by" },
-  { key: "hospitalVisitBy", label: "Hospital visit by" },
-  { key: "followupCallBy", label: "Pre / post claim call by" },
+  { key: "intimatedBy", label: "Intimated by", type: "team" },
+  { key: "submittedBy", label: "Submitted / uploaded by", type: "team" },
+  { key: "hospitalVisitBy", label: "Hospital visit by", type: "team" },
+  { key: "followupCallBy", label: "Pre / post claim call by", type: "team" },
   { key: "followupCallOn", label: "Pre / post claim call on", type: "date" },
 ];
 

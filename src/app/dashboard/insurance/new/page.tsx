@@ -1160,6 +1160,7 @@ function NewInsuranceForm() {
         <ExtraBlockSection
           block={extraBlockFor(form.policyType)!}
           d={d}
+          raw={(k) => details[k]}
           setD={setD}
           rowsOf={rowsOf}
           livesCovered={String(form.livesCovered)}
@@ -1314,7 +1315,7 @@ function NewInsuranceForm() {
       </Section>
 
       {extraFields && (
-        <ExtraBlockSection block={PAYMENT_BLOCK} d={d} setD={setD} rowsOf={rowsOf} livesCovered="" setLivesCovered={() => {}} />
+        <ExtraBlockSection block={PAYMENT_BLOCK} d={d} raw={(k) => details[k]} setD={setD} rowsOf={rowsOf} livesCovered="" setLivesCovered={() => {}} />
       )}
 
       {/* Receipt, payment & tax */}
@@ -1370,6 +1371,7 @@ function NewInsuranceForm() {
 function ExtraBlockSection({
   block,
   d,
+  raw,
   setD,
   rowsOf,
   livesCovered,
@@ -1377,6 +1379,8 @@ function ExtraBlockSection({
 }: {
   block: ExtraBlock;
   d: (k: string) => string;
+  /** The stored value as it is (a "multi" field keeps an array). */
+  raw: (k: string) => unknown;
   setD: (k: string, v: any) => void;
   rowsOf: (k: string) => Record<string, any>[];
   livesCovered: string;
@@ -1390,7 +1394,9 @@ function ExtraBlockSection({
             const value = f.formKey === "livesCovered" ? livesCovered : d(f.key);
             const setValue = f.formKey === "livesCovered" ? setLivesCovered : (v: string) => setD(f.key, v);
             const cell =
-              f.type === "date" ? (
+              f.type === "multi" ? (
+                <MultiPick label={f.label} options={f.options ?? []} value={raw(f.key)} setValue={(v) => setD(f.key, v.length ? v : undefined)} />
+              ) : f.type === "date" ? (
                 <DateField label={f.label} value={value} setValue={setValue} />
               ) : f.type === "select" ? (
                 <Select label={f.label} value={value} setValue={setValue}>
@@ -1420,6 +1426,29 @@ function ExtraBlockSection({
         </div>
       ))}
     </Section>
+  );
+}
+
+/** Several of a short list (motor add-ons), stored as an array; a value outside the list is kept. */
+function MultiPick({ label, options, value, setValue }: { label: string; options: [string, string][]; value: unknown; setValue: (v: string[]) => void }) {
+  const chosen = Array.isArray(value) ? value.map(String) : typeof value === "string" && value ? value.split(/\s*,\s*/) : [];
+  const all: [string, string][] = [...options, ...chosen.filter((c) => !options.some(([k]) => k === c)).map((c): [string, string] => [c, c])];
+  return (
+    <div>
+      <div className="text-xs font-medium mb-1">{label}</div>
+      <div className="flex flex-wrap gap-1.5">
+        {all.map(([k, l]) => (
+          <label key={k} className="flex cursor-pointer items-center gap-1.5 rounded-full border border-border px-2.5 py-1 text-xs">
+            <input
+              type="checkbox"
+              checked={chosen.includes(k)}
+              onChange={() => setValue(chosen.includes(k) ? chosen.filter((c) => c !== k) : [...chosen, k])}
+            />
+            {l}
+          </label>
+        ))}
+      </div>
+    </div>
   );
 }
 
