@@ -20,7 +20,7 @@ import {
 import { withTenant } from "@/db/client";
 import { requireSession } from "@/lib/auth/session";
 import { loadTenantLicense } from "@/lib/auth/license";
-import { INSURANCE_FOLDER_FLAG } from "@/lib/nav/insurance-folder";
+import { INSURANCE_FOLDER_FLAG, INSURANCE_TYPE_CHIPS_FLAG } from "@/lib/nav/insurance-folder";
 import { require as requireCap } from "@/lib/auth/rbac";
 import { formatDate, formatINR } from "@/lib/utils";
 import { RowActions } from "@/components/common/RowActions";
@@ -98,7 +98,10 @@ export async function PolicyRegister({
 }) {
   const session = await requireSession();
   // The Insurance folder names this page "Insurance Policies" in the menu.
-  const insuranceFolder = (await loadTenantLicense(session.tenantId, session.roles)).featureFlags?.[INSURANCE_FOLDER_FLAG] === true;
+  const license = await loadTenantLicense(session.tenantId, session.roles);
+  const insuranceFolder = license.featureFlags?.[INSURANCE_FOLDER_FLAG] === true;
+  // Type chips above the list (Investment Options, 2026-11-30): Health, Motor, Term …
+  const typeChipsOn = license.featureFlags?.[INSURANCE_TYPE_CHIPS_FLAG] === true;
   // Policies carry nominee PII, client PAN, premium + commission — require the
   // view capability (the page had NO gate) and scope non-managers to their own
   // book (a client they manage OR a policy they sold).
@@ -308,6 +311,12 @@ export async function PolicyRegister({
     const statusCounts = await tx.execute(sql`
       SELECT status, COUNT(*)::int AS c FROM insurance_policies${bareScope} GROUP BY status
     `);
+    // The type chips count the same book as the status chips.
+    const typeCounts = typeChipsOn
+      ? ((await tx.execute(sql`
+          SELECT COALESCE(policy_type, '') AS t, COUNT(*)::int AS c FROM insurance_policies${bareScope} GROUP BY 1
+        `)).rows as Array<{ t: string; c: number }>)
+      : [];
     // Choices for the Filters panel: the insurers in this book, the firm's
     // branches and its people (the filters only ever narrow the viewer's book).
     const insurerOpts = await tx.execute(sql`
@@ -325,6 +334,7 @@ export async function PolicyRegister({
       s: stats.rows[0] as any,
       filteredTotal: Number((filtered.rows[0] as any)?.c ?? 0),
       statusCounts: statusCounts.rows as Array<{ status: string; c: number }>,
+      typeCounts,
       insurers: (insurerOpts.rows as Array<{ v: string }>).map((r) => r.v),
       branches: branchOpts.rows as Array<{ id: string; name: string }>,
       people: peopleOpts.rows as Array<{ id: string; name: string }>,
@@ -343,6 +353,24 @@ export async function PolicyRegister({
       .map((st) => ({ value: st, label: st.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase()), count: countOf(st), tone: STATUS_CHIP_TONE[st] }))
       .filter((c) => c.count > 0 || c.value === "active"),
   ];
+
+  // Type chips: each type the book holds, in the form's order; on the combined
+  // register the five life types are one "Life" chip. A chip sets ?type=, the
+  // same filter as the Filters panel's Type.
+  const typeCount = (t: string) => data.typeCounts.find((r) => r.t === t)?.c ?? 0;
+  const lifeTypes: readonly string[] = typesOfSegment("life");
+  const typeChips: FilterChip[] = !typeChipsOn ? [] : [
+    { value: "", label: "All types", count: data.typeCounts.reduce((a, r) => a + Number(r.c), 0), tone: "slate" },
+    ...(segment
+      ? typesOfSegment(segment).map((t) => ({ value: t, label: POLICY_TYPE_LABEL[t] ?? t, count: typeCount(t), tone: "violet" as const }))
+      : [
+          { value: lifeTypes.join(","), label: "Life", count: lifeTypes.reduce((a, t) => a + typeCount(t), 0), tone: "violet" as const },
+          ...typesOfSegment("general").map((t) => ({ value: t, label: POLICY_TYPE_LABEL[t] ?? t, count: typeCount(t), tone: "violet" as const })),
+        ]
+    ).filter((c) => c.count > 0),
+  ];
+  // A chip starts the list from its first page.
+  const { page: _page, ...chipParams } = sp;
 
   return (
     <div className="space-y-6 max-w-7xl">
@@ -379,6 +407,9 @@ export async function PolicyRegister({
       )}
 
       <StatusChips basePath={basePath} paramKey="status" current={sp.status ?? ""} params={sp} chips={statusChips} />
+      {typeChips.length > 2 && (
+        <StatusChips basePath={basePath} paramKey="type" current={sp.type ?? ""} params={chipParams} chips={typeChips} />
+      )}
 
       <CompactFilterBar
         totalCount={data.filteredTotal}

@@ -6,3 +6,6 @@
  * titled "Insurance Policies".
  */
 export const INSURANCE_FOLDER_FLAG = "insuranceFolder";
+
+/** Policy-type chips above the policy list (Investment Options, 2026-11-30). */
+export const INSURANCE_TYPE_CHIPS_FLAG = "insuranceTypeChips";
