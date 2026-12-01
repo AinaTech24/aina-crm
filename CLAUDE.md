@@ -1199,6 +1199,17 @@ clients and leads; this CRM is its processor. Step 1 of the plan (2026-10-31):
 - **Still to build** (the plan): DPAs between AinaTech and each firm
   (paperwork, step 5).
 
+## Leave — cancelling (2026-12-01)
+
+`lib/leave/cancel.ts` (`leaveCancelCheck`, pure) is the one rule for the list
+and `PATCH /api/leave-applications/[id]`. A pending request: the person on leave
+or an owner / branch head, any time. An **approved** leave: the person on leave
+up to and including the day it starts (India date); once started, only an owner
+or branch head — days taken must not return to the balance or change the month's
+pay on the employee's own click. Cancelling releases the dates and balance (both
+count approved rows only) and notifies the other side (`leave.cancelled`). The
+list has a Cancelled tab.
+
 ## Payroll (phases 1 and 2)
 
 Team → Payroll (owner, or anyone granted `payroll.manage` / `payroll.view`)
