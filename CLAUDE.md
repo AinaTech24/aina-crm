@@ -1724,6 +1724,13 @@ terminate date); the CAMS `TO_DATE` fallback is gone. **Migration 0304** reopens
 that evidence (never one the registrar's words ended, never a deceased client's) and recomputes the cache;
 `tests/reopen-sips-closed-by-end-date.test.ts` runs the file. Do not put an end-date-only close back.
 
+**A password that "should work" does not open the file** (2026-12-02, Attitude Financial): the importer opens `AES-256 AE-1` archives
+(what KFintech sends) with the right password — pinned by building AE-1 and AE-2 archives and opening them, including non-ASCII and
+symbol passwords — and says "wrong password" only when the 2-byte check fails, which is exact. So a refused file was locked with a
+password the CRM does not hold (a registrar sets one per request). The refused-files banner on RTA File Imports now says how to prove it:
+download the file and open it in 7-Zip with your password. The imports list also shows a SIP register's own account of the rows it left
+out (`errors` row 0, first two entries only) so "516 left out" explains itself without opening the file.
+
 **A short line is not a lost line** (same day): `parseSipBook` used to drop, silently, any line with fewer cells than the header's
 widest column — and the import still read "completed". A live SIP has empty cease-date / target / remarks cells, which a CSV
 exporter that trims trailing empties cuts off, so live rows could vanish while cancelled ones (full length) stayed. Such a line is
@@ -1788,7 +1795,11 @@ A firm asking for 14 reports (CAMS WBR9 / 4 / 49 / 2 / 22 / 2C / 9C, KFintech MF
 saw only some on RTA File Imports. An attachment whose NAME carried no report code was dropped as "unrecognised" even when
 the mail's subject named it, and that was visible only to AINA support (`rta_inbound_messages`). Now: a mail with ONE importable
 attachment is also classified from its subject / body (`classifyMailbackFromText`, as download links already were); the skip
-reason names the code it saw ("it says MFSD207"); and RTA File Imports lists "Received by mail but not imported (last 14 days)".
+reason names the code it saw ("it says MFSD207"); and the mail log is on its own page, **Files received by mail**
+(`/dashboard/rta-imports/received`, 2026-12-02, `lib/rta/received-mail.ts`): EVERY attachment or link the poller looked at, imported or
+not (imported · already imported · report not recognised · could not be fetched · a mail with no file), filtered by registrar,
+status and 7 / 14 / 30 / 90 days, 50 a page, with a short "how a file reaches the CRM" guide. The imports page keeps only a button
+with the count of files not imported in the last 14 days — the long card was taken off it. A forwarding-confirmation mail is left out.
 MFSD207 and MFSD210 are NOT read — their layout is unknown here; add them to `detectKind` once a sample is seen. The page's
 recent list shows 100 imports, not 30. A refused ZIP from an OLD registrar schedule needs that schedule's password saved too
 (several are allowed), or the old schedule cancelled.
