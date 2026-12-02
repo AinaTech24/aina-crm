@@ -67,7 +67,6 @@ export default async function AcademyPage() {
               {stats.get(resume.key)!.started ? "Continue" : "Start with"} · {resume.title}
             </div>
             <div className="mt-0.5 text-lg font-semibold">{resumeLesson.title}</div>
-            <div className="text-sm text-muted-foreground">{resumeLesson.hook}</div>
           </div>
           <span className="hidden sm:block">
             <span className={buttonClass("primary")}>
@@ -133,7 +132,6 @@ function TrackGrid({ title, tracks, stats }: { title: string; tracks: Track[]; s
                 </div>
                 {t.lessons.length > 0 && <ProgressRing done={s.passed} total={s.total} />}
               </div>
-              <p className="text-sm text-muted-foreground">{t.summary}</p>
               <div className="mt-auto flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                 <span>{count} lessons</span>
                 {minutes > 0 && (

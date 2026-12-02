@@ -39,7 +39,6 @@ export default async function AcademyTrackPage({ params }: { params: Promise<{ t
       >
         <div className="mt-2 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
           <Badge tone="neutral" raw>{track.audience}</Badge>
-          <span>{track.summary}</span>
         </div>
       </PageHeaderCard>
 
@@ -75,7 +74,6 @@ export default async function AcademyTrackPage({ params }: { params: Promise<{ t
                       <span className="mr-1.5 tabular-nums text-muted-foreground">{i + 1}.</span>
                       {l.title}
                     </div>
-                    <div className="text-sm text-muted-foreground">{l.hook}</div>
                   </div>
                   <div className="flex shrink-0 flex-col items-end gap-1 text-xs text-muted-foreground">
                     <span className="inline-flex items-center gap-1"><Clock className="size-3.5" />{l.minutes} min</span>
@@ -108,7 +106,7 @@ export default async function AcademyTrackPage({ params }: { params: Promise<{ t
 
       {track.lessons.length > 0 && !cert && (
         <p className="text-sm text-muted-foreground">
-          Pass every lesson's quiz ({PASS_PCT}% or more) to earn this track's certificate.
+          Pass every quiz ({PASS_PCT}%+) to get the certificate.
         </p>
       )}
     </div>
