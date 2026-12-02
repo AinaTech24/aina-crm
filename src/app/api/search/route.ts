@@ -95,11 +95,11 @@ export async function GET(req: NextRequest) {
           LIMIT 5
         `);
       const leads = await group("leads", sql`
-          SELECT leads.id, leads.name, leads.phone, leads.email, leads.stage, leads.source, u.name AS owner_name,
+          SELECT leads.id, leads.name, leads.phone, leads.email, leads.pan, leads.stage, leads.source, u.name AS owner_name,
                  COUNT(*) OVER () AS total
           FROM leads LEFT JOIN users u ON u.id = leads.owner_id
           WHERE leads.tenant_id = ${session.tenantId}::uuid AND ${leadScope} AND leads.lost_reason IS DISTINCT FROM '__deleted__'
-            AND (leads.name ILIKE ${like} OR leads.phone ILIKE ${like} OR leads.email ILIKE ${like})
+            AND (leads.name ILIKE ${like} OR leads.phone ILIKE ${like} OR leads.email ILIKE ${like} OR leads.pan ILIKE ${likeUpper})
             AND leads.converted_investor_id IS NULL
           ORDER BY (leads.name ILIKE ${prefix}) DESC, leads.created_at DESC
           LIMIT 5
@@ -219,7 +219,10 @@ export async function GET(req: NextRequest) {
         ...r, pan: displayPan(pan as string | null), pan_display: displayPan(pan as string | null), minor: isMinorKey(pan as string | null),
       }));
 
-      return { investors: investorsOut, leads, families, folios, sips, policies, tasks, meetings, serviceRequests, documents };
+      // A lead's PAN leaves the server masked too (it is matched on, never shown whole).
+      const leadsOut = (leads as Array<Record<string, unknown>>).map(({ pan, ...r }) => ({ ...r, pan: displayPan(pan as string | null) }));
+
+      return { investors: investorsOut, leads: leadsOut, families, folios, sips, policies, tasks, meetings, serviceRequests, documents };
     });
 
     return NextResponse.json({ q, ...results });

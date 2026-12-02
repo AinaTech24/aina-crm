@@ -208,7 +208,20 @@ export function ReferralSection({
                   Referral {i + 1}
                 </span>
               </div>
-              <div className="text-sm font-semibold">{n.name || "—"}</div>
+              <div className="text-sm font-semibold">
+                {n.refId && n.kind ? (
+                  <Link href={n.kind === "client" ? `/dashboard/investors/${n.refId}` : `/dashboard/leads/${n.refId}`} className="hover:underline">
+                    {n.name || "—"}
+                  </Link>
+                ) : (
+                  n.name || "—"
+                )}
+                {n.kind && (
+                  <span className={`chip text-2xs ml-2 align-middle ${n.kind === "client" ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}>
+                    {n.kind === "client" ? "Client" : "Lead"}
+                  </span>
+                )}
+              </div>
               <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs">
                 <RefKV label="Relation" value={n.relation} cap />
                 <RefKV label="Mobile" value={n.mobile} mono />
@@ -234,7 +247,7 @@ export function ReferralSection({
               </button>
             </div>
             <div className="flex-1 overflow-y-auto scrollbar-thin p-4">
-              <ReferralsField value={draft} onChange={setDraft} />
+              <ReferralsField value={draft} onChange={setDraft} excludeInvestorId={investorId} />
             </div>
             <div className="px-4 py-3 border-t border-border flex justify-end gap-2 shrink-0">
               <button
