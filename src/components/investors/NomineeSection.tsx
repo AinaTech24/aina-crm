@@ -124,10 +124,16 @@ export function NomineeSection({
                 <NomKV label="Date of birth" value={n.dob ? formatDate(n.dob) : undefined} />
                 <NomKV label="PAN" value={n.pan} mono />
                 <NomKV label="Mobile" value={n.mobile} mono />
+                <NomKV label="Aadhaar" value={n.aadhaarLast4 ? `XXXX XXXX ${n.aadhaarLast4}` : undefined} mono />
               </div>
               {n.panDocKey && (
                 <div className="mt-2.5 flex items-center gap-1.5 text-2xs text-emerald-700">
                   <FileText className="size-3.5" /> PAN document on file
+                </div>
+              )}
+              {n.aadhaarDocKey && (
+                <div className="mt-1.5 flex items-center gap-1.5 text-2xs text-emerald-700">
+                  <FileText className="size-3.5" /> Aadhaar document on file
                 </div>
               )}
             </div>

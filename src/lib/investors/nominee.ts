@@ -19,6 +19,13 @@ export const NomineeSchema = z.object({
   panDocName: z.string().max(300).optional(),
   panDocMime: z.string().max(120).optional(),
   panDocSize: z.number().int().nonnegative().optional(),
+  /** Aadhaar: only the last 4 digits are kept, as on the client record. "" = none. */
+  aadhaarLast4: z.string().regex(/^(\d{4})?$/, "Nominee Aadhaar must be the last 4 digits").optional(),
+  /** Storage key of the uploaded Aadhaar document (registered into client documents). */
+  aadhaarDocKey: z.string().max(500).optional(),
+  aadhaarDocName: z.string().max(300).optional(),
+  aadhaarDocMime: z.string().max(120).optional(),
+  aadhaarDocSize: z.number().int().nonnegative().optional(),
 });
 
 export type Nominee = z.infer<typeof NomineeSchema>;

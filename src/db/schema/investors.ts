@@ -192,6 +192,11 @@ export const investors = pgTable(
           panDocName?: string;
           panDocMime?: string;
           panDocSize?: number;
+          aadhaarLast4?: string;
+          aadhaarDocKey?: string;
+          aadhaarDocName?: string;
+          aadhaarDocMime?: string;
+          aadhaarDocSize?: number;
         }[]
       >()
       .default([]),
