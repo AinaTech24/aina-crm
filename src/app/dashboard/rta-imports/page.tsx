@@ -12,7 +12,7 @@ import { PageHeaderCard } from "@/components/layout/PageHeaderCard";
  */
 import Link from "next/link";
 import { sql } from "drizzle-orm";
-import { FileText, CheckCircle2, AlertTriangle, Clock, ArrowRight } from "lucide-react";
+import { FileText, CheckCircle2, AlertTriangle, Clock, ArrowRight, Inbox } from "lucide-react";
 import { withTenant } from "@/db/client";
 import { requireSession } from "@/lib/auth/session";
 import { formatDate, formatRelative, formatINR } from "@/lib/utils";
@@ -25,6 +25,7 @@ import {
 } from "@/lib/rta/file-types";
 import { RtaUploadButton, RtaMailboxSyncButton, RtaUploadStep } from "./client";
 import { RtaImportsTable } from "@/components/rta/RtaImportsTable";
+import { buttonClass } from "@/components/ui/button-class";
 import { rtaQueueDepth } from "@/lib/rta/queue-status";
 import { loadBookBreakdown, bookBreakdownNotes, type BookBreakdown } from "@/lib/metrics/book-breakdown";
 
@@ -77,20 +78,18 @@ export default async function RtaImportsPage() {
       LIMIT 20
     `);
 
-    // Files that ARRIVED by mail but were not imported (no report code the CRM reads, or a download that failed).
-    // They used to be visible only to AINA support, so a firm asking for 14 reports saw some appear and the rest
-    // silently not — never told which, or why.
-    let skipped: Array<{ received_at: string; subject: string | null; filename: string; reason: string | null }> = [];
+    // How many files arrived by mail in the last 14 days and were NOT imported. The list itself lives on
+    // /dashboard/rta-imports/received (every file, imported or not); here only the number, on its button.
+    let notImportedByMail = 0;
     try {
       await tx.execute(sql`SAVEPOINT rta_skipped`);
-      skipped = (await tx.execute(sql`
-        SELECT m.received_at::text AS received_at, m.subject, a->>'filename' AS filename, a->>'reason' AS reason
+      const r = await tx.execute(sql`
+        SELECT count(*)::int AS n
           FROM rta_inbound_messages m, jsonb_array_elements(COALESCE(m.attachments, '[]'::jsonb)) a
          WHERE m.created_at > now() - interval '14 days'
            AND a->>'outcome' IN ('unrecognised', 'error')
-         ORDER BY m.created_at DESC
-         LIMIT 30
-      `)).rows as typeof skipped;
+      `);
+      notImportedByMail = Number((r.rows[0] as { n: number } | undefined)?.n ?? 0);
       await tx.execute(sql`RELEASE SAVEPOINT rta_skipped`);
     } catch {
       await tx.execute(sql`ROLLBACK TO SAVEPOINT rta_skipped`);
@@ -109,7 +108,7 @@ export default async function RtaImportsPage() {
     }
 
     return {
-      skipped,
+      notImportedByMail,
       breakdown,
       latestByKind: new Map((latest.rows as any[]).map((r) => [r.kind, r])),
       recent: recent.rows as any[],
@@ -179,6 +178,14 @@ export default async function RtaImportsPage() {
   return (
     <div className="space-y-6 max-w-7xl">
       <PageHeaderCard title={<><FileText className="size-6 text-muted-foreground" /> RTA File Imports</>} actions={<><div className="flex items-center gap-2 flex-wrap">
+          <Link href="/dashboard/rta-imports/received" className={buttonClass("secondary")}>
+            <Inbox className="size-4" /> Files received by mail
+            {data.notImportedByMail > 0 && (
+              <span className="ml-1 rounded-full bg-amber-100 px-1.5 text-2xs font-semibold text-amber-800 tabular-nums" title="Received in the last 14 days and not imported">
+                {data.notImportedByMail}
+              </span>
+            )}
+          </Link>
           <RtaMailboxSyncButton />
           <RtaUploadButton />
         </div></>} />
@@ -286,26 +293,6 @@ export default async function RtaImportsPage() {
 
       {/* Recent uploads + Trash (select / select-all / move-to-trash / recover /
           delete permanently) — client-side table. */}
-      {data.skipped.length > 0 && (
-        <div className="card-surface p-4 space-y-2">
-          <h2 className="text-sm font-semibold">Received by mail but not imported (last 14 days)</h2>
-          <p className="text-sm text-muted-foreground">
-            These arrived at the firm&apos;s RTA mailbox, but neither the file name nor the mail names a report the CRM reads,
-            or the download failed. They do not appear in the list below. Send support the report code if one of these should import.
-          </p>
-          <ul className="text-sm divide-y">
-            {data.skipped.map((f, i) => (
-              <li key={i} className="py-1.5 flex flex-wrap gap-x-3">
-                <span className="tabular-nums text-muted-foreground">{f.received_at ? new Date(f.received_at).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short" }) : "—"}</span>
-                <span className="font-medium break-all">{f.filename}</span>
-                {f.subject && <span className="text-muted-foreground break-all">{f.subject}</span>}
-                {f.reason && <span className="text-muted-foreground">{f.reason}</span>}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-
       {data.breakdown && <BookBreakdownCard b={data.breakdown} />}
 
       <RtaImportsTable recent={data.recent as any[]} trashed={data.trashed as any[]} />
