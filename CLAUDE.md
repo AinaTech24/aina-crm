@@ -533,6 +533,14 @@ Clearing the date returns an Inactive client to Active; SIPs stay stopped. The
 RTA SIP import (`processSipBook`) does not turn a stopped SIP of a deceased
 client back to Active. The client page shows a "Deceased" banner.
 
+## Find Duplicates — search (2026-12-02)
+
+The search box on `/dashboard/duplicates` (`?q=`, `DuplicateSearch`, matcher `lib/investors/duplicate-search.ts`, pure and tested)
+filters the Duplicates and Shared-contact tabs (and Families, by name) on the server; a group stays when ANY record matches and is
+shown whole, so Compare & merge still has every record. Name: every typed word, any order. PAN: whole or part (4+ characters), on the
+stored value, so a minor's `MINOR:<guardian PAN>:<NAME>` key is found by the guardian's PAN. Mobile: with or without +91 / 91 / 0.
+Email: whole or part. Tab counts follow the search; "Merged in the last 7 days" is not filtered.
+
 ## Moving folios between two clients
 
 Clients list → select exactly two → **Merge** (bulk bar) opens
