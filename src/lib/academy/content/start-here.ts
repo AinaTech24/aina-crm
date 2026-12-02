@@ -13,7 +13,7 @@ export const START_HERE: Track = {
       slug: "sign-in-and-profile",
       title: "Signing in, two-factor and your profile",
       minutes: 3,
-      video: { version: 1, seconds: 67 },
+      video: { version: 3, seconds: 89 },
       hook: "Your login opens every client's PAN, bank and holdings. Protect it.",
       what:
         "You sign in with your work email and password. Two-factor authentication (2FA) adds a six-digit code from an authenticator app on your phone. Your profile holds your photo and your signature; with the designation and phone your admin keeps on your team record, they make the sign-off clients see on emails sent in your name.",
@@ -58,7 +58,7 @@ export const START_HERE: Track = {
       slug: "finding-your-way",
       title: "Finding your way: sidebar, search and notifications",
       minutes: 3,
-      video: { version: 1, seconds: 54 },
+      video: { version: 3, seconds: 68 },
       hook: "Anything in the CRM is three keystrokes away — if you know where to press.",
       what:
         "The sidebar groups every module (Home, Work, Clients, Planning Tools, Business, Insights, Compliance, Team, Practice). **Ctrl + K** opens a search that finds any page, client, lead or family by name, PAN or mobile. The bell shows notifications: tasks given to you, approvals, client replies.",
@@ -101,7 +101,7 @@ export const START_HERE: Track = {
       slug: "your-dashboard",
       title: "Your dashboard",
       minutes: 3,
-      video: { version: 1, seconds: 55 },
+      video: { version: 3, seconds: 71 },
       hook: "One screen that tells you what needs you today — before anything else.",
       what:
         "Every role opens on its own dashboard: the Owner, Branch Head, Relationship Manager, Operations, Insurance Team and Claims dashboards. The dropdown at the top switches between the ones you may see. Each reads top to bottom the same way: headline numbers, what needs action, the team, then analysis.",
@@ -143,7 +143,7 @@ export const START_HERE: Track = {
       slug: "tasks",
       title: "Tasks: the heartbeat of the CRM",
       minutes: 4,
-      video: { version: 1, seconds: 59 },
+      video: { version: 3, seconds: 90 },
       hook: "If it is not a task, it will be forgotten. Every follow-up in the CRM is one.",
       what:
         "A task is a piece of work with an owner and a due date: call a client, collect a form, process a redemption. Tasks are created by people, by meetings, by SIP rejections, by opportunities and by automations. The sidebar shows a red count of your overdue tasks.",
@@ -187,7 +187,7 @@ export const START_HERE: Track = {
       slug: "where-data-comes-from",
       title: "Where client data comes from — and why it can lag",
       minutes: 3,
-      video: { version: 1, seconds: 59 },
+      video: { version: 3, seconds: 67 },
       hook: "Why yesterday's SIP is not in the CRM yet, and why that is normal.",
       what:
         "Holdings, transactions and SIPs come from the registrars — **CAMS and KFintech** — through their mailback files, which the firm imports (often automatically by email). What the firm books itself, the day an RM asks, is a **business entry**. The registrar confirms it a few days later.",
