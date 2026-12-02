@@ -275,7 +275,7 @@ export async function PolicyRegister({
       LEFT JOIN investors i ON i.id = p.investor_id
       LEFT JOIN users su ON su.id = p.sold_by_user_id
       ${whereSql}
-      ORDER BY p.created_at DESC
+      ORDER BY p.created_at DESC, p.id DESC
       LIMIT ${PAGE_SIZE} OFFSET ${(page - 1) * PAGE_SIZE}
     `);
     // True count of the filtered set (drives the pager + accurate header count).

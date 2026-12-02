@@ -92,7 +92,7 @@ export async function GET() {
         .leftJoin(investors, eq(insuranceClaims.investorId, investors.id))
         // + the client's scope (firm switch / customised "assigned only" / branch).
         .where(and(scope, await claimClientScopeSql(tx, session, sql`${insuranceClaims.investorId}`, sql`${insuranceClaims.rmId}`)))
-        .orderBy(desc(insuranceClaims.createdAt))
+        .orderBy(desc(insuranceClaims.createdAt), desc(insuranceClaims.id))
         .limit(500)
     );
     return NextResponse.json({ claims: rows });

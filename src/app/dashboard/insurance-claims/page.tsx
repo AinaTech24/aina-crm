@@ -92,7 +92,10 @@ export default async function ClaimsPage({ searchParams }: { searchParams: Promi
       .leftJoin(insurancePolicies, eq(insurancePolicies.id, insuranceClaims.policyId))
       .leftJoin(users, eq(users.id, insuranceClaims.rmId))
       .where(where as any)
-      .orderBy(desc(insuranceClaims.updatedAt))
+      // A tie-breaker: claims imported together share one updated_at, and without
+      // it Postgres may return them in a different order on each page — some
+      // claims then appear twice and others never (2026-12-02).
+      .orderBy(desc(insuranceClaims.updatedAt), sql`${insuranceClaims.intimationDate} DESC NULLS LAST`, desc(insuranceClaims.id))
       .limit(PAGE_SIZE)
       .offset((page - 1) * PAGE_SIZE);
 
