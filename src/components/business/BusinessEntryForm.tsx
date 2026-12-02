@@ -16,6 +16,7 @@ import { SchemeAutocomplete } from "@/components/mf/SchemeAutocomplete";
 import { useToast } from "@/components/ui/Toast";
 import { classifyAssetClass } from "@/lib/business/asset-class";
 import { ZOHO_TYPES, zohoTypeFromValue, zohoValue } from "@/lib/business/zoho-types";
+import { failureReason } from "@/lib/business/failure-reason";
 
 const PRODUCT_OPTS: [string, string][] = [
   ["mutual_fund", "Mutual Fund"], ["direct_equity", "Direct Equity / Demat"], ["pms", "PMS"], ["aif", "AIF"], ["sif", "SIF"], ["bond", "Bond"], ["ncd", "NCD"], ["p2p", "P2P"], ["las", "LAS"], ["other", "Other"],
@@ -270,7 +271,7 @@ export function BusinessEntryForm({
         body: JSON.stringify(body),
       });
       const j = await res.json().catch(() => ({}));
-      if (!res.ok) { toast.error(j.error ?? "Could not save entry", "Save failed"); return; }
+      if (!res.ok) { toast.error(failureReason(j), "Save failed"); return; }
       toast.success(isEdit ? "Entry updated" : "Business entry saved");
       router.push(`/dashboard/business-entries/${isEdit ? initial!.id : j.id}`);
       router.refresh();

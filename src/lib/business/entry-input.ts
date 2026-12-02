@@ -13,6 +13,15 @@ import {
 } from "@/db/schema/business_entries";
 import { classifyAssetClass, type AssetClass } from "./asset-class";
 
+/** A typed SIP day is read the way a person means it: " 04 " is 4, a blank is none. Anything else is left for the rule to refuse. */
+export function cleanSipDay(v: unknown): unknown {
+  if (typeof v === "number" && Number.isInteger(v)) return String(v);
+  if (typeof v !== "string") return v;
+  const t = v.trim();
+  if (t === "") return null;
+  return /^\d+$/.test(t) ? t.replace(/^0+(?=\d)/, "") : t;
+}
+
 export const LineInput = z.object({
   schemeCode: z.string().max(40).nullish(),
   schemeName: z.string().min(1).max(250),
@@ -26,7 +35,10 @@ export const LineInput = z.object({
   units: z.number().min(0).nullish(),
   frequency: z.enum(TXN_FREQUENCIES).nullish(),
   /** Recurring SIP installment day / ECS date — day of month 1..28. */
-  sipDate: z.string().regex(/^([1-9]|[12]\d|2[0-8])$/).nullish(),
+  sipDate: z.preprocess(
+    cleanSipDay,
+    z.string().regex(/^([1-9]|1\d|2[0-8])$/, "SIP date must be a day from 1 to 28").nullish(),
+  ),
   fromSchemeCode: z.string().max(40).nullish(),
   fromSchemeName: z.string().max(250).nullish(),
   fromAssetClass: z.enum(ASSET_CLASSES).nullish(),
