@@ -17,7 +17,8 @@
 
 import { PDFDocument, rgb, type PDFFont, type PDFPage, type PDFImage, type RGB } from "pdf-lib";
 import { embedPdfFonts, pdfSanitize } from "@/lib/pdf/fonts";
-import type { StatementBrand } from "@/lib/finance/valuation-pdf";
+import { embedLogo, type StatementBrand } from "@/lib/finance/valuation-pdf";
+import { ownPan } from "@/lib/investors/pan-display";
 
 export type AllocationKey = "equity" | "debt" | "cash" | "commodities" | "alternatives";
 export type RiskAllocation = Partial<Record<AllocationKey, number>>;
@@ -71,6 +72,16 @@ export type RiskProfilePdfData = {
   nextReviewAt?: string | null; // yyyy-mm-dd
   age?: number | null;
   verificationMethod?: string | null;
+  /** Assigned without the client's answers and not yet confirmed by them
+   *  (risk_profile_responses.provisional, e.g. suggested from age). */
+  provisional?: boolean | null;
+  /** The firm has the "riskPdfNoAnswers" flag (config/feature-flags.ts): a profile
+   *  with no answers is printed as what it is. Off = the original report. */
+  markNoAnswers?: boolean | null;
+  /** The adviser's note on the record (risk_profile_responses.rm_remarks) —
+   *  printed only for a profile with no answers, where it says where the
+   *  category came from (e.g. "Imported from Zoho CRM"). */
+  note?: string | null;
   /** Per-question breakdown, as stored in risk_profile_responses.responses. */
   responses: Array<{ key?: string; question?: string; answer?: string; score?: number | null }>;
   /** The firm's template bands — drives the gauge and the scoring ladder. */
@@ -99,6 +110,8 @@ export type RiskProfilePdfData = {
 
 export type RiskProfileInvestor = {
   name: string | null;
+  /** PAN, email and mobile print under the profile details. null = not on
+   *  record (a dash); left out = this reader may not see it, so no cell. */
   pan?: string | null;
   address?: PostalAddress | null;
   email?: string | null;
@@ -169,6 +182,8 @@ type Ctx = {
   refId: string | null;
   generatedAt: string;
   firmName: string;
+  /** The firm's logo (Organisation profile), or null — a PNG or JPEG. */
+  logo: PDFImage | null;
 };
 
 export async function renderRiskProfilePdf(args: RenderRiskProfileArgs): Promise<Buffer> {
@@ -195,11 +210,22 @@ export async function renderRiskProfilePdf(args: RenderRiskProfileArgs): Promise
     refId: profileId || null,
     generatedAt: args.generatedAt,
     firmName,
+    // Best-effort: a logo that cannot be fetched or read leaves the header with the name alone.
+    logo: await embedLogo(doc, brand.logoUrl),
   };
+
+  // A CATEGORY-ONLY profile: no questionnaire answers on record (set directly by
+  // the adviser, imported from another CRM, or suggested from age). Its stored
+  // score is a placeholder for the band (lib/risk-profile/apply.ts), not a total
+  // of answers, so the report says it was not scored, shows no empty
+  // questionnaire and never prints a client signature the client never gave.
+  // Only for a firm with the flag (We Care Freedom Wealth, 2026-11-17); every
+  // other firm keeps the original report.
+  const categoryOnly = !!profile.markNoAnswers && !(profile.responses ?? []).some((r) => String(r?.answer ?? "").trim());
 
   // ── Resolve the band ladder + the client's position on it ────────────────
   const rawBands = (profile.bands ?? []).slice().sort((a, b) => a.minScore - b.minScore);
-  const score = profile.totalScore;
+  const score = categoryOnly ? null : profile.totalScore;
   const bands: ResolvedBand[] = rawBands.map((b, i) => ({
     ...b,
     tone: hexToRgbOr(b.color, hexToRgb(BAND_FALLBACK[Math.min(i, BAND_FALLBACK.length - 1)])),
@@ -217,7 +243,7 @@ export async function renderRiskProfilePdf(args: RenderRiskProfileArgs): Promise
   const bandLabel = current?.label ?? (profile.category ? titleCase(profile.category) : "Not categorised");
   const scoreMax =
     profile.maxScore ?? (bands.length ? Math.max(...bands.map((b) => b.maxScore)) : null);
-  const scoreText = score != null ? (scoreMax ? `${score} / ${scoreMax}` : String(score)) : "-";
+  const scoreText = score != null ? (scoreMax ? `${score} / ${scoreMax}` : String(score)) : categoryOnly ? "Not scored" : "-";
 
   // ── Page machinery ───────────────────────────────────────────────────────
   let page = doc.addPage([W, H]);
@@ -261,7 +287,11 @@ export async function renderRiskProfilePdf(args: RenderRiskProfileArgs): Promise
     const x = MARGIN + 14 + i * (CONTENT_W / 3);
     page.drawText(ascii(`${k}: ${v}`), { x, y: y - 19, size: 8.5, font: helv, color: SLATE });
   });
-  y -= metaH + 26;
+  y -= metaH;
+
+  // ── Client details ───────────────────────────────────────────────────────
+  y = drawClientDetails(page, ctx, y, investor);
+  y -= 26;
 
   // ── Risk assessment summary + gauge ──────────────────────────────────────
   y = sectionRule(page, ctx, y, "RISK ASSESSMENT SUMMARY");
@@ -307,14 +337,37 @@ export async function renderRiskProfilePdf(args: RenderRiskProfileArgs): Promise
   y = sectionRule(page, ctx, y, "QUESTIONNAIRE RESPONSES");
   y -= 18;
 
+  if (categoryOnly) {
+    const lines = [
+      "No questionnaire answers are on record for this profile.",
+      profile.provisional
+        ? "The category is PROVISIONAL: it was assigned without the client's answers and the client has not confirmed it."
+        : "The category was recorded directly by the adviser, without the client answering the questionnaire.",
+      // The system's own default remark repeats the line above, so only a real note is printed.
+      ...(profile.note?.trim() && !/^Category set directly/i.test(profile.note.trim()) ? [`Note: ${profile.note.trim()}`] : []),
+      "To record the client's own answers and confirmation, send the client the risk profile link.",
+    ].flatMap((t) => wrap(ascii(t), helv, 9.5, CONTENT_W - 28));
+    const boxH = 20 + lines.length * 14;
+    ensure(boxH + 10);
+    page.drawRectangle({ x: MARGIN, y: y - boxH + 10, width: CONTENT_W, height: boxH, color: PAPER, borderColor: LINE, borderWidth: 0.8 });
+    page.drawRectangle({ x: MARGIN, y: y - boxH + 10, width: 3, height: boxH, color: SLATE });
+    let ny = y - 6;
+    lines.forEach((ln, i) => {
+      page.drawText(ln, { x: MARGIN + 14, y: ny, size: 9.5, font: i === 0 ? bold : helv, color: i === 0 ? INK : SLATE });
+      ny -= 14;
+    });
+    y -= boxH + 12;
+  }
+
   const answered = new Map<string, string>();
   for (const r of profile.responses ?? []) {
     if (r?.key) answered.set(String(r.key), String(r.answer ?? "").trim());
     if (r?.question) answered.set(`q:${String(r.question).trim()}`, String(r.answer ?? "").trim());
   }
 
-  const questions: RiskPdfQuestion[] =
-    profile.questions && profile.questions.length
+  const questions: RiskPdfQuestion[] = categoryOnly
+    ? []
+    : profile.questions && profile.questions.length
       ? profile.questions
       : // No template on file (an older profile): fall back to just what was chosen.
         (profile.responses ?? []).map((r, i) => ({
@@ -403,8 +456,9 @@ export async function renderRiskProfilePdf(args: RenderRiskProfileArgs): Promise
   });
 
   // ── Scoring & risk category ──────────────────────────────────────────────
-  const explain =
-    `Your risk score is the total of the points from each questionnaire answer (shown at the right of every option). ` +
+  const explain = categoryOnly
+    ? `Your risk score is normally the total of the points from each questionnaire answer. This profile has no answers, so it was not scored; the ${bandLabel} band below is the category recorded.`
+    : `Your risk score is the total of the points from each questionnaire answer (shown at the right of every option). ` +
     `A higher total reflects a higher capacity for risk.` +
     (score != null ? ` Your total of ${scoreText} places you in the ${bandLabel} band shown below:` : "");
   const explainLines = wrap(ascii(explain), helv, 9, CONTENT_W);
@@ -504,7 +558,13 @@ export async function renderRiskProfilePdf(args: RenderRiskProfileArgs): Promise
         ? { title: "SUBMITTED ONLINE BY THE CLIENT", tone: primary, rows: [["Submitted on", fmtDateTimeIst(profile.signedAt)], ["IP address", v.ip ?? ""]] }
         : method === "client_physical"
           ? { title: "SIGNED PHYSICAL FORM", tone: primary, rows: [["Signed on", stampText(signedAtTs, signedOn)]] }
-          : { title: "RECORDED BY THE ADVISER", tone: SLATE, rows: [["Recorded on", stampText(signedAtTs, signedOn)]] };
+          : categoryOnly
+            ? {
+                title: profile.provisional ? "PROVISIONAL - NOT CONFIRMED BY THE CLIENT" : "RECORDED BY THE ADVISER",
+                tone: SLATE,
+                rows: [["Recorded on", stampText(signedAtTs, signedOn)], ["Basis", "Category only - no answers"]],
+              }
+            : { title: "RECORDED BY THE ADVISER", tone: SLATE, rows: [["Recorded on", stampText(signedAtTs, signedOn)]] };
   proof.rows = proof.rows.filter(([, val]) => val && val !== "-");
 
   const colGap = 18;
@@ -523,14 +583,23 @@ export async function renderRiskProfilePdf(args: RenderRiskProfileArgs): Promise
   } else if (method === "client_otp") {
     page.drawText("Confirmed electronically", { x: MARGIN, y: top - sigBoxH + 8, size: 10, font: helv, color: MUTED });
   }
+  // No answers, no signature and not a client-side method: the client did not
+  // confirm this record, so there is no signature line to print.
+  const unconfirmed = categoryOnly && !sigImg && !String(method).startsWith("client_");
   let ly = top - sigBoxH - 4;
-  page.drawRectangle({ x: MARGIN, y: ly, width: colW - 10, height: 0.8, color: SLATE });
-  ly -= 13;
-  page.drawText("Client's signature", { x: MARGIN, y: ly, size: 8, font: helv, color: MUTED });
-  ly -= 14;
-  page.drawText(ascii(truncate(clientName, bold, 10.5, colW - 10)), { x: MARGIN, y: ly, size: 10.5, font: bold, color: INK });
-  ly -= 13;
-  page.drawText(ascii(`Date: ${stampText(signedAtTs, signedOn)}`), { x: MARGIN, y: ly, size: 9, font: helv, color: SLATE });
+  if (unconfirmed) {
+    page.drawText("Not confirmed by the client", { x: MARGIN, y: top - 20, size: 10.5, font: bold, color: SLATE });
+    const hint = wrap(ascii(`${clientName} has not answered or signed this risk profile.`), helv, 9, colW - 10);
+    hint.forEach((ln, i) => page.drawText(ln, { x: MARGIN, y: top - 36 - i * 12, size: 9, font: helv, color: MUTED }));
+  } else {
+    page.drawRectangle({ x: MARGIN, y: ly, width: colW - 10, height: 0.8, color: SLATE });
+    ly -= 13;
+    page.drawText("Client's signature", { x: MARGIN, y: ly, size: 8, font: helv, color: MUTED });
+    ly -= 14;
+    page.drawText(ascii(truncate(clientName, bold, 10.5, colW - 10)), { x: MARGIN, y: ly, size: 10.5, font: bold, color: INK });
+    ly -= 13;
+    page.drawText(ascii(`Date: ${stampText(signedAtTs, signedOn)}`), { x: MARGIN, y: ly, size: 9, font: helv, color: SLATE });
+  }
 
   // Right: how it was confirmed.
   const px = MARGIN + colW + colGap;
@@ -568,7 +637,15 @@ export async function renderRiskProfilePdf(args: RenderRiskProfileArgs): Promise
   y -= 12;
 
   // ── Disclaimer ───────────────────────────────────────────────────────────
-  const discBlocks = DISCLAIMER_PARAGRAPHS.map((p) => wrap(ascii(p), helv, 7.2, CONTENT_W));
+  // A profile with no answers is not "based on the responses recorded above".
+  const discParas = categoryOnly
+    ? DISCLAIMER_PARAGRAPHS.map((p) =>
+        p.startsWith("This risk profile is based on the responses")
+          ? "This risk profile records a category only: the client has not answered the questionnaire or confirmed it. It should be completed by the client before it is relied on to assess the suitability of schemes, and reviewed at least annually and whenever the client's circumstances, goals or investment horizon change."
+          : p
+      )
+    : DISCLAIMER_PARAGRAPHS;
+  const discBlocks = discParas.map((p) => wrap(ascii(p), helv, 7.2, CONTENT_W));
   ensure(26 + discBlocks.reduce((s, b) => s + b.length * 9 + 7, 0));
 
   page.drawText("DISCLAIMER", { x: MARGIN, y, size: 9, font: bold, color: primary });
@@ -592,26 +669,45 @@ export async function renderRiskProfilePdf(args: RenderRiskProfileArgs): Promise
 
 /* ───────────────────────── page furniture ───────────────────────── */
 
-/** Full masthead: firm name + tagline on the brand bar, ref + date on the right. */
+/**
+ * The firm's logo on a white plate at the left of a brand bar (a dark logo would vanish on a dark
+ * brand colour), scaled to fit `maxW` x `maxH`. Returns where the firm name starts.
+ */
+function drawLogoPlate(page: PDFPage, logo: PDFImage | null, midY: number, maxW: number, maxH: number, pad: number): number {
+  if (!logo) return MARGIN;
+  const k = Math.min(maxW / logo.width, maxH / logo.height);
+  const w = logo.width * k;
+  const h = logo.height * k;
+  page.drawRectangle({ x: MARGIN, y: midY - h / 2 - pad, width: w + pad * 2, height: h + pad * 2, color: WHITE });
+  page.drawImage(logo, { x: MARGIN + pad, y: midY - h / 2, width: w, height: h });
+  return MARGIN + w + pad * 2 + 12;
+}
+
+/** Full masthead: logo, firm name + tagline on the brand bar, ref + date on the right. */
 function drawMasthead(page: PDFPage, ctx: Ctx): number {
   const { helv, bold, primary, brand } = ctx;
   page.drawRectangle({ x: 0, y: H - HEADER_H, width: W, height: HEADER_H, color: primary });
 
-  const nameSize = fitSize(ascii(ctx.firmName), bold, CONTENT_W - 150, 19, 13);
-  page.drawText(ascii(ctx.firmName), {
-    x: MARGIN,
-    y: H - 38,
-    size: nameSize,
-    font: bold,
-    color: WHITE,
+  const right: string[] = [ctx.refId ?? "", fmtDateTimeIst(ctx.generatedAt)].filter(Boolean);
+  const nameX = drawLogoPlate(page, ctx.logo, H - HEADER_H / 2, 96, 42, 5);
+  // The name and tagline stop short of the reference and date on the right.
+  const rightW = Math.max(0, ...right.map((t) => helv.widthOfTextAtSize(ascii(t), 9.5)));
+  const textW = W - MARGIN - rightW - 16 - nameX;
+
+  // A long legal name goes onto a second line rather than being cut.
+  const name = ascii(ctx.firmName);
+  const oneSize = fitSize(name, bold, textW, 19, 13);
+  const two = bold.widthOfTextAtSize(name, oneSize) > textW;
+  const nameSize = two ? 12 : oneSize;
+  const wrapped = two ? wrap(name, bold, nameSize, textW) : [name];
+  const lines = wrapped.length > 2 ? [wrapped[0], wrapped.slice(1).join(" ")] : wrapped;
+  lines.forEach((ln, i) => {
+    page.drawText(truncate(ln, bold, nameSize, textW), { x: nameX, y: H - (two ? 30 : 38) - i * 15, size: nameSize, font: bold, color: WHITE });
   });
 
-  const tagline = brand.arn
-    ? "AMFI Registered Mutual Fund Distributor"
-    : "Mutual Fund Distributor";
-  page.drawText(ascii(tagline), { x: MARGIN, y: H - 57, size: 10, font: bold, color: blend(WHITE, 0.85) });
+  const tagline = ascii(brand.arn ? "AMFI Registered Mutual Fund Distributor" : "Mutual Fund Distributor");
+  page.drawText(tagline, { x: nameX, y: H - (two ? 62 : 57), size: fitSize(tagline, bold, textW, 10, 7), font: bold, color: blend(WHITE, 0.85) });
 
-  const right: string[] = [ctx.refId ?? "", fmtDateTimeIst(ctx.generatedAt)].filter(Boolean);
   right.forEach((t, i) => {
     const s = ascii(t);
     const tw = helv.widthOfTextAtSize(s, 9.5);
@@ -632,9 +728,11 @@ function drawSlimHeader(page: PDFPage, ctx: Ctx) {
   const { bold, helv, primary } = ctx;
   const h = 30;
   page.drawRectangle({ x: 0, y: H - h, width: W, height: h, color: primary });
+  const nameX = drawLogoPlate(page, ctx.logo, H - h / 2, 54, 18, 3);
+  const textW = CONTENT_W - 140 - (nameX - MARGIN);
   const name = ascii(ctx.firmName);
-  const size = fitSize(name, bold, CONTENT_W - 140, 11, 8);
-  page.drawText(name, { x: MARGIN, y: H - 20, size, font: bold, color: WHITE });
+  const size = fitSize(name, bold, textW, 11, 8);
+  page.drawText(truncate(name, bold, size, textW), { x: nameX, y: H - 20, size, font: bold, color: WHITE });
   const r = ascii(ctx.refId ?? "");
   if (r) {
     const rw = helv.widthOfTextAtSize(r, 9);
@@ -655,6 +753,39 @@ function drawFooterBar(page: PDFPage, ctx: Ctx) {
 }
 
 /** Centred small-caps section title with a rule either side. */
+/**
+ * PAN, mobile and email, in a strip joined to the one above. An email too long
+ * for its column takes a line of its own, so it is never cut short.
+ */
+function drawClientDetails(page: PDFPage, ctx: Ctx, y: number, investor: RiskProfileInvestor): number {
+  const size = 8.5;
+  const cells: Array<[label: string, value: string]> = [];
+  // Only the client's OWN PAN: the stored value can be an import key holding a
+  // guardian's PAN (lib/investors/pan-display.ts).
+  if (investor.pan !== undefined) cells.push(["PAN", ownPan(investor.pan) ?? "-"]);
+  if (investor.phone !== undefined) cells.push(["Mobile", investor.phone?.trim() || "-"]);
+  if (investor.email !== undefined) cells.push(["Email", investor.email?.trim() || "-"]);
+  if (!cells.length) return y;
+
+  // Columns line up with the strip above; the last cell has the rest of the width.
+  const step = CONTENT_W * 0.27;
+  const placed = cells.map(([label, value], i) => ({ text: ascii(`${label}: ${value}`), x: MARGIN + 14 + i * step, line: 0 }));
+  const last = placed[placed.length - 1];
+  if (last.x + ctx.helv.widthOfTextAtSize(last.text, size) > MARGIN + CONTENT_W - 8) {
+    last.x = MARGIN + 14;
+    last.line = placed.length > 1 ? 1 : 0;
+  }
+  const height = 30 + 14 * last.line;
+  page.drawRectangle({ x: MARGIN, y: y - height, width: CONTENT_W, height, color: PAPER, borderColor: LINE, borderWidth: 0.8 });
+  for (const c of placed) {
+    // Shrinks only an address longer than the whole strip.
+    const room = MARGIN + CONTENT_W - 8 - c.x;
+    const fit = Math.min(size, (size * room) / ctx.helv.widthOfTextAtSize(c.text, size));
+    page.drawText(c.text, { x: c.x, y: y - 19 - 14 * c.line, size: fit, font: ctx.helv, color: SLATE });
+  }
+  return y - height;
+}
+
 function sectionRule(page: PDFPage, ctx: Ctx, y: number, title: string): number {
   const { bold, primary } = ctx;
   const t = ascii(title);

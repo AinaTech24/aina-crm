@@ -14,11 +14,12 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Calendar, ChevronDown, CalendarX } from "lucide-react";
 import { formatDate, formatRelative } from "@/lib/utils";
-import { REVIEW_MEETING_STATUSES } from "@/db/schema/review_meetings";
 import { BulkTable, type BulkColumn, type BulkAction } from "@/components/common/BulkTable";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { Pager } from "@/components/common/Pager";
 import { useToast } from "@/components/ui/Toast";
 import { DeleteMeetingButton } from "./DeleteMeetingButton";
+import { MEETING_STATUS_CHOICES, statusOptions } from "@/lib/review-meetings/status-choices";
 
 const TYPE_LABEL: Record<string, string> = {
   portfolio_review: "Portfolio Review", goal_review: "Goal Review", new_investment_discussion: "New Investment",
@@ -133,8 +134,7 @@ function CancelMeetingButton({ id, disabled }: { id: string; disabled?: boolean 
 
 function actionsFor(rmOptions: { value: string; label: string }[]): BulkAction[] {
   return [
-    // "Rescheduled" needs a new date, which a bulk action cannot ask for.
-    { kind: "status", label: "Set status", options: REVIEW_MEETING_STATUSES.filter((s) => s !== "rescheduled").map((s) => [s, s.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase())] as [string, string]) },
+    { kind: "status", label: "Set status", options: statusOptions(MEETING_STATUS_CHOICES) },
     ...(rmOptions.length ? [{ kind: "assign", label: "Reassign RM", options: rmOptions } as BulkAction] : []),
   ];
 }
@@ -151,24 +151,64 @@ const cancelColumn: BulkColumn<Row> = {
   ),
 };
 
+/** A column the person added from the field list: plain text from `row.extra`. */
+function extraColumn(key: string, label: string): BulkColumn<Row> {
+  return {
+    key: `x:${key}`, colKey: `x:${key}`, header: label,
+    thClass: "text-left py-2 font-medium whitespace-nowrap",
+    tdClass: "py-3 text-xs whitespace-nowrap",
+    render: (m) => {
+      const v = m.extra?.[key];
+      return v ? v : <span className="text-muted-foreground">—</span>;
+    },
+  };
+}
+
+/** Built-in columns + added ones in the saved order, with the cancel / delete slot last. */
+function arrangeColumns(defs: BulkColumn<Row>[], colOrder: string[] | undefined, extraCols: { key: string; label: string }[]): BulkColumn<Row>[] {
+  const all = new Map<string, BulkColumn<Row>>(defs.map((c) => [c.key, c]));
+  for (const e of extraCols) all.set(`x:${e.key}`, extraColumn(e.key, e.label));
+  const keys: string[] = [];
+  for (const k of colOrder ?? []) if (all.has(k) && !keys.includes(k)) keys.push(k);
+  for (const k of all.keys()) if (!keys.includes(k)) keys.push(k);
+  return [...keys.map((k) => all.get(k)!), cancelColumn];
+}
+
 export function MeetingsBulkTable({
   upcoming,
   past,
+  upcomingTotal,
+  pastTotal,
+  upcomingPage,
+  pastPage,
+  pageSize,
   rmOptions,
   toolbar,
+  colOrder,
+  extraCols = [],
 }: {
+  /** One page of each list; the totals count every meeting the filters match. */
   upcoming: Row[];
   past: Row[];
+  upcomingTotal: number;
+  pastTotal: number;
+  upcomingPage: number;
+  pastPage: number;
+  pageSize: number;
   rmOptions: { value: string; label: string }[];
+  /** Column keys in the person's order (built-ins, then `x:<field>` added ones); see lib/list-columns. */
+  colOrder?: string[];
+  /** The fields the person added; each row carries its values in `row.extra[key]`. */
+  extraCols?: { key: string; label: string }[];
   /** Search + filter + columns + view controls, rendered in the Past table header. */
   toolbar?: ReactNode;
 }) {
   const actions = actionsFor(rmOptions);
   const [upcomingOpen, setUpcomingOpen] = useState(false); // collapsed by default
 
-  const upcomingCols: BulkColumn<Row>[] = [
+  const upcomingDefs: BulkColumn<Row>[] = [
     {
-      key: "date", header: "Date", tdClass: "px-4 py-3 whitespace-nowrap",
+      key: "date", colKey: "date", header: "Date", tdClass: "px-4 py-3 whitespace-nowrap",
       render: (m) => (
         <>
           <Link href={`/dashboard/review-meetings/${m.id}`} className="font-medium tabular-nums hover:underline">
@@ -180,9 +220,9 @@ export function MeetingsBulkTable({
         </>
       ),
     },
-    { key: "client", header: "Client", tdClass: "py-3", render: clientCell },
+    { key: "client", colKey: "client", header: "Client", tdClass: "py-3", render: clientCell },
     {
-      key: "category", header: "Category", tdClass: "py-3",
+      key: "category", colKey: "category", header: "Category", tdClass: "py-3",
       render: (m) => (
         <>
           <span className={`chip text-2xs ${CATEGORY_TONE[m.category ?? "review"] ?? ""}`}>{CATEGORY_LABEL[m.category ?? "review"] ?? m.category}</span>
@@ -191,7 +231,7 @@ export function MeetingsBulkTable({
       ),
     },
     {
-      key: "agenda", header: "Agenda", tdClass: "py-3 text-xs",
+      key: "agenda", colKey: "agenda", header: "Agenda", tdClass: "py-3 text-xs",
       render: (m) =>
         m.subject ? (
           <>
@@ -202,15 +242,14 @@ export function MeetingsBulkTable({
           TYPE_LABEL[m.meeting_type] ?? m.meeting_type
         ),
     },
-    { key: "mode", header: "Mode", tdClass: "py-3", render: (m) => <span className={`chip ${MODE_TONE[m.meeting_mode] ?? ""}`}>{MODE_LABEL[m.meeting_mode] ?? m.meeting_mode}</span> },
-    { key: "rm", header: "RM", tdClass: "py-3 text-xs", render: (m) => m.rm_name ?? "" },
-    { key: "status", header: "Status", thClass: "text-left py-2 font-medium", tdClass: "py-3", render: (m) => <span className={`chip capitalize ${STATUS_TONE[m.status] ?? ""}`}>{String(m.status).replace(/_/g, " ")}</span> },
-    cancelColumn,
+    { key: "mode", colKey: "mode", header: "Mode", tdClass: "py-3", render: (m) => <span className={`chip ${MODE_TONE[m.meeting_mode] ?? ""}`}>{MODE_LABEL[m.meeting_mode] ?? m.meeting_mode}</span> },
+    { key: "rm", colKey: "rm", header: "RM", tdClass: "py-3 text-xs", render: (m) => m.rm_name ?? "" },
+    { key: "status", colKey: "status", header: "Status", thClass: "text-left py-2 font-medium", tdClass: "py-3", render: (m) => <span className={`chip capitalize ${STATUS_TONE[m.status] ?? ""}`}>{String(m.status).replace(/_/g, " ")}</span> },
   ];
 
-  const pastCols: BulkColumn<Row>[] = [
+  const pastDefs: BulkColumn<Row>[] = [
     {
-      key: "date", header: "Date", tdClass: "px-4 py-3 text-xs tabular-nums whitespace-nowrap",
+      key: "date", colKey: "date", header: "Date", tdClass: "px-4 py-3 text-xs tabular-nums whitespace-nowrap",
       render: (m) => (
         <>
           <Link href={`/dashboard/review-meetings/${m.id}`} className="font-medium hover:underline">{formatDate(m.meeting_date)}</Link>
@@ -218,9 +257,10 @@ export function MeetingsBulkTable({
         </>
       ),
     },
-    { key: "client", header: "Client", tdClass: "py-3", render: clientCell },
+    { key: "client", colKey: "client", header: "Client", tdClass: "py-3", render: clientCell },
     {
-      key: "type", header: "Type", tdClass: "py-3 text-xs",
+      // The same column as the upcoming list's "Agenda" (one entry in the column menu).
+      key: "agenda", colKey: "agenda", header: "Type", tdClass: "py-3 text-xs",
       render: (m) =>
         m.subject ? (
           <>
@@ -231,14 +271,14 @@ export function MeetingsBulkTable({
           TYPE_LABEL[m.meeting_type] ?? m.meeting_type
         ),
     },
-    { key: "status", header: "Status", tdClass: "py-3", render: (m) => <span className={`chip capitalize ${STATUS_TONE[m.status] ?? ""}`}>{String(m.status).replace(/_/g, " ")}</span> },
+    { key: "status", colKey: "status", header: "Status", tdClass: "py-3", render: (m) => <span className={`chip capitalize ${STATUS_TONE[m.status] ?? ""}`}>{String(m.status).replace(/_/g, " ")}</span> },
     {
-      key: "actions", header: "Action items", thClass: "text-right py-2 font-medium", tdClass: "py-3 text-right tabular-nums",
+      key: "actions", colKey: "actions", header: "Action items", thClass: "text-right py-2 font-medium", tdClass: "py-3 text-right tabular-nums",
       render: (m) => (m.action_count > 0 ? <span className={m.follow_up_task_created === "true" ? "text-emerald-600" : "text-amber-600"}>{m.action_count}</span> : ""),
     },
-    { key: "attach", header: "Attachments", thClass: "text-right py-2 font-medium", tdClass: "py-3 text-right tabular-nums text-muted-foreground", render: (m) => (m.attach_count > 0 ? m.attach_count : "") },
+    { key: "attach", colKey: "attach", header: "Attachments", thClass: "text-right py-2 font-medium", tdClass: "py-3 text-right tabular-nums text-muted-foreground", render: (m) => (m.attach_count > 0 ? m.attach_count : "") },
     {
-      key: "notes", header: "Notes", thClass: "text-left py-2 font-medium", tdClass: "py-3 text-xs text-muted-foreground max-w-[260px] truncate",
+      key: "notes", colKey: "notes", header: "Notes", thClass: "text-left py-2 font-medium", tdClass: "py-3 text-xs text-muted-foreground max-w-[260px] truncate",
       render: (m) =>
         m.meeting_notes
           ? m.meeting_notes
@@ -246,13 +286,17 @@ export function MeetingsBulkTable({
             ? null
             : <span className="italic">No notes yet</span>,
     },
-    cancelColumn,
   ];
+
+  // The person's column order, then the fields they added; the cancel / delete
+  // slot stays last. A key a table does not draw is simply skipped there.
+  const upcomingCols = arrangeColumns(upcomingDefs, colOrder, extraCols);
+  const pastCols = arrangeColumns(pastDefs, colOrder, extraCols);
 
   return (
     <div className="space-y-6">
       {/* Upcoming — only shown when there ARE upcoming meetings; collapsed by default. */}
-      {upcoming.length > 0 && (
+      {upcomingTotal > 0 && (
         <div className="card-surface overflow-hidden">
           <button
             type="button"
@@ -262,13 +306,16 @@ export function MeetingsBulkTable({
           >
             <span className="flex items-center gap-2">
               <Calendar className="size-4 text-muted-foreground" /> Upcoming meetings
-              <span className="chip bg-secondary text-muted-foreground text-2xs">{upcoming.length}</span>
+              <span className="chip bg-secondary text-muted-foreground text-2xs">{upcomingTotal}</span>
             </span>
             <ChevronDown className={`size-4 text-muted-foreground transition-transform duration-300 ${upcomingOpen ? "" : "-rotate-90"}`} />
           </button>
           <div className={`grid transition-[grid-template-rows] duration-300 ease-in-out ${upcomingOpen ? "grid-rows-[1fr]" : "grid-rows-[0fr]"}`}>
             <div className="overflow-hidden">
-              <BulkTable rows={upcoming} columns={upcomingCols} endpoint="/api/review-meetings/bulk" actions={actions} itemLabel="meeting" rowHref={meetingHref} />
+              <BulkTable key={`upcoming-${upcomingPage}`} rows={upcoming} columns={upcomingCols} endpoint="/api/review-meetings/bulk" actions={actions} itemLabel="meeting" rowHref={meetingHref} tableKey="meetings-upcoming" />
+              <div className="px-4 pb-3">
+                <Pager param="upage" page={upcomingPage} totalPages={Math.max(1, Math.ceil(upcomingTotal / pageSize))} total={upcomingTotal} pageSize={pageSize} />
+              </div>
             </div>
           </div>
         </div>
@@ -277,16 +324,16 @@ export function MeetingsBulkTable({
       {/* Past — the toolbar (search + filters + columns + view) lives in its header. */}
       <div className="card-surface">
         <div className="border-b border-border px-4 py-2.5 flex items-center justify-between gap-3 flex-wrap">
-          <span className="font-semibold whitespace-nowrap">Past meetings ({past.length})</span>
+          <span className="font-semibold whitespace-nowrap">Past meetings ({pastTotal})</span>
           {toolbar && <div className="flex-1 min-w-[260px] flex justify-end">{toolbar}</div>}
         </div>
-        {past.length === 0 ? (
+        {pastTotal === 0 ? (
           /* "No past meetings match." was shown for BOTH an empty book and a
              filtered-out list, so a firm with no meetings at all was told its
              filter matched nothing and given no way forward. Split the two. */
           <div className="p-12 text-center">
             <Calendar className="size-8 mx-auto text-muted-foreground/50" />
-            {upcoming.length === 0 ? (
+            {upcomingTotal === 0 ? (
               <>
                 <div className="mt-3 font-semibold">No meetings yet</div>
                 <p className="mt-1 text-sm text-muted-foreground max-w-sm mx-auto leading-relaxed">
@@ -301,14 +348,19 @@ export function MeetingsBulkTable({
               <>
                 <div className="mt-3 font-semibold">Nothing completed yet</div>
                 <p className="mt-1 text-sm text-muted-foreground max-w-sm mx-auto leading-relaxed">
-                  {upcoming.length} {upcoming.length === 1 ? "meeting is" : "meetings are"} scheduled.
+                  {upcomingTotal} {upcomingTotal === 1 ? "meeting is" : "meetings are"} scheduled.
                   Once you mark one done it moves here, with its notes.
                 </p>
               </>
             )}
           </div>
         ) : (
-          <BulkTable rows={past.slice(0, 50)} columns={pastCols} endpoint="/api/review-meetings/bulk" actions={actions} itemLabel="meeting" scrollBody rowHref={meetingHref} />
+          <>
+            <BulkTable key={`past-${pastPage}`} rows={past} columns={pastCols} endpoint="/api/review-meetings/bulk" actions={actions} itemLabel="meeting" scrollBody rowHref={meetingHref} tableKey="meetings-upcoming" />
+            <div className="px-4 pb-3 border-t border-border">
+              <Pager param="ppage" page={pastPage} totalPages={Math.max(1, Math.ceil(pastTotal / pageSize))} total={pastTotal} pageSize={pageSize} />
+            </div>
+          </>
         )}
       </div>
     </div>

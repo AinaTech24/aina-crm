@@ -7,7 +7,7 @@ import { attendeeIs } from "@/lib/review-meetings/attendees";
 import { Suspense } from "react";
 import {
   Phone, Mail, MessageCircle, MapPin, AlertTriangle, User2, ShieldCheck, ArrowRight, Wallet,
-  Download, FileText, Receipt, CalendarPlus, TrendingUp, PieChart, Percent, Sparkles,
+  Download, FileText, Receipt, CalendarPlus, ListPlus, TrendingUp, PieChart, Percent, Sparkles,
 } from "lucide-react";
 import { DownloadButton } from "@/components/common/SecureLinkButtons";
 import { withTenant } from "@/db/client";
@@ -37,6 +37,7 @@ import { TASK_DEAD } from "@/lib/metrics/tasks";
 import { SR_CLOSED } from "@/lib/metrics/service";
 import { CheckInButton, LogActivityButton } from "@/components/activities/ActivityLogger";
 import { ChangeLogButton } from "@/components/common/ChangeLog";
+import { ClientMasterDownload } from "@/components/investors/ClientMasterDownload";
 import { RecordProvenance } from "@/components/common/RecordProvenance";
 import { RowActions } from "@/components/common/RowActions";
 import { RecordMenu, RecordMenuSeparator } from "@/components/common/RecordMenu";
@@ -48,6 +49,7 @@ import { OnboardingWizardButton } from "@/components/investors/OnboardingWizard"
 import { SendTemplateButtons } from "@/components/comms/SendTemplateButtons";
 import { NomineeSection } from "@/components/investors/NomineeSection";
 import { ReferralSection } from "@/components/investors/ReferralSection";
+import { ClientSipList } from "@/components/investors/ClientSipList";
 import { CustomFieldsCard } from "@/components/common/CustomFieldsCard";
 import { RiskProfilePdfButtons } from "@/components/risk-profile/RiskProfileName";
 import { SendRiskProfileLinkButton } from "@/components/risk-profile/SendRiskProfileLinkButton";
@@ -88,10 +90,13 @@ import { ReviewCadenceEditor } from "@/components/investors/ReviewCadenceEditor"
 import { PortalAccessButton } from "@/components/investors/PortalAccessButton";
 import { RecordBusinessImpact } from "@/components/investors/RecordBusinessImpact";
 import { ClientActiveToggle } from "@/components/investors/ClientActiveToggle";
+import { ClientReportButton } from "@/components/investors/ClientReportButton";
+import { CLIENT_REPORT_FLAG } from "@/lib/investors/client-report-sections";
 import { ClientSummaryStrip } from "@/components/investors/ClientSummaryStrip";
 import { ClientReadinessStrip } from "@/components/investors/ClientReadinessStrip";
 import { PanReveal } from "@/components/investors/PanReveal";
 import { HoldingsTable } from "@/components/investors/HoldingsTable";
+import { computeHoldingsTotals } from "@/lib/finance/holdings-totals";
 import { SuitabilityCard } from "@/components/investors/SuitabilityCard";
 import { KycDataViewer } from "@/components/investors/KycDataViewer";
 import { Stat } from "@/components/dashboards/DashboardShared";
@@ -459,6 +464,11 @@ export default async function InvestorDetailPage({ params }: { params: Promise<{
   const holdingsCount = data.valuation?.holdings?.length ?? 0;
   const hasPortfolio = holdingsCount > 0 || data.txCount > 0 || data.folios.length > 0;
   const v = data.valuation;
+  // When some holding's cost is unknown the book-wide Invested / Gain / XIRR are blank. The cards then show
+  // the same partial totals as the holdings table's Total row: the schemes with a cost on record, marked "≈".
+  const openHoldings = (v?.holdings ?? []).filter((h) => h.netUnits > 0.0005 || (h.currentValue ?? 0) > 0);
+  const part = computeHoldingsTotals(openHoldings);
+  const partNote = `Covers ${part.costRows} of ${part.rows} schemes whose cost is on record`;
 
   // A tap on Call / Email / WhatsApp asks "how did it go?" (ActivityLauncher).
   const logAttrs = contactLogAttrs({ type: "investor", id: inv.id, name: inv.name });
@@ -527,9 +537,15 @@ export default async function InvestorDetailPage({ params }: { params: Promise<{
             {(can(session.roles, "investor.edit.all", session.permissions) || can(session.roles, "investor.edit.assigned", session.permissions)) && (
               <ClientActiveToggle investorId={inv.id} name={inv.name} status={inv.status ?? null} />
             )}
+            {license.featureFlags?.[CLIENT_REPORT_FLAG] === true && (
+              <ClientReportButton investorId={inv.id} clientName={inv.name} />
+            )}
             <RecordMenu>
               <Link href={`/dashboard/review-meetings/new?investorId=${inv.id}`} className={MENU_ITEM}>
                 <CalendarPlus className={MENU_ICON} /> Schedule review meeting
+              </Link>
+              <Link href={`/dashboard/tasks/new?investorId=${inv.id}&from=client`} className={MENU_ITEM}>
+                <ListPlus className={MENU_ICON} /> Add task
               </Link>
               <CheckInButton subject={{ type: "investor", id: inv.id, name: inv.name, phone: inv.phone }} triggerClassName={MENU_ITEM} />
               <RecordBusinessImpact investorId={inv.id} triggerClassName={MENU_ITEM} />
@@ -537,6 +553,7 @@ export default async function InvestorDetailPage({ params }: { params: Promise<{
               <AiClientBrief investorId={inv.id} name={inv.name} phone={inv.phone} triggerClassName={MENU_ITEM} />
               <PortalAccessButton investorId={inv.id} triggerClassName={MENU_ITEM} />
               <ChangeLogButton entityType="investor" entityId={inv.id} triggerClassName={MENU_ITEM} />
+              <ClientMasterDownload investorId={inv.id} name={inv.name} triggerClassName={MENU_ITEM} />
               <RelatedListsManager moduleKey="investors-detail" sections={INVESTOR_DETAIL_SECTIONS} triggerClassName={MENU_ITEM} />
               <RecordMenuSeparator />
               {(can(session.roles, "investor.edit.all", session.permissions) || can(session.roles, "investor.edit.assigned", session.permissions)) && (
@@ -668,8 +685,8 @@ export default async function InvestorDetailPage({ params }: { params: Promise<{
                   <Stat
                     icon={Wallet}
                     label="Invested"
-                    value={v.investedNet != null ? formatMoney(v.investedNet) : v.investedEstimate != null ? `≈ ${formatMoney(v.investedEstimate)}` : "—"}
-                    sub={v.investedNet != null ? undefined : v.investedEstimate != null ? "Estimated — some redemptions are missing from the RTA history" : "Cost unknown for some holdings"}
+                    value={v.investedNet != null ? formatMoney(v.investedNet) : part.invested != null ? `≈ ${formatMoney(part.invested)}` : "—"}
+                    sub={v.investedNet != null ? undefined : part.invested != null ? partNote : "Cost unknown for these holdings"}
                     tone="muted"
                   />
                   <Stat
@@ -682,15 +699,19 @@ export default async function InvestorDetailPage({ params }: { params: Promise<{
                   <Stat
                     icon={TrendingUp}
                     label="Gain"
-                    value={v.gain != null ? formatMoney(v.gain) : "—"}
-                    sub={v.absoluteReturn != null ? formatPercent(v.absoluteReturn * 100) : v.gain == null ? "Needs every holding priced" : undefined}
-                    tone={v.gain == null ? "muted" : v.gain > 0 ? "emerald" : v.gain < 0 ? "rose" : "muted"}
+                    value={v.gain != null ? formatMoney(v.gain) : part.gain != null ? `≈ ${formatMoney(part.gain)}` : "—"}
+                    sub={
+                      v.absoluteReturn != null ? formatPercent(v.absoluteReturn * 100)
+                      : part.gain != null ? `${part.absRet != null ? `≈ ${formatPercent(part.absRet)} · ` : ""}${partNote}`
+                      : "Needs a cost and a price for at least one holding"
+                    }
+                    tone={(v.gain ?? part.gain) == null ? "muted" : (v.gain ?? part.gain)! > 0 ? "emerald" : (v.gain ?? part.gain)! < 0 ? "rose" : "muted"}
                   />
                   <Stat
                     icon={Percent}
                     label="XIRR"
-                    value={v.xirr != null ? formatPercent(v.xirr * 100) : "—"}
-                    sub={v.xirr == null ? "Needs the full transaction history" : "Annualised"}
+                    value={v.xirr != null ? formatPercent(v.xirr * 100) : v.xirrPartial != null ? `≈ ${formatPercent(v.xirrPartial * 100)}` : "—"}
+                    sub={v.xirr != null ? "Annualised" : v.xirrPartial != null ? "Annualised · schemes with a complete history" : "Needs the transaction history"}
                     tone="muted"
                   />
                 </div>
@@ -742,20 +763,17 @@ export default async function InvestorDetailPage({ params }: { params: Promise<{
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             {data.sips.length > 0 && (
               <Section id="rel-sips" title="SIPs" count={data.sips.filter((s) => s.status === "active").length} countLabel="active">
-                <ul className="divide-y">
-                  {data.sips.map((s) => (
-                    <li key={s.id} className="py-2.5 flex items-center justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="font-medium text-sm truncate">{s.schemeName ?? s.schemeCode}</div>
-                        <div className="text-xs text-muted-foreground capitalize">{s.frequency} · day {s.sipDate}</div>
-                      </div>
-                      <div className="text-right shrink-0">
-                        <div className="font-medium tabular-nums">{formatINR(Number(s.amount))}</div>
-                        <Badge tone={s.status === "active" ? "success" : "neutral"}>{s.status}</Badge>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
+                <ClientSipList
+                  sips={data.sips.map((s) => ({
+                    id: s.id,
+                    schemeName: s.schemeName,
+                    schemeCode: s.schemeCode,
+                    frequency: s.frequency,
+                    sipDate: s.sipDate,
+                    amount: s.amount,
+                    status: s.status,
+                  }))}
+                />
               </Section>
             )}
 

@@ -26,7 +26,7 @@ import { sql } from "drizzle-orm";
 import { withTenant, withSystem } from "@/db/client";
 import { processRtaFile } from "@/lib/rta/process";
 import { decodeRtaToText } from "@/lib/rta/decode";
-import { extractRtaFileFromZip } from "@/lib/rta/unzip";
+import { extractRtaFileFromZip, describeZip } from "@/lib/rta/unzip";
 // RTA zip is uploaded to S3 (full file, no web-server body cap), parsed, then
 // deleted from S3 immediately — transient, never retained.
 import { getObjectBytes, deleteObject, putObject } from "@/lib/storage/s3";
@@ -36,9 +36,15 @@ import { parseRtaCsv, parseRtaRows } from "@/lib/rta";
 import { Q, RTA_BACKGROUND_PRIORITY } from "./queues";
 import { importRtaFolios, type RtaImportSummary } from "@/lib/rta/import";
 import { isSpreadsheet, readSpreadsheetToRows } from "@/lib/rta/xls";
-import { RICH_KINDS, classifyMailback } from "@/lib/rta/classify-mailback";
-import { getMailbackPasswords, passwordsToTry } from "@/lib/rta/mailback-config";
+import { isEncryptedOffice, openEncryptedOffice, encryptedOfficeMessage } from "@/lib/rta/office-decrypt";
+import { RICH_KINDS, classifyMailback, isSipRejectionFileName } from "@/lib/rta/classify-mailback";
+import { reconcileSipKind } from "@/lib/rta/sip-kind";
+import { appendMailbackPassword, getMailbackPasswords, passwordsToTry } from "@/lib/rta/mailback-config";
 import { matchBookedBusinessAfterImport } from "@/lib/business/rta-match";
+import { materialiseSipRejectionsAfterImport } from "@/lib/rta/sip-rejection-rows";
+import { inferKycFromHoldingsAfterImport } from "@/lib/kyc/holder-inference";
+import { passwordVariants } from "@/lib/rta/password-variants";
+import { createNotification } from "@/lib/notifications/create";
 import { retireEmptyPlaceholdersAfterImport } from "@/lib/rta/placeholder-sweep";
 import { restoreTrashedHoldersAfterImport } from "@/lib/investors/holds-money";
 import { reactivateReturningClientsAfterImport } from "@/lib/investors/client-return";
@@ -57,6 +63,13 @@ export type RtaImportJob = {
   password?: string;
   /** Every saved password for this source, tried in order until one opens the archive. */
   passwords?: string[];
+  /** A person typed `password` for this upload and asked for it to be kept when it proves right. */
+  rememberPassword?: boolean;
+  /**
+   * More passwords typed for this upload (the bulk uploader takes several, one per line). Tried after the saved
+   * ones; with `rememberPassword`, whichever of them (or `password`) actually opens the archive is kept.
+   */
+  typedPasswords?: string[];
   userId: string;
   branchId?: string | null;
   roles: string[];
@@ -128,10 +141,10 @@ function sanitizeText(s: string | null | undefined): string | null {
 }
 
 /** Merge the deprecated singular field with the new list, de-duplicated, in order. */
-function candidatePasswords(job: { password?: string; passwords?: string[] }): string[] {
+function candidatePasswords(job: { password?: string; passwords?: string[]; typedPasswords?: string[] }): string[] {
   const out: string[] = [];
   const seen = new Set<string>();
-  for (const p of job.passwords ?? []) {
+  for (const p of [...(job.passwords ?? []), ...(job.typedPasswords ?? [])]) {
     if (p && !seen.has(p)) {
       out.push(p);
       seen.add(p);
@@ -158,37 +171,101 @@ async function openWithAnyPassword(
   buf: Buffer,
   passwords: string[]
 ): Promise<
-  | { ok: true; data: Uint8Array; filename: string; others: Array<{ filename: string; data: Uint8Array }> }
+  | {
+      ok: true;
+      data: Uint8Array;
+      filename: string;
+      others: Array<{ filename: string; data: Uint8Array }>;
+      /** The password as held (typed / saved). */
+      usedPassword?: string;
+      /** The exact form of it that opened the archive (see passwordVariants). */
+      usedExact?: string;
+    }
   | { ok: false; error: any; triedCount: number }
 > {
-  const tryList = passwords.length ? passwords : [undefined];
+  // Each password is tried as held and in the few other forms it may really be
+  // in (trailing space, UTF-8 bytes — see passwordVariants). `triedCount` still
+  // counts DIFFERENT passwords, not forms, so the message to the person is unchanged.
+  const tryList: Array<{ base: string | undefined; exact: string | undefined }> = passwords.length
+    ? passwords.flatMap((base) => passwordVariants(base).map((exact) => ({ base, exact })))
+    : [{ base: undefined, exact: undefined }];
   let lastNonPasswordErr: any = null;
   let lastErr: any = null;
-  for (const pw of tryList) {
+  for (const { base, exact } of tryList) {
     try {
-      const r = await extractRtaFileFromZip(new Uint8Array(buf), pw);
-      return { ok: true, data: r.data, filename: r.filename, others: r.others };
+      const r = await extractRtaFileFromZip(new Uint8Array(buf), exact);
+      return { ok: true, data: r.data, filename: r.filename, others: r.others, usedPassword: base, usedExact: exact };
     } catch (e: any) {
       lastErr = e;
       if (!isWrongPasswordError(e?.message)) lastNonPasswordErr = e;
     }
   }
-  return { ok: false, error: lastNonPasswordErr ?? lastErr, triedCount: tryList.length };
+  return { ok: false, error: lastNonPasswordErr ?? lastErr, triedCount: passwords.length || 1 };
 }
 
 /** Build the right message/status for an unzip failure, aware of how many passwords were tried. */
-function classifyUnzipFailure(error: any, triedCount: number, hadAnyPassword: boolean): { rejected: boolean; message: string } {
+function classifyUnzipFailure(
+  error: any,
+  triedCount: number,
+  hadAnyPassword: boolean,
+  zipInfo?: string,
+): { rejected: boolean; message: string } {
   if (hadAnyPassword && isWrongPasswordError(error?.message)) {
+    // Say exactly what was tried. "The only one saved" hid the fact that a
+    // password typed on the key button, when it equals the saved one, adds nothing —
+    // the file simply wants a different password than every one the CRM holds.
+    const tried =
+      triedCount > 1
+        ? `none of the ${triedCount} different passwords tried (saved ones and any you typed) opened the archive`
+        : `the only password tried (the saved one — a typed one that matches it counts as the same) did not open the archive`;
+    // CAMS names the request inside the archive (describeZip); point at it, so the
+    // firm can find that schedule in CAMS's Auto Mailback Queue and the password it was set up with.
+    const camsReq = zipInfo?.match(/CAMS request ([^\]]+)$/)?.[1];
+    const where = camsReq
+      ? `It came from CAMS request ${camsReq} — find that Query Ref in CAMS → Auto Mailback Queue: that request was set up with a different password. `
+      : "";
     return {
       rejected: true,
       message:
-        triedCount > 1
-          ? `Not this firm's file — none of the ${triedCount} saved passwords opened the archive, so it was ignored. ` +
-            `(Multiple mailback subscriptions, or another platform's reports, can arrive at the same address.)`
-          : NOT_OUR_FILE,
+        `Not opened — ${tried}${zipInfo ? ` [ZIP: ${zipInfo}]` : ""}. ` +
+        where +
+        `This file was protected with another password: a registrar lets one be set on each request or schedule. ` +
+        `Type that one on the key button (it must differ from the ones already saved), or re-create the schedule with the saved password.`,
     };
   }
   return { rejected: false, message: `Could not open the zip — ${error?.message ?? "unsupported archive"}.` };
+}
+
+/**
+ * A person typed a ZIP password in the upload dialog and the archive opened with
+ * it: keep it with the firm's saved ones, so the NEXT file with that password
+ * (an automatic mailback, a re-import) opens by itself instead of being
+ * rejected — the same typing used to be forgotten the moment the job ended.
+ * Only when they asked ("Remember this password"), only a password that proved
+ * right, only one not already saved. Other locked files then get another try.
+ */
+async function rememberTypedPassword(
+  job: { tenantId?: string; password?: string; passwords?: string[]; typedPasswords?: string[]; rememberPassword?: boolean },
+  source: string | undefined,
+  used: string | undefined,
+  usedExact?: string,
+): Promise<void> {
+  // Only a password a PERSON typed for this upload is ever kept, and only when it was the one that opened the file.
+  const typed = [...(job.typedPasswords ?? []), ...(job.password ? [job.password] : [])];
+  if (!job.rememberPassword || !job.tenantId || !used || !typed.includes(used)) return;
+  // Keep the form that actually opened the archive (it can differ from what was typed).
+  const toKeep = usedExact ?? used;
+  if ((job.passwords ?? []).includes(toKeep)) return;
+  if (source !== "cams" && source !== "kfintech") return;
+  const tenantId = job.tenantId;
+  try {
+    await withTenant(tenantId, async (tx) => {
+      await appendMailbackPassword(tx, tenantId, source, { label: "Remembered from an upload", password: toKeep });
+    });
+    await enqueueRejectedRescan(tenantId, source);
+  } catch (e) {
+    captureError("[rta-import] could not remember the typed ZIP password", e, { tenantId });
+  }
 }
 
 async function markRejected(job: RtaImportJob, reason: string, extra?: { checksum?: string; sizeBytes?: number }) {
@@ -207,11 +284,6 @@ async function markRejected(job: RtaImportJob, reason: string, extra?: { checksu
     ctx
   );
 }
-
-/** Shown on every archive we could not open — deliberately not phrased as an error. */
-const NOT_OUR_FILE =
-  "Not this firm's file — the archive is encrypted with a different password, " +
-  "so it was ignored. (Other platforms' mailback reports can arrive at the same address.)";
 
 /**
  * Idempotency guard. A worker restart (deploy / OOM) can leave a job 'stalled',
@@ -262,7 +334,8 @@ async function importAlreadyFinished(job: {
 /** The actual import. Exported so it can be unit-tested / invoked one-off. */
 export async function runRtaImportJob(job: RtaImportJob): Promise<void> {
   const ctx = { userId: job.userId, branchId: job.branchId ?? undefined, roles: job.roles };
-  const { importId, tenantId, source, kind, key, filename } = job;
+  const { importId, tenantId, source, key, filename } = job;
+  let kind = job.kind;
 
   // 1. Mark parsing.
   await withTenant(
@@ -313,18 +386,51 @@ export async function runRtaImportJob(job: RtaImportJob): Promise<void> {
     const opened = await openWithAnyPassword(buf, passwords);
     if (!opened.ok) {
       const extra = { checksum, sizeBytes: buf.length };
-      const verdict = classifyUnzipFailure(opened.error, opened.triedCount, passwords.length > 0);
+      const verdict = classifyUnzipFailure(opened.error, opened.triedCount, passwords.length > 0, await describeZip(new Uint8Array(buf)));
       if (verdict.rejected) await markRejected(job, verdict.message, extra);
       else await markFailed(job, verdict.message, extra);
       return;
     }
+    await rememberTypedPassword(job, (job as any).source, opened.usedPassword, opened.usedExact);
     dataBuf = Buffer.from(opened.data);
     innerName = opened.filename;
+    // The ZIP's own name decided the kind, but the file INSIDE may say what it is: a bounce / SIP
+    // rejection report packed in a ZIP named after another report. Its own name wins, so the
+    // file is read as a rejection report and its rows reach the SIP Rejections page.
+    if (isSipRejectionFileName(innerName) && kind !== "sip_rejection_report") {
+      kind = "sip_rejection_report";
+      await withTenant(
+        tenantId,
+        async (tx) => {
+          await tx.execute(sql`
+            UPDATE rta_file_imports
+               SET kind = 'sip_rejection_report',
+                   remarks = ${sanitizeText(`Read as a SIP rejection report: the file inside the ZIP (${innerName.slice(0, 120)}) is one`)}
+             WHERE id = ${importId}::uuid`);
+        },
+        ctx,
+      );
+    }
     if (opened.others.length) {
       await queueUnpackedSiblings(job, opened.others).catch((e) =>
         captureError("[rta-import] could not queue the other files in a ZIP", e, { importId, tenantId }),
       );
     }
+  }
+
+  // A password-protected Excel (a CAMS .xls that is an encrypted workbook) is opened with the
+  // firm's saved passwords, the same ones its ZIPs use. Left alone it fell through to the
+  // text reader and read as "49 data lines, layout not recognised" — a password problem
+  // dressed up as a parser one.
+  if (isEncryptedOffice(dataBuf)) {
+    const passwords = candidatePasswords(job);
+    const opened = await openEncryptedOffice(dataBuf, passwords);
+    if (!opened.ok) {
+      await markRejected(job, encryptedOfficeMessage(opened.triedCount), { checksum, sizeBytes: buf.length });
+      return;
+    }
+    await rememberTypedPassword(job, (job as any).source, opened.usedPassword);
+    dataBuf = opened.data;
   }
 
   // Decode can legitimately REFUSE — a spreadsheet too large to hold in memory
@@ -341,6 +447,25 @@ export async function runRtaImportJob(job: RtaImportJob): Promise<void> {
   // Free the large buffers before the (memory-heavy) parse so they can be GC'd.
   dataBuf = Buffer.alloc(0);
   buf = Buffer.alloc(0);
+
+  // A SIP register uploaded under another kind (the dialog starts on "Daily transaction feed") is read
+  // as what it is — otherwise it "completes" having written no SIP (lib/rta/sip-kind.ts).
+  const sipFix = reconcileSipKind(kind, innerName, text);
+  if (sipFix) {
+    const was = kind;
+    kind = sipFix.kind;
+    await withTenant(
+      tenantId,
+      async (tx) => {
+        await tx.execute(sql`
+          UPDATE rta_file_imports
+             SET kind = ${kind},
+                 remarks = ${sanitizeText(`Read as a SIP register, not as "${was.replace(/_/g, " ")}": ${sipFix.why}`)}
+           WHERE id = ${importId}::uuid`);
+      },
+      ctx,
+    );
+  }
 
   // 4 + 5. Process in one tenant transaction, then persist counters.
   try {
@@ -416,6 +541,7 @@ export async function runRtaImportJob(job: RtaImportJob): Promise<void> {
               rows_imported = ${outcome.rowsImported},
               rows_skipped = ${outcome.rowsSkipped},
               rows_failed = ${outcome.rowsFailed},
+              sip_summary = ${outcome.summary ? JSON.stringify(outcome.summary) : null}::jsonb,
               errors = ${JSON.stringify(
                 // Postgres's jsonb parser rejects an embedded NUL character escape outright
                 // ("unsupported Unicode escape sequence") — the same NUL
@@ -689,6 +815,13 @@ export type RichImportJob = {
   password?: string;
   /** Every saved password for this source, tried in order until one opens the archive. */
   passwords?: string[];
+  /** A person typed `password` for this upload and asked for it to be kept when it proves right. */
+  rememberPassword?: boolean;
+  /**
+   * More passwords typed for this upload (the bulk uploader takes several, one per line). Tried after the saved
+   * ones; with `rememberPassword`, whichever of them (or `password`) actually opens the archive is kept.
+   */
+  typedPasswords?: string[];
   rta: string;
   reportType: string;
   dryRun: boolean;
@@ -736,13 +869,22 @@ async function computeRichImport(
     const passwords = candidatePasswords(job);
     const opened = await openWithAnyPassword(buf, passwords);
     if (!opened.ok) {
-      const verdict = classifyUnzipFailure(opened.error, opened.triedCount, passwords.length > 0);
+      const verdict = classifyUnzipFailure(opened.error, opened.triedCount, passwords.length > 0, await describeZip(new Uint8Array(buf)));
       return { ok: false, notOurs: verdict.rejected, error: verdict.message };
     }
+    await rememberTypedPassword(job, (job as any).rta, opened.usedPassword, opened.usedExact);
     data = opened.data;
     innerName = opened.filename;
   }
   buf = Buffer.alloc(0); // free the original before the heavy parse
+
+  if (isEncryptedOffice(data)) {
+    const passwords = candidatePasswords(job);
+    const opened = await openEncryptedOffice(data, passwords);
+    if (!opened.ok) return { ok: false, notOurs: true, error: encryptedOfficeMessage(opened.triedCount) };
+    await rememberTypedPassword(job, (job as any).rta, opened.usedPassword);
+    data = new Uint8Array(opened.data);
+  }
 
   report?.({ phase: "Parsing file", pct: 8 });
   // Binary Excel (CAMS R9 .xls) via SheetJS; anything else as latin-1 CSV.
@@ -906,6 +1048,15 @@ export type RtaRescanJob = {
   mode: "rescan";
   tenantId: string;
   source: RtaSource;
+  /**
+   * Passwords a PERSON typed to try on every refused file (Files refused → "Try passwords"): ones the firm
+   * does not hold — or retired long ago and no longer remembers. Tried together with the saved and retired ones.
+   */
+  extraPasswords?: string[];
+  /** Keep each extra password that opened at least one file, with the firm's saved ones. */
+  keep?: boolean;
+  /** Who asked: told, in the bell, how it went. Never told a password. */
+  notifyUserId?: string;
 };
 
 /**
@@ -913,17 +1064,22 @@ export type RtaRescanJob = {
  * and the rescan runs in the import queue, so every firm waits behind it.
  */
 const RESCAN_MAX_FILES = 300;
+const RESCAN_MAX_FILES_TYPED = 1000;
 const SYSTEM_USER = "00000000-0000-0000-0000-000000000000";
 
 export async function runRejectedRescanJob(
   job: RtaRescanJob
-): Promise<{ requeued: number; stillLocked: number; scanned: number }> {
+): Promise<{ requeued: number; stillLocked: number; scanned: number; opened: number }> {
   const cfg = await withTenant(job.tenantId, async (tx) => getMailbackPasswords(tx, job.tenantId));
   // Every saved password, not just the ones saved under this registrar: a
   // password saved under KFintech can be the one a firm's CAMS reports open
   // with, so a new password of either kind is retried on every locked archive.
-  const passwords = passwordsToTry(cfg, job.source);
-  if (!passwords.length) return { requeued: 0, stillLocked: 0, scanned: 0 };
+  // Retired ones come last (passwordsToTry), then anything a person typed for this run.
+  const extras = [...new Set((job.extraPasswords ?? []).filter((p) => p && p.trim()))];
+  const passwords = [...new Set([...passwordsToTry(cfg, job.source), ...extras])];
+  if (!passwords.length) return { requeued: 0, stillLocked: 0, scanned: 0, opened: 0 };
+  // A person-started run reads further back than the nightly one (their whole backlog), newest first.
+  const limit = extras.length ? RESCAN_MAX_FILES_TYPED : RESCAN_MAX_FILES;
 
   // NEWEST first. Oldest-first re-read the same 1,000 old archives on every
   // rescan of a busy shared address — files that stay locked stay rejected —
@@ -933,20 +1089,26 @@ export async function runRejectedRescanJob(
   // never recovered it.
   const rows = await withTenant(job.tenantId, async (tx) => {
     const r = await tx.execute(sql`
-      SELECT id, source, kind, file_name, file_key
+      SELECT id, status, remarks, source, kind, file_name, file_key
       FROM rta_file_imports
       WHERE deleted_at IS NULL
         AND tenant_id = ${job.tenantId}::uuid
         AND (status = 'rejected'
-             OR (status = 'failed' AND (remarks ILIKE '%password%' OR remarks ILIKE 'Could not open the zip%')))
+             OR (status = 'failed' AND (remarks ILIKE '%password%' OR remarks ILIKE 'Could not open the zip%'
+                                        OR remarks ILIKE 'The file has % data lines but none could be read%')))
         AND file_key IS NOT NULL
       ORDER BY created_at DESC
-      LIMIT ${RESCAN_MAX_FILES}`);
-    return r.rows as Array<{ id: string; source: RtaSource; kind: RtaFileKind; file_name: string; file_key: string }>;
+      LIMIT ${limit}`);
+    return r.rows as Array<{ id: string; status: string; remarks: string | null; source: RtaSource; kind: RtaFileKind; file_name: string; file_key: string }>;
   });
 
   let requeued = 0;
   let stillLocked = 0;
+  // Typed passwords that opened a file, and the registrar of the first file each opened.
+  const openedBy = new Map<string, RtaSource>();
+  const noteOpened = (used: string | undefined, source: RtaSource) => {
+    if (used && extras.includes(used) && !openedBy.has(used)) openedBy.set(used, source);
+  };
 
   for (const r of rows) {
     let buf: Buffer;
@@ -955,11 +1117,38 @@ export async function runRejectedRescanJob(
     } catch {
       continue; // object already purged — nothing to retry
     }
-    // Only ZIPs carry a password; link-downloaded CSVs arrive in the clear.
+    // ZIPs carry a password, and so can an Excel file (an encrypted workbook);
+    // link-downloaded CSVs arrive in the clear.
     const isZip = buf.length > 1 && buf[0] === 0x50 && buf[1] === 0x4b;
-    if (isZip && !(await openWithAnyPassword(buf, passwords)).ok) {
-      stillLocked++;
-      continue;
+    if (isZip) {
+      const o = await openWithAnyPassword(buf, passwords);
+      if (!o.ok) {
+        stillLocked++;
+        continue;
+      }
+      noteOpened(o.usedPassword, r.source);
+    }
+    if (!isZip) {
+      const encrypted = isEncryptedOffice(buf);
+      const eo = encrypted ? await openEncryptedOffice(buf, passwords) : null;
+      if (eo && eo.ok) noteOpened(eo.usedPassword, r.source);
+      if (encrypted && eo && !eo.ok) {
+        stillLocked++;
+        // A row filed under the OLD wording ("layout not recognised") says the wrong thing about
+        // a locked workbook: say what it is, so nobody hunts a parser problem.
+        if (r.status === "failed" && /none could be read/i.test(r.remarks ?? "")) {
+          await withTenant(job.tenantId, async (tx) => {
+            await tx.execute(sql`
+              UPDATE rta_file_imports
+                 SET status = 'rejected', remarks = ${encryptedOfficeMessage(passwords.length)}
+               WHERE id = ${r.id}::uuid`);
+          });
+        }
+        continue;
+      }
+      // "Layout not recognised" on a file that is NOT locked is a real layout problem:
+      // re-queueing it every night would only fail it again.
+      if (!encrypted && r.status === "failed" && /none could be read/i.test(r.remarks ?? "")) continue;
     }
 
     // The worker treats `rejected`/`failed` as terminal and short-circuits, so
@@ -968,7 +1157,7 @@ export async function runRejectedRescanJob(
       await tx.execute(sql`
         UPDATE rta_file_imports
         SET status = 'uploaded', parsed_at = NULL, errors = NULL,
-            remarks = 'Re-queued after a new mailback password was saved'
+            remarks = 'Re-queued: the saved passwords open it now'
         WHERE id = ${r.id}::uuid`);
     });
 
@@ -976,19 +1165,99 @@ export async function runRejectedRescanJob(
     requeued++;
   }
 
+  // A typed password that opened a file is kept (if asked), under the registrar of the file it opened.
+  let kept = 0;
+  if (job.keep && openedBy.size) {
+    for (const [pw, src] of openedBy) {
+      if (src !== "cams" && src !== "kfintech") continue;
+      try {
+        await withTenant(job.tenantId, async (tx) => {
+          await appendMailbackPassword(tx, job.tenantId, src, { label: "Recovered from refused files", password: pw });
+        });
+        kept++;
+      } catch (e) {
+        captureError("[rta-import] could not keep a recovered ZIP password", e, { tenantId: job.tenantId });
+      }
+    }
+  }
+
   console.log(
-    `[rta-import] rescan ${job.tenantId}/${job.source}: ${requeued} re-queued, ${stillLocked} still locked, ${rows.length} scanned`
+    `[rta-import] rescan ${job.tenantId}/${job.source}: ${requeued} re-queued, ${stillLocked} still locked, ${rows.length} scanned` +
+      (extras.length ? `, ${extras.length} typed passwords tried, ${openedBy.size} opened files, ${kept} kept` : "")
   );
-  return { requeued, stillLocked, scanned: rows.length };
+
+  if (job.notifyUserId && extras.length) {
+    try {
+      await withTenant(job.tenantId, async (tx) => {
+        await createNotification(tx, {
+          tenantId: job.tenantId,
+          userId: job.notifyUserId!,
+          kind: "rta.try_passwords",
+          title: requeued ? `${requeued} refused file${requeued === 1 ? "" : "s"} opened and ${requeued === 1 ? "is" : "are"} importing` : "No refused file opened with those passwords",
+          body:
+            `Tried ${extras.length} password${extras.length === 1 ? "" : "s"} on ${rows.length} refused file${rows.length === 1 ? "" : "s"}: ` +
+            `${requeued} opened and ${requeued === 1 ? "was" : "were"} queued for import, ${stillLocked} still locked.` +
+            (openedBy.size ? ` ${openedBy.size} of the passwords you typed opened files${job.keep ? `; ${kept} kept for the automatic imports` : ""}.` : "") +
+            (stillLocked ? " A still-locked file was made with a password that is not on any list — ask whoever created that request in the registrar's portal." : ""),
+          linkUrl: "/dashboard/rta-imports",
+          severity: requeued ? "success" : "warning",
+        });
+      });
+    } catch (e) {
+      captureError("[rta-import] could not notify about the password run", e, { tenantId: job.tenantId });
+    }
+  }
+  return { requeued, stillLocked, scanned: rows.length, opened: openedBy.size };
 }
 
 /** Queue a rescan of a firm's rejected archives for one registrar. */
-export async function enqueueRejectedRescan(tenantId: string, source: RtaSource): Promise<void> {
+export async function enqueueRejectedRescan(
+  tenantId: string,
+  source: RtaSource,
+  opts: { jobId?: string; extraPasswords?: string[]; keep?: boolean; notifyUserId?: string } = {},
+): Promise<void> {
+  const byPerson = !!opts.extraPasswords?.length;
   await Q.rtaImport().add(
     "rescan",
-    { mode: "rescan", tenantId, source } satisfies RtaRescanJob,
-    { attempts: 1, removeOnComplete: true, removeOnFail: { age: 3600 }, priority: RTA_BACKGROUND_PRIORITY }
+    {
+      mode: "rescan", tenantId, source,
+      ...(byPerson ? { extraPasswords: opts.extraPasswords, keep: opts.keep === true, notifyUserId: opts.notifyUserId } : {}),
+    } satisfies RtaRescanJob,
+    {
+      attempts: 1,
+      removeOnComplete: true,
+      removeOnFail: { age: 3600 },
+      // A person waiting on this goes ahead of the automatic imports; the nightly sweeps stay in the background.
+      ...(byPerson ? {} : { priority: RTA_BACKGROUND_PRIORITY }),
+      // One waiting rescan per firm (BullMQ ignores an add whose jobId is queued).
+      ...(opts.jobId ? { jobId: opts.jobId } : {}),
+    }
   );
+}
+
+/**
+ * Queue a rescan of the rejected ZIPs of every firm that has any, whatever
+ * password change happened or not. A rescan used to run only when someone SAVED a
+ * password, so files refused by an older opener (a password saved without its
+ * trailing space, a ZipCrypto archive zip.js refused over its header byte) stayed
+ * "rejected" for ever although the saved passwords open them now. It is safe to
+ * repeat: only archives that actually open are re-queued, the rest are left
+ * `rejected` and counted. One job per firm — it reads the firm's saved passwords
+ * for both registrars, so the source named here does not limit it.
+ */
+export async function enqueueRescansForAllFirms(): Promise<{ firms: number }> {
+  const tenants = await withSystem(async (tx) => {
+    const r = await tx.execute(sql`
+      SELECT DISTINCT tenant_id FROM rta_file_imports
+       WHERE deleted_at IS NULL AND file_key IS NOT NULL
+         AND created_at > now() - interval '60 days'
+         AND (status = 'rejected'
+              OR (status = 'failed' AND (remarks ILIKE '%password%' OR remarks ILIKE 'Could not open the zip%'
+                                         OR remarks ILIKE 'The file has % data lines but none could be read%')))`);
+    return (r.rows as Array<{ tenant_id: string }>).map((x) => String(x.tenant_id));
+  });
+  for (const t of tenants) await enqueueRejectedRescan(t, "cams", { jobId: `rta-rescan-${t}` });
+  return { firms: tenants.length };
 }
 
 /**
@@ -1007,15 +1276,59 @@ export async function enqueueRejectedRescan(tenantId: string, source: RtaSource)
  *  - at most 3 re-runs per file, only files kept in storage, never a file over
  *    20 MB, newest 40 per firm per run.
  */
-export type RtaRerunJob = { mode: "rerun"; tenantId: string };
+/** How long the source file of a COMPLETED import stays downloadable on the RTA File Imports page. */
+const KEEP_COMPLETED_DAYS = Math.max(1, Number(process.env.RTA_KEEP_COMPLETED_DAYS ?? 14));
+
+/**
+ * Remove the source files of completed imports older than the keep window, and blank their
+ * `file_key` (the column is NOT NULL, so '' means "no file") so the page stops offering a download that no longer exists. An object that another
+ * live row still needs (a mail forwarded from several mailboxes shares one object) is kept until
+ * every row using it is past the window.
+ */
+export async function sweepKeptCompletedFiles(): Promise<number> {
+  const days = KEEP_COMPLETED_DAYS;
+  const rows = await withSystem(async (tx) => {
+    const r = await tx.execute(sql`
+      SELECT DISTINCT file_key FROM rta_file_imports
+       WHERE status = 'completed' AND file_key IS NOT NULL AND file_key <> ''
+         AND parsed_at < now() - make_interval(days => ${days}::int)
+       LIMIT 500`);
+    return (r.rows as Array<{ file_key: string }>).map((x) => x.file_key);
+  });
+  let removed = 0;
+  for (const key of rows) {
+    const stillNeeded = await withSystem(async (tx) => {
+      const r = await tx.execute(sql`
+        SELECT count(*)::int AS n FROM rta_file_imports
+         WHERE file_key = ${key} AND deleted_at IS NULL
+           AND NOT (status = 'completed' AND parsed_at < now() - make_interval(days => ${days}::int))`);
+      return Number((r.rows[0] as { n: number })?.n ?? 0) > 0;
+    });
+    if (stillNeeded) continue;
+    await deleteObject(key).catch(() => {});
+    await withSystem(async (tx) => {
+      await tx.execute(sql`UPDATE rta_file_imports SET file_key = '' WHERE file_key = ${key} AND status = 'completed'`);
+    });
+    removed++;
+  }
+  if (removed) console.log(`[rta-import] swept ${removed} kept source file(s) of completed imports older than ${days} days`);
+  return removed;
+}
+
+export type RtaRerunJob = { mode: "rerun"; tenantId: string; reapplySip?: boolean };
 
 const RERUN_MAX_FILES = 40;
+/**
+ * How many times one file is re-run automatically. Each nightly run counted, so three nights before the
+ * folio master arrived used the budget up and the skipped rows never landed. A re-run is idempotent.
+ */
+const RERUN_MAX_TIMES = 10;
 const RERUN_MAX_BYTES = 20 * 1024 * 1024;
 const SNAPSHOT_KINDS = ["monthly_sip_book", "monthly_aum_statement", "nach_mandate_status", "folio_master_dump", "cas_holdings"];
 
 export async function runRerunJob(job: RtaRerunJob): Promise<{ requeued: number }> {
   const cfg = await withTenant(job.tenantId, async (tx) => getMailbackPasswords(tx, job.tenantId));
-  const rows = await withTenant(job.tenantId, async (tx) => {
+  const rows = job.reapplySip ? await sipRegistersToReapply(job.tenantId) : await withTenant(job.tenantId, async (tx) => {
     const r = await tx.execute(sql`
       SELECT f.id, f.source, f.kind, f.file_name, f.file_key
         FROM rta_file_imports f
@@ -1025,7 +1338,7 @@ export async function runRerunJob(job: RtaRerunJob): Promise<{ requeued: number 
          AND f.status IN ('partial', 'failed')
          AND f.created_at > now() - interval '45 days'
          AND COALESCE(f.file_size_bytes, 0) < ${RERUN_MAX_BYTES}
-         AND COALESCE((f.summary->>'reruns')::int, 0) < 3
+         AND COALESCE((f.summary->>'reruns')::int, 0) < ${RERUN_MAX_TIMES}
          AND (f.errors::text ILIKE '%import the folio master first%'
               OR f.errors::text ILIKE '%not in client master%'
               OR f.errors::text ILIKE '%not linked to a client%'
@@ -1033,18 +1346,28 @@ export async function runRerunJob(job: RtaRerunJob): Promise<{ requeued: number 
               OR f.remarks ILIKE 'Import did not finish%'
               OR f.remarks ILIKE 'Import never started%'
               OR f.remarks ILIKE 'Import stopped%')
+         -- A SNAPSHOT (SIP register, AUM, mandates, masters) is not re-run once a newer file has taken its
+         -- place, so an old state never overwrites a newer one. "Taken its place" means the newer file
+         -- COMPLETED and placed about as many rows as this one holds. Any newer file of the same kind used
+         -- to do it — a header-only file, another ARN's register, a partial one — and the older file's
+         -- skipped rows (a SIP register uploaded before the folio master) stayed out for ever.
          AND (f.kind NOT IN (${sql.join(SNAPSHOT_KINDS.map((k) => sql`${k}`), sql`, `)})
               OR NOT EXISTS (
                 SELECT 1 FROM rta_file_imports n
                  WHERE n.tenant_id = f.tenant_id AND n.source = f.source AND n.kind = f.kind
                    AND n.deleted_at IS NULL AND n.created_at > f.created_at
-                   AND n.status IN ('completed', 'partial')))
+                   AND n.status = 'completed'
+                   AND COALESCE(n.rows_imported, 0) > 0
+                   AND COALESCE(n.rows_imported, 0) >= COALESCE(f.rows_total, 0) * 0.9))
        ORDER BY f.created_at DESC
        LIMIT ${RERUN_MAX_FILES}`);
     return r.rows as Array<{ id: string; source: RtaSource; kind: RtaFileKind; file_name: string; file_key: string }>;
   });
 
   let requeued = 0;
+  // Oldest first: the query takes the newest files, but they are RE-RUN in the order they arrived, so
+  // the newest snapshot is applied last and its state is the one that stays.
+  rows.reverse();
   for (const r of rows) {
     await withTenant(job.tenantId, async (tx) => {
       await tx.execute(sql`
@@ -1060,6 +1383,46 @@ export async function runRerunJob(job: RtaRerunJob): Promise<{ requeued: number 
   }
   if (requeued) console.log(`[rta-import] re-run ${job.tenantId}: ${requeued} file(s) re-queued`);
   return { requeued };
+}
+
+/**
+ * SIP registers that already COMPLETED and whose file is still kept (14 days), newest ten per firm. Re-applying
+ * them gives every stored SIP the status the registrar's own file says (terminated / expired / cancelled, a past
+ * cease or end date) without anyone re-uploading: the import used to ignore that, so the book kept counting
+ * ended SIPs. Safe to repeat — the register upsert is idempotent and the newest file is applied last.
+ */
+async function sipRegistersToReapply(tenantId: string) {
+  return withTenant(tenantId, async (tx) => {
+    const r = await tx.execute(sql`
+      SELECT f.id, f.source, f.kind, f.file_name, f.file_key
+        FROM rta_file_imports f
+       WHERE f.tenant_id = ${tenantId}::uuid AND f.deleted_at IS NULL AND f.file_key IS NOT NULL AND f.file_key <> ''
+         AND f.kind = 'monthly_sip_book' AND f.status = 'completed'
+         AND f.created_at > now() - interval '14 days'
+         AND COALESCE(f.file_size_bytes, 0) < ${RERUN_MAX_BYTES}
+       ORDER BY f.created_at DESC
+       LIMIT 10`);
+    return r.rows as Array<{ id: string; source: RtaSource; kind: RtaFileKind; file_name: string; file_key: string }>;
+  });
+}
+
+/** Once (boot marker in workers/index.ts): queue the re-apply for every firm that has such a register. */
+export async function enqueueSipReapplyForAllFirms(): Promise<{ firms: number }> {
+  const tenants = await withSystem(async (tx) => {
+    const r = await tx.execute(sql`
+      SELECT DISTINCT tenant_id FROM rta_file_imports
+       WHERE deleted_at IS NULL AND file_key IS NOT NULL AND file_key <> '' AND kind = 'monthly_sip_book'
+         AND status = 'completed' AND created_at > now() - interval '14 days'`);
+    return (r.rows as Array<{ tenant_id: string }>).map((x) => String(x.tenant_id));
+  });
+  for (const t of tenants) {
+    await Q.rtaImport().add(
+      "rerun",
+      { mode: "rerun", tenantId: t, reapplySip: true } satisfies RtaRerunJob,
+      { jobId: `rta-sip-reapply-${t}`, attempts: 1, removeOnComplete: true, removeOnFail: true, priority: RTA_BACKGROUND_PRIORITY },
+    );
+  }
+  return { firms: tenants.length };
 }
 
 /**
@@ -1085,6 +1448,9 @@ export async function enqueueRerunsForAllFirms(): Promise<{ firms: number }> {
     return (r.rows as Array<{ tenant_id: string }>).map((x) => String(x.tenant_id));
   });
   for (const t of tenants) await enqueueRerun(t, 0);
+  // …and give every firm's password-refused ZIPs another try with the passwords it holds now.
+  await enqueueRescansForAllFirms().catch((e) => captureError("[rta-import] nightly rescan enqueue failed", e));
+  await sweepKeptCompletedFiles().catch((e) => captureError("[rta-import] sweep of kept source files failed", e));
   return { firms: tenants.length };
 }
 
@@ -1166,6 +1532,8 @@ export function startRtaImportWorker() {
           // hundreds a day on a busy shared address. Only after real data now.
           if (summary.ok && !(job.data as RichImportJob).dryRun) {
             await matchBookedBusinessAfterImport((job.data as any)?.tenantId);
+            await materialiseSipRejectionsAfterImport((job.data as any)?.tenantId);
+            await inferKycFromHoldingsAfterImport((job.data as any)?.tenantId);
             await syncRtaJourneysAfterImport((job.data as any)?.tenantId);
             await retireEmptyPlaceholdersAfterImport((job.data as any)?.tenantId);
             await restoreTrashedHoldersAfterImport((job.data as any)?.tenantId);
@@ -1186,6 +1554,10 @@ export function startRtaImportWorker() {
         // New RTA rows can confirm or reject business the team booked
         // (lib/business/rta-match.ts). Best effort — never fails the import.
         await matchBookedBusinessAfterImport((job.data as RtaImportJob).tenantId);
+        // …and give every bounced SIP instalment its row on the SIP Rejections page.
+        await materialiseSipRejectionsAfterImport((job.data as RtaImportJob).tenantId);
+        // …and a client the registrar shows holding units is at least KYC-registered (lib/kyc/holder-inference.ts).
+        await inferKycFromHoldingsAfterImport((job.data as RtaImportJob).tenantId);
         // …and settle clients whose physical forms are with the RTA (lib/blueprints/rta-route.ts).
         await syncRtaJourneysAfterImport((job.data as RtaImportJob).tenantId);
         // …and retire PAN-less placeholders the import left holding nothing
@@ -1217,11 +1589,12 @@ export function startRtaImportWorker() {
         // several rows sharing one file_key; the first to finish used to delete
         // the object out from under its siblings, which then failed with "The
         // specified key does not exist" and were recorded as genuine failures.
-        if (localKey && (await importSucceeded(job.data as any))) {
-          if (await isLastLiveClaimOnObject(localKey, (job.data as any)?.importId)) {
-            await deleteObject(localKey).catch(() => {});
-          }
-        }
+        // A COMPLETED import's file is no longer deleted here: it is kept for RTA_KEEP_COMPLETED_DAYS
+        // (default 14) so the person can download the whole file from the page, then removed by the
+        // nightly sweep (sweepKeptCompletedFiles).
+        void importSucceeded; // kept for the sweep's callers / tests
+        void isLastLiveClaimOnObject;
+        void localKey;
       }
     }),
     {

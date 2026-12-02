@@ -22,8 +22,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { sql } from "drizzle-orm";
 import { withTenant } from "@/db/client";
 import { requireSession } from "@/lib/auth/session";
-import { mobileFirmAccess, mobileOwnerScope, mobileTaskScope } from "@/lib/mobile/access";
+import { mobileFirmAccess, mobileOwnerScope, mobileTaskScope, mobileMeetingScope } from "@/lib/mobile/access";
 import { can } from "@/lib/auth/rbac";
+import { TASK_TODAY_START } from "@/lib/tasks/due-sql";
+import { worksOnSql } from "@/lib/tasks/collaborators-sql";
 
 export const dynamic = "force-dynamic";
 
@@ -47,7 +49,8 @@ export async function GET(req: NextRequest) {
         const rows = async (q: any): Promise<any[]> => {
           try { return (await tx.execute(q)).rows as any[]; } catch { return []; }
         };
-        const rmScope = session.mobile ? sql` AND ${mobileOwnerScope(session, "m.rm_id")}` : seesAll ? sql`` : sql` AND m.rm_id = ${uid}::uuid`;
+        // A meeting is on my plan when I own it or attend it (CRM rule of 2026-10-01).
+        const rmScope = seesAll ? sql`` : sql` AND ${mobileMeetingScope(session, "m")}`;
         const ownerScope = session.mobile ? sql` AND ${mobileOwnerScope(session, "l.owner_id")}` : seesAll ? sql`` : sql` AND l.owner_id = ${uid}::uuid`;
         const invScope = (a: string) => session.mobile ? sql` AND ${mobileOwnerScope(session, `${a}.rm_id`)}` : seesAll ? sql`` : sql` AND ${sql.raw(a)}.rm_id = ${uid}::uuid`;
 
@@ -89,14 +92,14 @@ export async function GET(req: NextRequest) {
           `),
           rows(sql`
             SELECT t.id, t.title, t.due_at, t.priority,
-                   (t.due_at < current_date) AS overdue
+                   (t.due_at < ${TASK_TODAY_START}) AS overdue
             FROM tasks t
             WHERE t.tenant_id = ${session.tenantId}::uuid
               AND t.status IN ('open','in_progress','blocked')
               AND t.deleted_at IS NULL
               AND t.due_at >= ${owedFrom}
               AND t.due_at < ${dayEnd}
-              AND ${session.mobile ? mobileTaskScope(session, "t") : sql`(t.assignee_id = ${uid}::uuid OR ${seesAll})`}
+              AND ${session.mobile ? mobileTaskScope(session, "t") : sql`(${worksOnSql(uid, "t")} OR ${seesAll})`}
             ORDER BY t.due_at ASC
             LIMIT 50
           `),
@@ -143,7 +146,7 @@ export async function GET(req: NextRequest) {
                    AND t.deleted_at IS NULL
                    AND t.due_at >= (CASE WHEN d::date = current_date THEN '-infinity'::timestamptz ELSE d END)
                    AND t.due_at < d + interval '1 day'
-                   AND ${session.mobile ? mobileTaskScope(session, "t") : sql`(t.assignee_id = ${uid}::uuid OR ${seesAll})`}
+                   AND ${session.mobile ? mobileTaskScope(session, "t") : sql`(${worksOnSql(uid, "t")} OR ${seesAll})`}
               )::int AS tasks
             FROM generate_series(date_trunc('day', now()), date_trunc('day', now()) + interval '13 days', interval '1 day') d
             ORDER BY d ASC

@@ -14,6 +14,10 @@ import { PageHeaderCard } from "@/components/layout/PageHeaderCard";
  *
  * The form is TYPE-AWARE: the fields shown adapt to the selected policy type's
  * category (life / health / motor / general), like the Sanchay tracker.
+ *
+ * It is a Life Insurance form or a General Insurance form, by that type
+ * (lib/insurance/segment.ts): the type list holds one side only, and the switch
+ * at the top moves between them. ?segment= opens it on a side.
  */
 
 import { useMemo, useState, useEffect, useRef, Suspense } from "react";
@@ -33,7 +37,21 @@ import {
   Trash2,
 } from "lucide-react";
 import { InvestorLookup } from "@/components/common/InvestorLookup";
+import { PolicyFamilyPanel } from "@/components/insurance/PolicyFamilyPanel";
+import { ageFromDob } from "@/lib/insurance/family-panel";
+import { expiryFromTerm } from "@/lib/insurance/term";
+import {
+  DEFAULT_TYPE, parseSegment, registerHref, SEGMENT_LABEL, SEGMENTS, segmentOfType, withSegment, type Segment,
+} from "@/lib/insurance/segment";
+import type { FamilyMemberLite } from "@/lib/families/lookup";
 import { SelectField } from "@/components/ui/SelectField";
+import {
+  INSURANCE_EXTRA_FIELDS_FLAG,
+  MEMBER_PREMIUM_COLUMN,
+  PAYMENT_BLOCK,
+  extraBlockFor,
+  type ExtraBlock,
+} from "@/lib/insurance/extra-fields";
 import { DatePicker } from "@/components/ui/DatePicker";
 import { ExtractionTimeline } from "@/components/insurance/ExtractionTimeline";
 import { OptionalCoversMatrix } from "@/components/insurance/OptionalCoversMatrix";
@@ -151,13 +169,17 @@ function NewInsuranceForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const editId = searchParams.get("edit");
+  const opened = parseSegment(searchParams.get("segment"));
 
   const [investor, setInvestor] = useState<{ id: string; name: string } | null>(null);
+  /** The picked client's own details, for the life assured / insured "Self" row. */
+  const [clientInfo, setClientInfo] = useState<{ id: string; name: string; dob: string; gender: string } | null>(null);
+  const selfAdded = useRef<Set<string>>(new Set());
   const [form, setForm] = useState({
     policyNumber: "",
     insurer: "",
     planName: "",
-    policyType: "term",
+    policyType: DEFAULT_TYPE[opened ?? "life"],
     livesCovered: 1,
     sumAssured: "",
     premiumAmount: "", // what is paid each time, at the chosen frequency (the annual figure is worked out)
@@ -178,6 +200,20 @@ function NewInsuranceForm() {
   const [details, setDetails] = useState<Record<string, any>>({});
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  /** The firm's insuranceExtraFields flag: the per-line fields Zoho kept (lib/insurance/extra-fields.ts). */
+  const [extraFields, setExtraFields] = useState(false);
+  useEffect(() => {
+    (async () => {
+      try {
+        const r = await fetch("/api/me");
+        if (!r.ok) return;
+        const j = await r.json();
+        setExtraFields(j?.license?.featureFlags?.[INSURANCE_EXTRA_FIELDS_FLAG] === true);
+      } catch {
+        /* the flag is optional — the ordinary form still works */
+      }
+    })();
+  }, []);
 
   // ── AI auto-fill state ──────────────────────────────────────────────────
   const fileRef = useRef<HTMLInputElement>(null);
@@ -190,6 +226,19 @@ function NewInsuranceForm() {
     lowConf: string[];
   } | null>(null);
 
+  const side = segmentOfType(form.policyType);
+  const sideRef = useRef<Segment>(side);
+  sideRef.current = side;
+  /** Someone (the link, the saved policy, the person or a document) has chosen
+   *  the side; a document of the other side then asks before switching. */
+  const sideChosen = useRef(Boolean(opened || editId));
+  /** The type an uploaded document read as, when it belongs to the other side. */
+  const [otherSideType, setOtherSideType] = useState<string | null>(null);
+  function pickType(policyType: string) {
+    sideChosen.current = true;
+    setOtherSideType(null);
+    set("policyType", policyType);
+  }
   const category: InsuranceCategory = CATEGORY_BY_TYPE[form.policyType] ?? "general";
   const isLife = category === "life";
   const isHealth = category === "health";
@@ -201,6 +250,8 @@ function NewInsuranceForm() {
   // vehicle or a building.
   const showNominee = kind === "life" || kind === "health" || kind === "accident" || kind === "travel";
   const hasPeople = kind === "health" || kind === "life" || kind === "travel" || kind === "accident";
+  /** Section number of the cover-specific block: after 1 Policyholder · 2 Plan · 3 Schedule · 4 Holder details (· 5 People). */
+  const nType = hasPeople ? 6 : 5;
   const sumLabel = isMotor ? "IDV (₹)" : isLife ? "Sum assured (₹)" : "Sum insured (₹)";
 
   const toYmd = (d: any) => (d ? String(d).substring(0, 10) : "");
@@ -263,6 +314,33 @@ function NewInsuranceForm() {
   const rowsOf = (k: string): Record<string, any>[] =>
     Array.isArray(details[k]) ? (details[k] as Record<string, any>[]) : [];
 
+  // ── Family mapping: a household member becomes the life assured / a nominee ──
+  const hasName = (r: Record<string, any> | undefined) => String(r?.name ?? "").trim() !== "";
+  function addInsuredFromFamily(m: FamilyMemberLite, relation: string) {
+    const row = { name: m.name, gender: m.gender ?? "", dob: m.dob ?? "", age: ageFromDob(m.dob), relation };
+    setDetails((s) => {
+      const cur = (Array.isArray(s.insuredMembers) ? s.insuredMembers : []).filter(hasName);
+      return { ...s, insuredMembers: [...cur, row] };
+    });
+  }
+  function addNomineeFromFamily(m: FamilyMemberLite, relation: string) {
+    setDetails((s) => {
+      const cur = (Array.isArray(s.nominees) ? s.nominees : []).filter(hasName);
+      return { ...s, nominees: [...cur, { name: m.name, relation, share: cur.length ? "" : "100", dob: m.dob ?? "", email: "" }] };
+    });
+  }
+  // A policy usually covers its holder: the first life-assured / insured row is the
+  // client themselves (name, gender, date of birth, age), once, and only into an empty table.
+  useEffect(() => {
+    if (!clientInfo || !hasPeople || selfAdded.current.has(clientInfo.id)) return;
+    selfAdded.current.add(clientInfo.id);
+    setDetails((s) => {
+      const cur = Array.isArray(s.insuredMembers) ? s.insuredMembers : [];
+      if (cur.some(hasName) || !clientInfo.name) return s;
+      return { ...s, insuredMembers: [{ name: clientInfo.name, gender: clientInfo.gender, dob: clientInfo.dob, age: ageFromDob(clientInfo.dob), relation: "Self" }] };
+    });
+  }, [clientInfo, hasPeople]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Gross premium is the total of the premium rows and keeps up as rows are
   // added, edited or removed — until someone types a different figure, which
   // is then left alone.
@@ -291,6 +369,10 @@ function NewInsuranceForm() {
       if (!res.ok) return;
       const inv = (await res.json())?.investor;
       if (!inv) return;
+      setClientInfo({
+        id, name: String(inv.name ?? ""), dob: inv.dob ? String(inv.dob).slice(0, 10) : "",
+        gender: inv.gender === "M" ? "Male" : inv.gender === "F" ? "Female" : inv.gender === "O" ? "Other" : "",
+      });
       const addr = (inv.address ?? {}) as Record<string, string | undefined>;
       const vals: Record<string, string> = {
         email: inv.email ?? "",
@@ -356,19 +438,27 @@ function NewInsuranceForm() {
   /** Map an AI extraction onto the form — only overwrites fields the model
    *  actually found, so a partial scan never blanks what the RM already typed. */
   function applyDraft(x: InsuranceExtraction) {
+    // A document of the other side never moves the form on its own.
+    const other = x.policyType && sideChosen.current && segmentOfType(x.policyType) !== sideRef.current ? x.policyType : null;
+    setOtherSideType(other);
+    if (x.policyType) sideChosen.current = true;
     setForm((s) => ({
       ...s,
       policyNumber: x.policyNumber ?? s.policyNumber,
       insurer: x.insurer ?? s.insurer,
       planName: x.planName ?? s.planName,
-      policyType: x.policyType ?? s.policyType,
+      policyType: other ? s.policyType : x.policyType ?? s.policyType,
       livesCovered: x.livesCovered ?? s.livesCovered,
       sumAssured: x.sumAssured != null ? String(x.sumAssured) : s.sumAssured,
-      // The reader finds the ANNUAL premium; the form holds what is paid each time.
+      // The form holds what is paid each time. The reader returns the figure as
+      // PRINTED for one payment; only when it found a year's figure alone is that
+      // divided by the payments a year.
       premiumAmount:
-        x.annualPremium != null
-          ? perInstallment(Number(x.annualPremium), x.premiumFrequency ?? s.premiumFrequency)
-          : s.premiumAmount,
+        x.installmentPremium != null
+          ? String(x.installmentPremium)
+          : x.annualPremium != null
+            ? perInstallment(Number(x.annualPremium), x.premiumFrequency ?? s.premiumFrequency)
+            : s.premiumAmount,
       premiumFrequency: x.premiumFrequency ?? s.premiumFrequency,
       premiumPayingTermYears:
         x.premiumPayingTermYears != null ? String(x.premiumPayingTermYears) : s.premiumPayingTermYears,
@@ -429,7 +519,7 @@ function NewInsuranceForm() {
         policyNumber: x.policyNumber,
         policyType: x.policyType,
         sumAssured: x.sumAssured,
-        annualPremium: x.annualPremium,
+        annualPremium: x.installmentPremium ?? x.annualPremium,
         premiumFrequency: x.premiumFrequency,
         policyStartDate: x.policyStartDate,
         maturityDate: x.maturityDate,
@@ -439,7 +529,7 @@ function NewInsuranceForm() {
       const filled = Object.values(topFields).filter((v) => v != null && v !== "").length;
       const lowConf = Object.entries(x.fieldConfidence || {})
         .filter(([, v]) => typeof v === "number" && v < 0.6)
-        .map(([k]) => FIELD_LABELS[k] ?? k);
+        .map(([k]) => (k === "maturityDate" && sideRef.current === "life" ? "Maturity date" : FIELD_LABELS[k] ?? k));
       setExtractMsg({ filled, warnings: x.warnings || [], lowConf });
       if (filled === 0 && (x.warnings?.length ?? 0) === 0) {
         setErr("Couldn't read policy fields from that file — try a clearer scan or enter manually.");
@@ -462,11 +552,25 @@ function NewInsuranceForm() {
     return amt ? annualFrom(amt, form.premiumFrequency) : null;
   }, [form.premiumAmount, form.premiumFrequency]);
 
+  // The expiry follows start + term (the day before the anniversary) until the
+  // person types an expiry of their own — a typed or read-off date is never overwritten.
+  const autoExpiry = useRef<string>("");
+  useEffect(() => {
+    const next = expiryFromTerm(form.policyStartDate, form.policyTermYears);
+    if (!next) return;
+    setForm((f) => {
+      const free = f.maturityDate === "" || f.maturityDate === autoExpiry.current;
+      if (!free || f.maturityDate === next) { if (f.maturityDate === next) autoExpiry.current = next; return f; }
+      autoExpiry.current = next;
+      return { ...f, maturityDate: next };
+    });
+  }, [form.policyStartDate, form.policyTermYears]);
+
   function autoMaturity() {
-    if (!form.policyStartDate || !form.policyTermYears) return;
-    const start = new Date(form.policyStartDate);
-    start.setFullYear(start.getFullYear() + Number(form.policyTermYears));
-    set("maturityDate", start.toISOString().slice(0, 10));
+    const next = expiryFromTerm(form.policyStartDate, form.policyTermYears);
+    if (!next) return;
+    autoExpiry.current = next;
+    set("maturityDate", next);
   }
 
   async function save() {
@@ -525,7 +629,7 @@ function NewInsuranceForm() {
         setErr(j.error ?? `Save failed (${res.status})`);
         return;
       }
-      router.push(`/dashboard/insurance/${editId || j.id}`);
+      router.push(withSegment(`/dashboard/insurance/${editId || j.id}`, side));
     } catch (e: any) {
       setErr(e.message || "Save failed.");
     } finally {
@@ -536,13 +640,28 @@ function NewInsuranceForm() {
   return (
     <div className="space-y-4 max-w-5xl">
       <Link
-        href={editId ? `/dashboard/insurance/${editId}` : "/dashboard/insurance"}
+        href={editId ? withSegment(`/dashboard/insurance/${editId}`, opened) : registerHref(opened ? side : null)}
         className="text-sm text-muted-foreground hover:underline hover:text-foreground flex items-center gap-1 transition-colors"
       >
         <ChevronLeft className="size-4" /> Back to {editId ? "policy details" : "policies"}
       </Link>
 
-      <PageHeaderCard title={<><Shield className="size-6 text-muted-foreground" /> {editId ? "Edit insurance policy" : "Add insurance policy"}</>} />
+      <PageHeaderCard title={<><Shield className="size-6 text-muted-foreground" /> {editId ? "Edit" : "Add"} {side} insurance policy</>} />
+
+      {/* Life or General: the type list and the sections follow this. */}
+      <div className="inline-flex rounded-lg border bg-secondary/40 p-0.5 gap-0.5 text-sm" role="group" aria-label="Life or General Insurance">
+        {SEGMENTS.map((x) => (
+          <button
+            key={x}
+            type="button"
+            aria-pressed={side === x}
+            onClick={() => { if (side !== x) pickType(DEFAULT_TYPE[x]); }}
+            className={`px-3 py-1.5 rounded-md font-medium ${side === x ? "bg-card shadow-sm" : "text-muted-foreground"}`}
+          >
+            {SEGMENT_LABEL[x]}
+          </button>
+        ))}
+      </div>
 
       {/* 0. Document auto-fill — upload a policy PDF/image → native read + OCR
           fills the fields for review. Available for both new AND edit (it only
@@ -592,6 +711,19 @@ function NewInsuranceForm() {
             )}
           </div>
 
+          {otherSideType && segmentOfType(otherSideType) !== side && (
+            <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-warning/50 bg-warning/5 px-3 py-2 text-xs">
+              <AlertTriangle className="size-3.5 shrink-0 text-amber-700" />
+              <span>
+                This document reads as a {POLICY_TYPES.find(([k]) => k === otherSideType)?.[1] ?? otherSideType} policy,
+                which belongs to {SEGMENT_LABEL[segmentOfType(otherSideType)]}.
+              </span>
+              <button type="button" onClick={() => pickType(otherSideType)} className="btn-secondary ml-auto text-xs px-2.5 py-1">
+                Switch to {SEGMENT_LABEL[segmentOfType(otherSideType)]}
+              </button>
+            </div>
+          )}
+
           {extractMsg && (
             <div className="mt-3 rounded-lg border border-brand-cyan/30 bg-brand-cyan-light/20 px-3 py-2 text-xs space-y-1">
               <div className="flex items-center gap-1.5 font-medium text-brand-cyan-deep">
@@ -620,9 +752,20 @@ function NewInsuranceForm() {
             setInvestor({ id, name });
             void fillFromClient(id);
           }}
-          onClear={() => setInvestor(null)}
+          onClear={() => { setInvestor(null); setClientInfo(null); }}
           placeholder="Search client by name, PAN, mobile…"
           required
+        />
+        <PolicyFamilyPanel
+          holderId={investor?.id ?? null}
+          onPickHolder={(id, name) => { setInvestor({ id, name }); void fillFromClient(id); }}
+          onAddInsured={addInsuredFromFamily}
+          onAddNominee={addNomineeFromFamily}
+          insuredNames={rowsOf("insuredMembers").map((r) => String(r?.name ?? ""))}
+          nomineeNames={rowsOf("nominees").map((r) => String(r?.name ?? ""))}
+          canInsured={hasPeople}
+          canNominee={showNominee}
+          insuredLabel={kind === "life" ? "life assured" : kind === "travel" ? "traveller" : kind === "accident" ? "insured person" : "insured member"}
         />
       </Section>
 
@@ -644,8 +787,8 @@ function NewInsuranceForm() {
             value={form.policyNumber}
             setValue={(v) => set("policyNumber", v)}
           />
-          <Select label="Policy type *" value={form.policyType} setValue={(v) => set("policyType", v)}>
-            {POLICY_TYPES.map(([k, l]) => (
+          <Select label="Policy type *" value={form.policyType} setValue={pickType}>
+            {POLICY_TYPES.filter(([k]) => segmentOfType(k) === side).map(([k, l]) => (
               <option key={k} value={k}>
                 {l}
               </option>
@@ -738,7 +881,7 @@ function NewInsuranceForm() {
           )}
           <DateField label="Policy issue date" value={d("policyIssueDate")} setValue={(v) => setD("policyIssueDate", v)} />
           <div className="flex flex-col">
-            <DateField label="Expiry date" value={form.maturityDate} setValue={(v) => set("maturityDate", v)} />
+            <DateField label={side === "life" ? "Maturity date" : "Expiry date"} value={form.maturityDate} setValue={(v) => set("maturityDate", v)} />
             <button
               type="button"
               onClick={autoMaturity}
@@ -755,9 +898,115 @@ function NewInsuranceForm() {
         </div>
       </Section>
 
-      {/* 4. Type-specific details */}
+      {/* 4. Proposer (if different) + Status + remarks */}
+      <Section title="4. Proposer, status & remarks">
+        <div className="grid grid-cols-3 gap-3">
+          <Field
+            label="Proposer name"
+            placeholder="If different from policyholder"
+            value={d("proposerName")}
+            setValue={(v) => setD("proposerName", v)}
+          />
+          <Select label="Status" value={form.status} setValue={(v) => set("status", v)}>
+            <option value="proposed">Proposed</option>
+            <option value="in_underwriting">In underwriting</option>
+            <option value="active">Active</option>
+            <option value="lapsed">Lapsed</option>
+            <option value="matured">Matured</option>
+            <option value="surrendered">Surrendered</option>
+            <option value="cancelled">Cancelled</option>
+          </Select>
+          <Field label="Proposer customer ID" placeholder="If different" value={d("proposerCustomerId")} setValue={(v) => setD("proposerCustomerId", v)} />
+          <Field label="Proposer phone" placeholder="" value={d("proposerPhone")} setValue={(v) => setD("proposerPhone", v)} />
+          <Field label="Proposer email" type="email" placeholder="" value={d("proposerEmail")} setValue={(v) => setD("proposerEmail", v)} />
+        </div>
+
+        {/* Same-address toggle */}
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={!!details.proposerSameAddress}
+            onChange={(e) => setD("proposerSameAddress", e.target.checked)}
+          />
+          Proposer address same as policyholder
+        </label>
+        {!details.proposerSameAddress && (
+          <>
+            <Field label="Proposer address — line 1" value={d("proposerAddressLine1")} setValue={(v) => setD("proposerAddressLine1", v)} />
+            <div className="grid grid-cols-4 gap-3">
+              <Field label="City" value={d("proposerCity")} setValue={(v) => setD("proposerCity", v)} />
+              <Field label="State" value={d("proposerState")} setValue={(v) => setD("proposerState", v)} />
+              <Field label="Postal code" value={d("proposerPostalCode")} setValue={(v) => setD("proposerPostalCode", v)} />
+              <Field label="Country" value={d("proposerCountry") || "India"} setValue={(v) => setD("proposerCountry", v)} />
+            </div>
+          </>
+        )}
+
+        <Field
+          label="Remarks"
+          placeholder="Notes — surrender value, rider details, claim history…"
+          value={form.remarks}
+          setValue={(v) => set("remarks", v)}
+        />
+
+      </Section>
+
+      {/* The people the policy covers — columns follow the kind of policy. */}
+      {hasPeople && (
+      <Section
+        title={`5. ${kind === "life" ? "Life assured" : kind === "travel" ? "Travellers" : kind === "accident" ? "Insured persons" : "Insured member details"}`}
+      >
+        <TableEditor
+          columns={
+            kind === "life"
+              ? [
+                  { key: "name", label: "Life assured" },
+                  { key: "gender", label: "Gender", width: "w-20" },
+                  { key: "dob", label: "DOB", width: "w-28" },
+                  { key: "age", label: "Age", width: "w-16" },
+                  { key: "relation", label: "Relation to policyholder", width: "w-40" },
+                ]
+              : kind === "travel"
+                ? [
+                    { key: "name", label: "Traveller" },
+                    { key: "gender", label: "Gender", width: "w-20" },
+                    { key: "dob", label: "DOB", width: "w-28" },
+                    { key: "passportNo", label: "Passport no.", width: "w-32" },
+                    { key: "relation", label: "Relation", width: "w-24" },
+                  ]
+                : kind === "accident"
+                  ? [
+                      { key: "name", label: "Insured person" },
+                      { key: "gender", label: "Gender", width: "w-20" },
+                      { key: "dob", label: "DOB", width: "w-28" },
+                      { key: "occupation", label: "Occupation", width: "w-32" },
+                      { key: "relation", label: "Relation", width: "w-24" },
+                      { key: "sumInsured", label: "Sum insured (₹)", width: "w-32" },
+                    ]
+                  : [
+                      { key: "name", label: "Member name" },
+                      { key: "customerId", label: "Customer ID", width: "w-28" },
+                      { key: "planOpted", label: "Plan opted", width: "w-28" },
+                      { key: "subPlanOpted", label: "Sub plan opted", width: "w-28" },
+                      { key: "gender", label: "Gender", width: "w-20" },
+                      { key: "dob", label: "DOB", width: "w-28" },
+                      { key: "age", label: "Age", width: "w-16" },
+                      { key: "relation", label: "Relation", width: "w-24" },
+                      { key: "firstInceptionDate", label: "First policy inception", width: "w-32" },
+                      { key: "insuredAddress", label: "Insured address", width: "w-44", type: "textarea" },
+                      { key: "nominee", label: "Nominee & relation" },
+                      ...(extraFields ? [MEMBER_PREMIUM_COLUMN] : []),
+                    ]
+          }
+          rows={rowsOf("insuredMembers")}
+          onChange={(r) => setD("insuredMembers", r)}
+        />
+      </Section>
+      )}
+
+      {/* 6. Type-specific details (riders, vehicle, trip, property, health cover…) */}
       {isMotor && (
-        <Section title="4. Vehicle & motor cover">
+        <Section title={`${nType}. Vehicle & motor cover`}>
           <div className="grid grid-cols-3 gap-3">
             <Field label="Vehicle reg. no." placeholder="GJ01AB1234" value={d("vehicleRegNo")} setValue={(v) => setD("vehicleRegNo", v)} />
             <Field label="Make / model" placeholder="Maruti Swift" value={d("makeModel")} setValue={(v) => setD("makeModel", v)} />
@@ -823,7 +1072,7 @@ function NewInsuranceForm() {
       )}
 
       {kind === "life" && (
-        <Section title="4. Riders">
+        <Section title={`${nType}. Riders`}>
           <TableEditor
             columns={[
               { key: "name", label: "Rider" },
@@ -839,7 +1088,7 @@ function NewInsuranceForm() {
       )}
 
       {kind === "travel" && (
-        <Section title="4. Trip details">
+        <Section title={`${nType}. Trip details`}>
           <div className="grid grid-cols-4 gap-3">
             <div className="col-span-2">
               <Field label="Destination(s)" placeholder="Schengen, USA…" value={d("destination")} setValue={(v) => setD("destination", v)} />
@@ -857,7 +1106,7 @@ function NewInsuranceForm() {
       )}
 
       {kind === "property" && (
-        <Section title="4. Property details">
+        <Section title={`${nType}. Property details`}>
           <div className="grid grid-cols-3 gap-3">
             <Select label="Property type" value={d("propertyType")} setValue={(v) => setD("propertyType", v)}>
               <option value="">Select…</option>
@@ -876,7 +1125,7 @@ function NewInsuranceForm() {
       )}
 
       {isHealth && (
-        <Section title="4. Health cover details">
+        <Section title={`${nType}. Health cover details`}>
           <div className="grid grid-cols-3 gap-3">
             <Field
               label="Lives covered"
@@ -906,8 +1155,21 @@ function NewInsuranceForm() {
         </Section>
       )}
 
+      {/* The firm's extra per-line fields (insuranceExtraFields) — what Zoho kept. */}
+      {extraFields && extraBlockFor(form.policyType) && (
+        <ExtraBlockSection
+          block={extraBlockFor(form.policyType)!}
+          d={d}
+          raw={(k) => details[k]}
+          setD={setD}
+          rowsOf={rowsOf}
+          livesCovered={String(form.livesCovered)}
+          setLivesCovered={(v) => set("livesCovered", Number(v) || 1)}
+        />
+      )}
+
       {(kind === "general" || kind === "travel" || kind === "property" || kind === "accident") && (
-        <Section title={kind === "general" || kind === "accident" ? "4. Coverage details" : "Coverage notes"}>
+        <Section title={kind === "general" || kind === "accident" ? `${nType}. Coverage details` : "Coverage notes"}>
           <label className="block">
             <div className="text-xs font-medium mb-1">Coverage notes</div>
             <textarea
@@ -921,11 +1183,11 @@ function NewInsuranceForm() {
         </Section>
       )}
 
-      {/* 5. Nominees — multiple, hidden for motor. First row is the primary
+      {/* Nominees — multiple, hidden for motor. First row is the primary
           nominee (written to the policy's nominee columns); all rows are kept
           in details.nominees. Share % across nominees should total 100. */}
       {showNominee && (
-        <Section title="5. Nominees">
+        <Section title={`${nType + 1}. Nominees`}>
           <TableEditor
             columns={[
               { key: "name", label: "Nominee name" },
@@ -965,58 +1227,6 @@ function NewInsuranceForm() {
           <Field label="Country" placeholder="India" value={d("country") || "India"} setValue={(v) => setD("country", v)} />
         </div>
       </Section>
-
-      {/* The people the policy covers — columns follow the kind of policy. */}
-      {hasPeople && (
-      <Section
-        title={kind === "life" ? "Life assured" : kind === "travel" ? "Travellers" : kind === "accident" ? "Insured persons" : "Insured member details"}
-      >
-        <TableEditor
-          columns={
-            kind === "life"
-              ? [
-                  { key: "name", label: "Life assured" },
-                  { key: "gender", label: "Gender", width: "w-20" },
-                  { key: "dob", label: "DOB", width: "w-28" },
-                  { key: "age", label: "Age", width: "w-16" },
-                  { key: "relation", label: "Relation to policyholder", width: "w-40" },
-                ]
-              : kind === "travel"
-                ? [
-                    { key: "name", label: "Traveller" },
-                    { key: "gender", label: "Gender", width: "w-20" },
-                    { key: "dob", label: "DOB", width: "w-28" },
-                    { key: "passportNo", label: "Passport no.", width: "w-32" },
-                    { key: "relation", label: "Relation", width: "w-24" },
-                  ]
-                : kind === "accident"
-                  ? [
-                      { key: "name", label: "Insured person" },
-                      { key: "gender", label: "Gender", width: "w-20" },
-                      { key: "dob", label: "DOB", width: "w-28" },
-                      { key: "occupation", label: "Occupation", width: "w-32" },
-                      { key: "relation", label: "Relation", width: "w-24" },
-                      { key: "sumInsured", label: "Sum insured (₹)", width: "w-32" },
-                    ]
-                  : [
-                      { key: "name", label: "Member name" },
-                      { key: "customerId", label: "Customer ID", width: "w-28" },
-                      { key: "planOpted", label: "Plan opted", width: "w-28" },
-                      { key: "subPlanOpted", label: "Sub plan opted", width: "w-28" },
-                      { key: "gender", label: "Gender", width: "w-20" },
-                      { key: "dob", label: "DOB", width: "w-28" },
-                      { key: "age", label: "Age", width: "w-16" },
-                      { key: "relation", label: "Relation", width: "w-24" },
-                      { key: "firstInceptionDate", label: "First policy inception", width: "w-32" },
-                      { key: "insuredAddress", label: "Insured address", width: "w-44", type: "textarea" },
-                      { key: "nominee", label: "Nominee & relation" },
-                    ]
-          }
-          rows={rowsOf("insuredMembers")}
-          onChange={(r) => setD("insuredMembers", r)}
-        />
-      </Section>
-      )}
 
       {/* Sum insured & cover details (table) — health only: per-member covers,
           cumulative bonus and limits are a health schedule's layout. */}
@@ -1104,6 +1314,10 @@ function NewInsuranceForm() {
         </div>
       </Section>
 
+      {extraFields && (
+        <ExtraBlockSection block={PAYMENT_BLOCK} d={d} raw={(k) => details[k]} setD={setD} rowsOf={rowsOf} livesCovered="" setLivesCovered={() => {}} />
+      )}
+
       {/* Receipt, payment & tax */}
       <Section title="Receipt, payment & tax">
         <div className="grid grid-cols-3 gap-3">
@@ -1122,65 +1336,20 @@ function NewInsuranceForm() {
         />
       </Section>
 
-      {/* 6. Proposer (if different) + Status + remarks */}
-      <Section title="6. Proposer, status & remarks">
-        <div className="grid grid-cols-3 gap-3">
-          <Field
-            label="Proposer name"
-            placeholder="If different from policyholder"
-            value={d("proposerName")}
-            setValue={(v) => setD("proposerName", v)}
-          />
-          <Select label="Status" value={form.status} setValue={(v) => set("status", v)}>
-            <option value="proposed">Proposed</option>
-            <option value="in_underwriting">In underwriting</option>
-            <option value="active">Active</option>
-            <option value="lapsed">Lapsed</option>
-            <option value="matured">Matured</option>
-            <option value="surrendered">Surrendered</option>
-            <option value="cancelled">Cancelled</option>
-          </Select>
-          <Field label="Proposer customer ID" placeholder="If different" value={d("proposerCustomerId")} setValue={(v) => setD("proposerCustomerId", v)} />
-          <Field label="Proposer phone" placeholder="" value={d("proposerPhone")} setValue={(v) => setD("proposerPhone", v)} />
-          <Field label="Proposer email" type="email" placeholder="" value={d("proposerEmail")} setValue={(v) => setD("proposerEmail", v)} />
-        </div>
-
-        {/* Same-address toggle */}
-        <label className="flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            checked={!!details.proposerSameAddress}
-            onChange={(e) => setD("proposerSameAddress", e.target.checked)}
-          />
-          Proposer address same as policyholder
-        </label>
-        {!details.proposerSameAddress && (
-          <>
-            <Field label="Proposer address — line 1" value={d("proposerAddressLine1")} setValue={(v) => setD("proposerAddressLine1", v)} />
-            <div className="grid grid-cols-4 gap-3">
-              <Field label="City" value={d("proposerCity")} setValue={(v) => setD("proposerCity", v)} />
-              <Field label="State" value={d("proposerState")} setValue={(v) => setD("proposerState", v)} />
-              <Field label="Postal code" value={d("proposerPostalCode")} setValue={(v) => setD("proposerPostalCode", v)} />
-              <Field label="Country" value={d("proposerCountry") || "India"} setValue={(v) => setD("proposerCountry", v)} />
-            </div>
-          </>
-        )}
-
-        <Field
-          label="Remarks"
-          placeholder="Notes — surrender value, rider details, claim history…"
-          value={form.remarks}
-          setValue={(v) => set("remarks", v)}
-        />
-
+      {/* Save — at the very bottom, after every section, and kept in reach while scrolling */}
+      <div className="sticky bottom-0 z-20 -mx-1 border-t border-border bg-background/95 px-1 py-3 backdrop-blur">
         {err && (
-          <div className="rounded-lg border border-destructive/30 bg-destructive/5 text-destructive text-sm px-3 py-2">
+          <div className="mb-2 rounded-lg border border-destructive/30 bg-destructive/5 text-destructive text-sm px-3 py-2">
             {err}
           </div>
         )}
-
-        <div className="flex justify-end gap-2 pt-2 border-t border-border">
-          <Link href={editId ? `/dashboard/insurance/${editId}` : "/dashboard/insurance"} className="btn-secondary">
+        <div className="flex items-center justify-end gap-2">
+          {(!investor || !form.insurer || !form.planName) && (
+            <span className="mr-auto text-xs text-muted-foreground">
+              To save: pick the client{!form.insurer ? ", the insurer" : ""}{!form.planName ? " and the plan name" : ""}.
+            </span>
+          )}
+          <Link href={editId ? withSegment(`/dashboard/insurance/${editId}`, opened) : registerHref(opened ? side : null)} className="btn-secondary">
             Cancel
           </Link>
           <button
@@ -1193,7 +1362,92 @@ function NewInsuranceForm() {
             {busy ? "Saving…" : editId ? "Update policy" : "Save policy"}
           </button>
         </div>
-      </Section>
+      </div>
+    </div>
+  );
+}
+
+/** One block of the firm's extra fields: a grid of fields, then its tables. */
+function ExtraBlockSection({
+  block,
+  d,
+  raw,
+  setD,
+  rowsOf,
+  livesCovered,
+  setLivesCovered,
+}: {
+  block: ExtraBlock;
+  d: (k: string) => string;
+  /** The stored value as it is (a "multi" field keeps an array). */
+  raw: (k: string) => unknown;
+  setD: (k: string, v: any) => void;
+  rowsOf: (k: string) => Record<string, any>[];
+  livesCovered: string;
+  setLivesCovered: (v: string) => void;
+}) {
+  return (
+    <Section title={block.title}>
+      {block.fields.length > 0 && (
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          {block.fields.map((f) => {
+            const value = f.formKey === "livesCovered" ? livesCovered : d(f.key);
+            const setValue = f.formKey === "livesCovered" ? setLivesCovered : (v: string) => setD(f.key, v);
+            const cell =
+              f.type === "multi" ? (
+                <MultiPick label={f.label} options={f.options ?? []} value={raw(f.key)} setValue={(v) => setD(f.key, v.length ? v : undefined)} />
+              ) : f.type === "date" ? (
+                <DateField label={f.label} value={value} setValue={setValue} />
+              ) : f.type === "select" ? (
+                <Select label={f.label} value={value} setValue={setValue}>
+                  <option value="">Select…</option>
+                  {f.options?.map(([k, l]) => (
+                    <option key={k} value={k}>
+                      {l}
+                    </option>
+                  ))}
+                  {value && !f.options?.some(([k]) => k === value) && <option value={value}>{value}</option>}
+                </Select>
+              ) : (
+                <Field label={f.label} type={f.type === "number" ? "number" : "text"} placeholder={f.placeholder} value={value} setValue={setValue} />
+              );
+            return (
+              <div key={f.key} className={f.wide ? "sm:col-span-3" : undefined}>
+                {cell}
+              </div>
+            );
+          })}
+        </div>
+      )}
+      {block.tables?.map((t) => (
+        <div key={t.key}>
+          {block.fields.length > 0 && <div className="text-xs font-medium mb-1.5">{t.label}</div>}
+          <TableEditor columns={t.columns} rows={rowsOf(t.key)} onChange={(r) => setD(t.key, r)} />
+        </div>
+      ))}
+    </Section>
+  );
+}
+
+/** Several of a short list (motor add-ons), stored as an array; a value outside the list is kept. */
+function MultiPick({ label, options, value, setValue }: { label: string; options: [string, string][]; value: unknown; setValue: (v: string[]) => void }) {
+  const chosen = Array.isArray(value) ? value.map(String) : typeof value === "string" && value ? value.split(/\s*,\s*/) : [];
+  const all: [string, string][] = [...options, ...chosen.filter((c) => !options.some(([k]) => k === c)).map((c): [string, string] => [c, c])];
+  return (
+    <div>
+      <div className="text-xs font-medium mb-1">{label}</div>
+      <div className="flex flex-wrap gap-1.5">
+        {all.map(([k, l]) => (
+          <label key={k} className="flex cursor-pointer items-center gap-1.5 rounded-full border border-border px-2.5 py-1 text-xs">
+            <input
+              type="checkbox"
+              checked={chosen.includes(k)}
+              onChange={() => setValue(chosen.includes(k) ? chosen.filter((c) => c !== k) : [...chosen, k])}
+            />
+            {l}
+          </label>
+        ))}
+      </div>
     </div>
   );
 }

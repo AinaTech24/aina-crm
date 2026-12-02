@@ -1,0 +1,383 @@
+/**
+ * COPIED VERBATIM from the CRM's src/lib/tasks/request-types.ts (pure, no
+ * imports) — keep the two identical: the dashboards classify tasks by these keys.
+ */
+
+/**
+ * Task request types — ONE list of the financial and non-financial requests a
+ * task can be, with the fields each one asks for and the checklist it starts
+ * with. Safe for server and client.
+ *
+ * Why it exists: the New task form offered "Financial" as a type and saved the
+ * word `financial`, which no dashboard recognised — the RM desk, the Branch
+ * dashboard, the Operations queue and the Tasks list's financial filter all
+ * classify by the specific request (FINANCIAL_TASK_TYPES, the Operations
+ * Dashboard's KIND_SQL), so every "Financial" task counted as non-financial.
+ * The form now asks for the category, then the request, and saves the
+ * request's key; the dashboards read the keys from here.
+ *
+ * Keys are stored in `tasks.type`. Existing keys keep their spelling
+ * (purchase, redemption, switch, sip_registration, sip_stop, stp, swp,
+ * mandate_create, mandate_renewal, sip_rejection_followup, kyc_renewal,
+ * nominee_update, collect_document) so old tasks and automations still match.
+ *
+ * A financial request carries one or more SCHEME ROWS (a client often invests
+ * in several schemes at once). On the task: the rows → meta.request.rows, the
+ * total amount → meta.boValue and the mode → meta.boChannel (what the
+ * Operations Dashboard reads for value and online/offline). A request with a
+ * `business` mapping also books a Business entry — one line per row — so
+ * Operations never keys the same transaction twice (lib/business/create-entry).
+ */
+
+/** `insurance` is offered only to a firm with the `insuranceTasks` flag (Investment Options, 2026-11-20). */
+export type TaskCategory = "general" | "financial" | "non_financial" | "insurance";
+
+/** The per-firm flag that adds the Insurance category to the New task form (config/feature-flags.ts). */
+export const INSURANCE_TASKS_FLAG = "insuranceTasks";
+
+/** Fields asked once for the whole request. */
+export type RequestField = "amount" | "mode" | "folio";
+/** Fields asked on each scheme row. */
+export type RowField = "scheme" | "fromScheme" | "amount" | "units" | "folio" | "sipDay" | "frequency";
+
+/** Business entry transaction types (business_entries.TXN_TYPES) a request books. */
+export type BusinessTxn = "sip" | "sip_stop" | "lumpsum" | "additional_purchase" | "switch" | "stp" | "swp" | "redemption";
+
+export type RequestType = {
+  key: string;
+  label: string;
+  category: Exclude<TaskCategory, "general">;
+  /** Asked once for the request. */
+  fields: RequestField[];
+  /** Asked per scheme row; empty = the request has no scheme rows. */
+  rowFields: RowField[];
+  /** Scheme rows search the MF scheme catalog (false = free text, e.g. PMS / AIF). */
+  catalog?: boolean;
+  /** Books a Business entry with this transaction type and product. */
+  business?: { txnType: BusinessTxn; productType: "mutual_fund" | "pms" | "aif" };
+  /** The checklist a new task of this kind starts with. */
+  checklist: string[];
+  /** Field labels for this request, where the generic one would mislead (an insurance policy has no folio). */
+  labels?: Partial<Record<RequestField, string>>;
+};
+
+/** Insurance requests ask for the policy number in the folio slot and the premium (or claim) in the amount slot. */
+const POLICY = { folio: "Policy number" };
+
+const REQUEST_TYPE_LIST: RequestType[] = [
+  // ── Financial ──
+  {
+    key: "purchase", label: "Purchase (lumpsum)", category: "financial", fields: ["mode"],
+    rowFields: ["scheme", "amount", "folio"], catalog: true,
+    business: { txnType: "lumpsum", productType: "mutual_fund" },
+    checklist: ["Transaction form / online link sent to client", "Payment received", "Submitted on the platform", "Allotment confirmed"],
+  },
+  {
+    key: "additional_purchase", label: "Additional purchase", category: "financial", fields: ["mode"],
+    rowFields: ["scheme", "amount", "folio"], catalog: true,
+    business: { txnType: "additional_purchase", productType: "mutual_fund" },
+    checklist: ["Online link / form sent to client", "Payment received", "Submitted on the platform", "Allotment confirmed"],
+  },
+  {
+    key: "redemption", label: "Redemption", category: "financial", fields: ["mode"],
+    rowFields: ["scheme", "amount", "units", "folio"], catalog: true,
+    business: { txnType: "redemption", productType: "mutual_fund" },
+    checklist: ["Redemption request signed / OTP approved", "Submitted on the platform", "Units processed by the RTA", "Proceeds credited to the client"],
+  },
+  {
+    key: "switch", label: "Switch", category: "financial", fields: ["mode"],
+    rowFields: ["fromScheme", "scheme", "amount", "units", "folio"], catalog: true,
+    business: { txnType: "switch", productType: "mutual_fund" },
+    checklist: ["Switch request signed / OTP approved", "Submitted on the platform", "Switch processed by the RTA"],
+  },
+  {
+    key: "sip_registration", label: "SIP registration", category: "financial", fields: ["mode"],
+    rowFields: ["scheme", "amount", "sipDay", "frequency", "folio"], catalog: true,
+    business: { txnType: "sip", productType: "mutual_fund" },
+    checklist: ["SIP form / online link sent to client", "Mandate in place for the amount", "SIP registered on the platform", "First instalment confirmed"],
+  },
+  {
+    key: "sip_modification", label: "SIP modification", category: "financial", fields: ["mode"],
+    rowFields: ["scheme", "amount", "sipDay", "frequency", "folio"], catalog: true,
+    checklist: ["Change request signed", "Submitted on the platform", "Change confirmed by the RTA"],
+  },
+  {
+    key: "sip_stop", label: "SIP stop", category: "financial", fields: ["mode"],
+    rowFields: ["scheme", "amount", "folio"], catalog: true,
+    business: { txnType: "sip_stop", productType: "mutual_fund" },
+    checklist: ["Cancellation request signed", "Submitted on the platform", "Cancellation confirmed by the RTA"],
+  },
+  {
+    key: "stp", label: "STP", category: "financial", fields: ["mode"],
+    rowFields: ["fromScheme", "scheme", "amount", "sipDay", "frequency", "folio"], catalog: true,
+    business: { txnType: "stp", productType: "mutual_fund" },
+    checklist: ["STP form signed", "Submitted on the platform", "STP registered"],
+  },
+  {
+    key: "swp", label: "SWP", category: "financial", fields: ["mode"],
+    rowFields: ["scheme", "amount", "sipDay", "frequency", "folio"], catalog: true,
+    business: { txnType: "swp", productType: "mutual_fund" },
+    checklist: ["SWP form signed", "Submitted on the platform", "SWP registered"],
+  },
+  {
+    key: "mandate_create", label: "New mandate", category: "financial", fields: ["amount", "mode"], rowFields: [],
+    checklist: ["Mandate form signed / e-mandate sent", "Bank approval received", "Mandate active"],
+  },
+  {
+    key: "mandate_renewal", label: "Mandate renewal", category: "financial", fields: ["amount", "mode"], rowFields: [],
+    checklist: ["Renewal form signed / e-mandate sent", "Bank approval received", "Mandate active"],
+  },
+  {
+    key: "sip_rejection_followup", label: "SIP rejection follow-up", category: "financial", fields: [],
+    rowFields: ["scheme", "amount", "folio"], catalog: true,
+    checklist: ["Rejection reason checked with the client", "Bank / mandate issue fixed", "Instalment retried or SIP re-registered"],
+  },
+  {
+    key: "pms", label: "PMS", category: "financial", fields: ["mode"],
+    rowFields: ["scheme", "amount"], catalog: false,
+    business: { txnType: "lumpsum", productType: "pms" },
+    checklist: ["Client documents collected", "Agreement signed", "Funds transferred", "Account activated"],
+  },
+  {
+    key: "aif", label: "AIF", category: "financial", fields: ["mode"],
+    rowFields: ["scheme", "amount"], catalog: false,
+    business: { txnType: "lumpsum", productType: "aif" },
+    checklist: ["Client documents collected", "Contribution agreement signed", "Funds transferred", "Units allotted"],
+  },
+
+  // ── Non-financial ──
+  {
+    key: "kyc_renewal", label: "KYC / KYC update", category: "non_financial", fields: [], rowFields: [],
+    checklist: ["KYC form, PAN and address proof collected", "IPV / video KYC done", "Submitted to the KRA", "KRA status verified"],
+  },
+  {
+    key: "nominee_update", label: "Nominee update", category: "non_financial", fields: ["folio"], rowFields: [],
+    checklist: ["Nomination form signed", "ID proof of the nominee", "Submitted to the RTA", "Confirmation received"],
+  },
+  {
+    key: "bank_change", label: "Bank change", category: "non_financial", fields: ["folio"], rowFields: [],
+    checklist: ["Change of bank form signed", "Cancelled cheque / bank proof", "Submitted to the RTA", "Confirmation received"],
+  },
+  {
+    key: "contact_change", label: "Address / contact change", category: "non_financial", fields: ["folio"], rowFields: [],
+    checklist: ["Change request signed", "Proof collected", "Submitted to the RTA", "Confirmation received"],
+  },
+  {
+    key: "folio_consolidation", label: "Folio consolidation", category: "non_financial", fields: ["folio"], rowFields: [],
+    checklist: ["Consolidation request signed", "Submitted to the RTA", "Consolidated folio confirmed"],
+  },
+  {
+    key: "account_statement", label: "Account statement", category: "non_financial", fields: ["folio"], rowFields: [],
+    checklist: ["Statement requested", "Statement sent to the client"],
+  },
+  {
+    key: "collect_document", label: "Collect document", category: "non_financial", fields: [], rowFields: [],
+    checklist: ["Document list shared with the client", "Documents received", "Documents verified"],
+  },
+  {
+    key: "onboarding", label: "Onboarding / UCC creation", category: "non_financial", fields: [], rowFields: [],
+    checklist: ["KYC verified", "UCC created on the platform", "FATCA and nominee done", "Client activated"],
+  },
+  {
+    key: "service_other", label: "Other service request", category: "non_financial", fields: ["folio"], rowFields: [],
+    checklist: [],
+  },
+
+  // ── Insurance (firms with the insuranceTasks flag) ──
+  // The work Investment Options' team logged in Zoho's IO Task (Task Type: GI
+  // Insurance – New Business / Renewal / Financial / Non-Financial, GI Claim,
+  // Life Insurance; Type: Quote Preparation, New Policy Entry, Policy Renewal,
+  // Premium Collection Follow-up, Claim Intimation, HPR Claim, Pre & Post Claim
+  // Reminder …). General and life insurance share the list; the title says which.
+  {
+    key: "ins_quote", label: "Quote preparation", category: "insurance", fields: ["amount"], rowFields: [],
+    labels: { amount: "Expected premium (₹)" },
+    checklist: ["Client requirement and details collected", "Quotes taken from insurers", "Comparison shared with the client", "Client decision recorded"],
+  },
+  {
+    key: "ins_new_policy", label: "New policy (proposal)", category: "insurance", fields: ["amount", "mode"], rowFields: [],
+    labels: { amount: "Premium (₹)" },
+    checklist: ["Proposal form and KYC documents collected", "Medical / inspection done (if required)", "Premium paid to the insurer", "Policy issued", "Policy copy sent to the client", "Policy entered in the CRM"],
+  },
+  {
+    key: "ins_renewal", label: "Policy renewal", category: "insurance", fields: ["folio", "amount", "mode"], rowFields: [],
+    labels: { ...POLICY, amount: "Renewal premium (₹)" },
+    checklist: ["Renewal notice / quote received", "Shared with the client", "Changes confirmed (members, sum insured, IDV)", "Premium paid", "Renewed policy received", "Renewed policy sent to the client"],
+  },
+  {
+    key: "ins_premium_collection", label: "Premium collection follow-up", category: "insurance", fields: ["folio", "amount", "mode"], rowFields: [],
+    labels: { ...POLICY, amount: "Premium due (₹)" },
+    checklist: ["Due-date reminder sent to the client", "Premium cheque / payment collected", "Paid / deposited with the insurer", "Receipt sent to the client"],
+  },
+  {
+    key: "ins_payment", label: "Insurance policy payment", category: "insurance", fields: ["folio", "amount", "mode"], rowFields: [],
+    labels: { ...POLICY, amount: "Amount (₹)" },
+    checklist: ["Payment link / cheque details shared", "Payment received", "Payment confirmed by the insurer"],
+  },
+  {
+    key: "ins_endorsement", label: "Endorsement / policy change", category: "insurance", fields: ["folio"], rowFields: [],
+    labels: POLICY,
+    checklist: ["Change request and documents from the client", "Submitted to the insurer", "Endorsement received", "Endorsement copy sent to the client"],
+  },
+  {
+    key: "ins_policy_entry", label: "New policy entry", category: "insurance", fields: ["folio", "amount"], rowFields: [],
+    labels: { ...POLICY, amount: "Premium (₹)" },
+    checklist: ["Policy copy received", "Policy entered in the CRM", "Policy copy shared with the client"],
+  },
+  {
+    key: "ins_claim_intimation", label: "Claim intimation", category: "insurance", fields: ["folio", "amount"], rowFields: [],
+    labels: { ...POLICY, amount: "Claim amount (₹)" },
+    checklist: ["Claim intimated to the insurer / TPA", "Claim number received", "Document list shared with the client"],
+  },
+  {
+    key: "ins_claim_followup", label: "Claim documents & follow-up (HPR / reimbursement)", category: "insurance", fields: ["folio", "amount"], rowFields: [],
+    labels: { ...POLICY, amount: "Claim amount (₹)" },
+    checklist: ["Claim documents collected", "Claim file submitted", "Queries answered", "Settlement received", "Settlement shared with the client"],
+  },
+  {
+    key: "ins_pre_post_claim", label: "Pre & post hospitalisation claim reminder", category: "insurance", fields: ["folio"], rowFields: [],
+    labels: POLICY,
+    checklist: ["Reminder sent to the client", "Bills and documents collected", "Claim submitted", "Settlement received"],
+  },
+  {
+    key: "ins_life_service", label: "Life insurance service (maturity / loan / surrender / death claim)", category: "insurance", fields: ["folio", "amount"], rowFields: [],
+    labels: { ...POLICY, amount: "Amount (₹)" },
+    checklist: ["Request form and documents collected", "Submitted to the insurer", "Insurer acknowledgement received", "Payment / service completed"],
+  },
+  {
+    key: "ins_other", label: "Other insurance request", category: "insurance", fields: ["folio"], rowFields: [],
+    labels: POLICY,
+    checklist: [],
+  },
+];
+
+/**
+ * The last sub-task of EVERY request, financial or not: once the work is done
+ * the data the registrar (CAMS / KFintech) holds is checked against it —
+ * the transaction, folio, nominee, bank or contact change really shows there.
+ * Added here, not in each list above, so a new request type cannot forget it.
+ */
+export const RTA_DATA_CHECK = "RTA data check";
+
+export const REQUEST_TYPES: RequestType[] = REQUEST_TYPE_LIST.map((r) => ({
+  ...r,
+  // An insurance request has no registrar record to check.
+  checklist: r.category === "insurance" || r.checklist.includes(RTA_DATA_CHECK) ? r.checklist : [...r.checklist, RTA_DATA_CHECK],
+}));
+
+/**
+ * Redemption sub-tasks by route, for a firm with the `redemptionOnlineOffline`
+ * flag (config/feature-flags.ts). Replaces the default redemption checklist:
+ * the New task form shows Online / Offline and fills the list from the choice.
+ */
+export const REDEMPTION_ROUTE_CHECKLISTS: Record<"online" | "offline", string[]> = {
+  offline: [
+    "Redemption slip to client",
+    "Redemption received from client",
+    "Sign redemption slip",
+    "Send to AMC",
+    "RTA data check",
+    "Payment check with client",
+  ],
+  online: ["Entry on platform", "Make client confirm", "RTA data check", "Payment goes to client"],
+};
+
+export const REQUEST_TYPE_BY_KEY: Record<string, RequestType> = Object.fromEntries(REQUEST_TYPES.map((r) => [r.key, r]));
+
+export const requestTypesFor = (c: Exclude<TaskCategory, "general">) => REQUEST_TYPES.filter((r) => r.category === c);
+
+/** A task whose request table (lib/tasks/request-lines) holds different
+ *  requests: any row moves money → multi_financial, else multi_service. */
+export const MULTI_FINANCIAL = "multi_financial";
+export const MULTI_SERVICE = "multi_service";
+
+/** Which category a stored task type belongs to. `financial` / `non_financial`
+ *  are the old bare category values the form used to save. */
+export function categoryOfType(type: string | null | undefined): TaskCategory {
+  if (!type) return "general";
+  if (type === "financial" || type === MULTI_FINANCIAL) return "financial";
+  if (type === "non_financial" || type === MULTI_SERVICE) return "non_financial";
+  return REQUEST_TYPE_BY_KEY[type]?.category ?? "general";
+}
+
+/** Every task type that is a FINANCIAL request — including the old bare
+ *  `financial` value. */
+export const FINANCIAL_REQUEST_KEYS: string[] = [
+  ...REQUEST_TYPES.filter((r) => r.category === "financial").map((r) => r.key),
+  "financial",
+  MULTI_FINANCIAL,
+];
+
+export const FIELD_LABEL: Record<RequestField, string> = {
+  amount: "Amount (₹)",
+  mode: "Mode",
+  folio: "Folio number",
+};
+
+/** A request field's label — the request's own where it has one (insurance: "Policy number", "Premium (₹)"). */
+export const fieldLabel = (f: RequestField, req: RequestType | undefined) => req?.labels?.[f] ?? FIELD_LABEL[f];
+
+/** "Financial request", "Non-financial request", "Insurance request". */
+export const CATEGORY_LABEL: Record<Exclude<TaskCategory, "general">, string> = {
+  financial: "Financial",
+  non_financial: "Non-financial",
+  insurance: "Insurance",
+};
+
+export function rowFieldLabel(f: RowField, req: RequestType): string {
+  switch (f) {
+    case "scheme":
+      return req.rowFields.includes("fromScheme") ? "To scheme" : req.catalog === false ? "Product / scheme" : "Scheme";
+    case "fromScheme":
+      return "From scheme";
+    case "amount":
+      return "Amount (₹)";
+    case "units":
+      return "Units";
+    case "folio":
+      return "Folio";
+    case "sipDay":
+      return req.key === "swp" ? "SWP day" : req.key === "stp" ? "STP day" : "SIP day";
+    case "frequency":
+      return "Frequency";
+  }
+}
+
+/** Business-entry frequencies (business_entries.TXN_FREQUENCIES, less one_time). */
+export const FREQUENCIES: [string, string][] = [
+  ["monthly", "Monthly"],
+  ["quarterly", "Quarterly"],
+  ["weekly", "Weekly"],
+  ["half_yearly", "Half-yearly"],
+  ["yearly", "Yearly"],
+];
+
+/** One scheme row as stored on the task (meta.request.rows). */
+export type RequestRow = {
+  schemeCode?: string;
+  schemeName: string;
+  amcName?: string;
+  assetCategory?: string;
+  fromSchemeCode?: string;
+  fromSchemeName?: string;
+  amount?: number;
+  units?: number;
+  allUnits?: boolean;
+  folio?: string;
+  /** Day of month, "1".."28". */
+  sipDay?: string;
+  frequency?: string;
+};
+
+/** meta.request. `rows` since 2026-10-02; the single-scheme fields are what
+ *  tasks created on 2026-10-01 carry, still read by the summary. */
+export type RequestDetails = {
+  rows?: RequestRow[];
+  folio?: string;
+  scheme?: string;
+  toScheme?: string;
+  sipDate?: string;
+  frequency?: string;
+  units?: string;
+  allUnits?: boolean;
+};

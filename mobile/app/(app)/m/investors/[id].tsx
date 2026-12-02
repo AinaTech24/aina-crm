@@ -7,7 +7,8 @@
  */
 
 import React, { useState, useEffect } from "react";
-import { View, ScrollView, Pressable, Image, Linking, RefreshControl, StyleSheet } from "react-native";
+import { View, ScrollView, Pressable, Image, Linking, RefreshControl, StyleSheet, Alert } from "react-native";
+import { toast } from "../../../../src/lib/toast";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import Animated, { FadeIn } from "react-native-reanimated";
 import { Feather } from "@expo/vector-icons";
@@ -19,6 +20,9 @@ import { Button } from "../../../../src/components/ui/Button";
 import { Segmented } from "../../../../src/components/ui/Segmented";
 import { BottomSheet } from "../../../../src/components/ui/BottomSheet";
 import { LoadingState, ErrorState } from "../../../../src/components/states";
+import { useMe, hasCap, hasAnyCap } from "../../../../src/api/me";
+import { SavedCopyBanner } from "../../../../src/components/SavedCopyBanner";
+import { useConnectivity } from "../../../../src/state/connectivity";
 import { OverviewTab } from "../../../../src/features/investors/detail/OverviewTab";
 import { PortfolioTab } from "../../../../src/features/investors/detail/PortfolioTab";
 import { ProfileTab } from "../../../../src/features/investors/detail/ProfileTab";
@@ -27,7 +31,7 @@ import { AiBriefSheet } from "../../../../src/features/investors/detail/AiBriefS
 import { QuickCommsSheet } from "../../../../src/features/investors/detail/QuickCommsSheet";
 import { OnboardingWizardSheet } from "../../../../src/features/investors/detail/OnboardingWizardSheet";
 import { avatarUri, useAvatarHeaders, useUploadAvatar } from "../../../../src/features/investors/detail/subfeatures";
-import { useInvestorFull, useVerifyContact, useSendStatement, useDeleteInvestor } from "../../../../src/features/investors/api";
+import { useInvestorFull, useVerifyContact, useSendStatement, useDeleteInvestor, useSetClientStatus } from "../../../../src/features/investors/api";
 import { confirmDelete } from "../../../../src/lib/confirm";
 import { inr, initials, fmtDate } from "../../../../src/lib/format";
 import { investorStatusBadge, kycBadge } from "../../../../src/lib/status";
@@ -36,6 +40,7 @@ import { startCall } from "../../../../src/features/activities/callAndLog";
 import { openWhatsApp } from "../../../../src/features/activities/whatsapp";
 import { SendFormSheet } from "../../../../src/features/client-forms/SendFormSheet";
 import { AssignOpsSheet } from "../../../../src/features/tasks/AssignOpsSheet";
+import { ownPan } from "../../../../src/features/investors/client-types";
 import { useRecentlyViewed } from "../../../../src/state/recentlyViewed";
 import { useBrand } from "../../../../src/theme/brand";
 import { asIcon } from "../../../../src/lib/icons";
@@ -51,13 +56,19 @@ const HEALTH_DOT: Record<string, string> = { green: palette.success, amber: pale
 const waNumber = (p?: string | null) => (p ? p.replace(/[^\d]/g, "").replace(/^0+/, "") : "");
 
 export default function InvestorDetail() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  // ?opportunity=new&product= — "Start opportunity" from the New lead form's
+  // existing-client match opens New opportunity here (web #opportunities).
+  const { id, opportunity, product } = useLocalSearchParams<{ id: string; opportunity?: string; product?: string }>();
   const router = useRouter();
   const { brand } = useBrand();
-  const { data: d, isLoading, isError, refetch, isRefetching } = useInvestorFull(id);
+  const caps = useMe().data?.capabilities;
+  const { data: d, isLoading, isError, refetch, isRefetching, dataUpdatedAt } = useInvestorFull(id);
+  // No signal: show the copy saved on this phone (persisted cache, 24 h) instead of an error.
+  const offline = useConnectivity((s) => !s.online);
   const verify = useVerifyContact(id!);
   const statement = useSendStatement(id!);
   const del = useDeleteInvestor();
+  const exit = useSetClientStatus(id!);
   const avatar = useUploadAvatar(id!);
   const avatarHeaders = useAvatarHeaders();
   const [tab, setTab] = useState<Tab>("overview");
@@ -83,7 +94,8 @@ export default function InvestorDetail() {
   };
 
   if (isLoading) return <View style={styles.screen}><ScreenHeader title="Client" /><LoadingState label="Loading client…" /></View>;
-  if (isError || !d?.investor) return <View style={styles.screen}><ScreenHeader title="Client" /><ErrorState onRetry={refetch} /></View>;
+  if (!d?.investor) return <View style={styles.screen}><ScreenHeader title="Client" /><ErrorState onRetry={refetch} /></View>;
+  const savedCopy = isError || offline;
 
   const i = d.investor;
   const status = investorStatusBadge(i.status);
@@ -92,12 +104,66 @@ export default function InvestorDetail() {
   const email = i.email as string | null;
   const v = d.valuation ?? {};
 
+  const exited = i.status === "exited" || i.status === "closed";
+  const doExit = () => {
+    setActions(false);
+    Alert.alert(
+      exited ? `Reactivate ${i.name}?` : `Mark ${i.name} as exited?`,
+      exited
+        ? "The client goes back to Active, in the client list and the dashboards."
+        : "The client leaves the client list and the dashboard counts, but nothing is deleted — history, family, RM, notes and documents stay. When they invest again the CRM makes them Active by itself.",
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: exited ? "Reactivate" : "Mark as exited", onPress: () => exit.mutate(exited ? "active" : "exited", { onSuccess: () => toast.success(exited ? `${i.name} is Active again` : `${i.name} marked as exited`) }) },
+      ],
+    );
+  };
+  const inactive = i.status === "inactive";
+  const doInactive = () => {
+    setActions(false);
+    Alert.alert(
+      inactive ? `Mark ${i.name} as Active?` : `Mark ${i.name} as Inactive?`,
+      inactive
+        ? "The client goes back to Active. SIPs that were stopped stay stopped — a stopped SIP is restarted by a new registration."
+        : "Their active SIPs will be stopped and orders still pending will be cancelled in the CRM. Processed transactions are kept as history. Use this when the client has stopped investing or has passed away (record the date of death on their details).",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: inactive ? "Mark active" : "Mark inactive",
+          onPress: () => exit.mutate(inactive ? "active" : "inactive", {
+            onSuccess: (r: any) => {
+              const d = r?.demise;
+              toast.success(inactive ? `${i.name} is Active again` : `${i.name} marked Inactive${d ? ` — ${d.sipsStopped} SIP${d.sipsStopped === 1 ? "" : "s"} stopped, ${d.ordersCancelled} pending order${d.ordersCancelled === 1 ? "" : "s"} cancelled` : ""}`);
+            },
+          }),
+        },
+      ],
+    );
+  };
   const doDelete = () => {
     setActions(false);
     confirmDelete(
-      { title: `Delete ${i.name}?`, message: "The client moves to Trash and can be restored within 30 days.", confirmLabel: "Delete" },
-      () => del.mutate(id!, { onSuccess: () => router.back() })
+      {
+        title: `Delete ${i.name}?`,
+        message: exited
+          ? "The client moves to Trash and can be restored within 30 days."
+          : "The client moves to Trash and can be restored within 30 days. A client who has left but may come back is better marked as exited — nothing is lost.",
+        confirmLabel: "Delete",
+      },
+      // A client who holds money with the registrar is kept; the server says why (toasted).
+      () => del.mutate(id!, { onSuccess: () => { toast.success(`${i.name} moved to Trash`); router.back(); } })
     );
+  };
+  // What the family owns is not asked again on the edit form: a member's
+  // address is the head's and everyone's review frequency is the family's
+  // (the CRM's investor PATCH ignores both). The form is told which applies.
+  const fam = d.family as { primaryInvestorId?: string | null; reviewFrequency?: string | null; familyName?: string | null } | null;
+  const editHref = () => {
+    const p = new URLSearchParams({ editId: String(id) });
+    if (fam?.primaryInvestorId && fam.primaryInvestorId !== i.id) p.set("famMember", "1");
+    if (fam?.reviewFrequency) p.set("famReview", fam.reviewFrequency);
+    if (fam?.familyName) p.set("famName", fam.familyName);
+    return `/m/investors/new?${p.toString()}`;
   };
   const sendStatement = (channel: "email" | "whatsapp") => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
@@ -112,6 +178,7 @@ export default function InvestorDetail() {
         title={i.name}
         right={<Pressable accessibilityRole="button" accessibilityLabel="More actions" onPress={() => setActions(true)} hitSlop={10}><Feather name="more-vertical" size={20} color={palette.ink} /></Pressable>}
       />
+      {savedCopy ? <SavedCopyBanner savedAt={dataUpdatedAt} style={{ marginHorizontal: spacing.lg, marginTop: spacing.sm }} /> : null}
       <ScrollView
         contentContainerStyle={{ padding: spacing.lg, paddingBottom: spacing["3xl"] }}
         refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={refetch} tintColor={palette.brand} />}
@@ -127,11 +194,11 @@ export default function InvestorDetail() {
               ) : (
                 <Text style={{ color: palette.brandDark, fontWeight: "700", fontSize: 18 }}>{initials(i.name)}</Text>
               )}
-              <View style={styles.camBadge}><Feather name={avatar.isPending ? "loader" : "camera"} size={10} color="#fff" /></View>
+              <View style={styles.camBadge}><Feather name={avatar.isPending ? "loader" : "camera"} size={10} color={palette.white} /></View>
               {i.healthBand ? <View style={[styles.dot, { backgroundColor: HEALTH_DOT[i.healthBand] ?? palette.faint }]} /> : null}
             </Pressable>
             <View style={{ flex: 1 }}>
-              <Text variant="caption" tone="muted">{i.pan ?? "PAN —"}</Text>
+              <Text variant="caption" tone="muted">{ownPan(i.pan) || "PAN —"}</Text>
               <View style={styles.badgeRow}>
                 {i.segmentTag ? <Badge label={i.segmentTag} tone={palette.violet} /> : null}
                 <Badge label={status.label} tone={status.tone === "success" ? palette.success : status.tone === "danger" ? palette.danger : palette.muted} />
@@ -157,12 +224,19 @@ export default function InvestorDetail() {
             <VerifyPill label="Phone" verified={!!i.phoneVerifiedAt} onPress={() => phone && verify.mutate({ channel: "phone", verified: !i.phoneVerifiedAt })} disabled={!phone || verify.isPending} />
           </View>
 
-          {/* Contact actions */}
-          <View style={styles.contactRow}>
-            <ContactBtn icon="phone" label="Call" disabled={!phone} onPress={() => phone && startCall({ subjectType: "investor", subjectId: i.id, name: i.name ?? "Client", phone })} />
-            <ContactBtn icon="message-circle" label="WhatsApp" disabled={!phone} onPress={() => phone && openWhatsApp({ phone, subjectType: "investor", subjectId: i.id, name: i.name })} />
-            <ContactBtn icon="mail" label="Email" disabled={!email} onPress={() => email && Linking.openURL(`mailto:${email}`)} />
-          </View>
+          {/* A recorded date of death: the client is Inactive and never contacted as if alive. */}
+          {i.dateOfDemise ? (
+            <View style={styles.deceased}>
+              <Text variant="caption" style={{ color: palette.danger, fontWeight: "700" }}>Deceased — {fmtDate(i.dateOfDemise)}.</Text>
+              <Text variant="caption" tone="muted">The client is Inactive; their SIPs were stopped and pending orders cancelled when the date was recorded.</Text>
+            </View>
+          ) : (
+            <View style={styles.contactRow}>
+              <ContactBtn icon="phone" label="Call" disabled={!phone} onPress={() => phone && startCall({ subjectType: "investor", subjectId: i.id, name: i.name ?? "Client", phone })} />
+              <ContactBtn icon="message-circle" label="WhatsApp" disabled={!phone} onPress={() => phone && openWhatsApp({ phone, subjectType: "investor", subjectId: i.id, name: i.name })} />
+              <ContactBtn icon="mail" label="Email" disabled={!email} onPress={() => email && Linking.openURL(`mailto:${email}`)} />
+            </View>
+          )}
         </View>
 
         {/* Sticky tab bar */}
@@ -171,7 +245,7 @@ export default function InvestorDetail() {
         </View>
 
         <Animated.View key={tab} entering={FadeIn.duration(220)}>
-          {tab === "overview" ? <OverviewTab d={d} id={id!} />
+          {tab === "overview" ? <OverviewTab d={d} id={id!} startOpportunity={opportunity === "new" ? product ?? "" : undefined} />
             : tab === "portfolio" ? <PortfolioTab d={d} />
             : tab === "profile" ? <ProfileTab d={d} />
             : <EngagementTab d={d} id={id!} />}
@@ -180,7 +254,12 @@ export default function InvestorDetail() {
 
       {/* Actions sheet */}
       <BottomSheet visible={actions} onClose={() => setActions(false)} title={i.name}>
-        <Button label="Edit client" variant="secondary" full icon={<Feather name="edit-2" size={15} color={palette.ink} />} onPress={() => { setActions(false); router.push(`/m/investors/new?editId=${id}` as any); }} style={{ marginBottom: spacing.sm }} />
+        <Button label="Edit client" variant="secondary" full icon={<Feather name="edit-2" size={15} color={palette.ink} />} onPress={() => { setActions(false); router.push(editHref() as any); }} style={{ marginBottom: spacing.sm }} />
+        {/* Start work for this client: each form opens with the client already picked. */}
+        {hasAnyCap(caps, ["task.edit.all", "task.edit.assigned"]) ? <Button label="New task" variant="secondary" full icon={<Feather name="check-square" size={15} color={palette.ink} />} onPress={() => { setActions(false); router.push(`/m/tasks/new?relatedInvestorId=${i.id}&name=${encodeURIComponent(i.name ?? "")}` as any); }} style={{ marginBottom: spacing.sm }} /> : null}
+        {hasAnyCap(caps, ["review_meeting.manage.all", "review_meeting.manage.assigned"]) ? <Button label="Schedule meeting" variant="secondary" full icon={<Feather name="calendar" size={15} color={palette.ink} />} onPress={() => { setActions(false); router.push(`/m/review-meetings/new?investorId=${i.id}&name=${encodeURIComponent(i.name ?? "")}` as any); }} style={{ marginBottom: spacing.sm }} /> : null}
+        {hasCap(caps, "service_request.manage") ? <Button label="Service request" variant="secondary" full icon={<Feather name="life-buoy" size={15} color={palette.ink} />} onPress={() => { setActions(false); router.push(`/m/service-requests/new?investorId=${i.id}&name=${encodeURIComponent(i.name ?? "")}` as any); }} style={{ marginBottom: spacing.sm }} /> : null}
+        <Button label="Log activity" variant="secondary" full icon={<Feather name="edit-3" size={15} color={palette.ink} />} onPress={() => { setActions(false); router.push(`/m/activities/new?investorId=${i.id}&name=${encodeURIComponent(i.name ?? "")}` as any); }} style={{ marginBottom: spacing.sm }} />
         <Button label="AI client brief" variant="secondary" full icon={<Feather name="zap" size={15} color={palette.ink} />} onPress={() => { setActions(false); setAiOpen(true); }} style={{ marginBottom: spacing.sm }} />
         <Button label="Quick comms" variant="secondary" full icon={<Feather name="send" size={15} color={palette.ink} />} onPress={() => { setActions(false); setCommsOpen(true); }} style={{ marginBottom: spacing.sm }} />
         <Button label="Send a form" variant="secondary" full icon={<Feather name="file-text" size={15} color={palette.ink} />} onPress={() => { setActions(false); setFormOpen(true); }} style={{ marginBottom: spacing.sm }} />
@@ -188,7 +267,9 @@ export default function InvestorDetail() {
         <Button label="Onboarding wizard" variant="secondary" full icon={<Feather name="check-square" size={15} color={palette.ink} />} onPress={() => { setActions(false); setOnboardOpen(true); }} style={{ marginBottom: spacing.sm }} />
         <Button label="Email statement" variant="secondary" full loading={statement.isPending} icon={<Feather name="file-text" size={15} color={palette.ink} />} onPress={() => sendStatement("email")} style={{ marginBottom: spacing.sm }} />
         <Button label="WhatsApp statement" variant="secondary" full loading={statement.isPending} icon={<Feather name="message-circle" size={15} color={palette.ink} />} onPress={() => sendStatement("whatsapp")} style={{ marginBottom: spacing.sm }} />
-        <Button label="Delete client" variant="danger" full loading={del.isPending} icon={<Feather name="trash-2" size={15} color="#fff" />} onPress={doDelete} />
+        {!exited ? <Button label={inactive ? "Mark active" : "Mark inactive"} variant="secondary" full loading={exit.isPending} icon={<Feather name={inactive ? "user-check" : "user-x"} size={15} color={palette.ink} />} onPress={doInactive} style={{ marginBottom: spacing.sm }} /> : null}
+        <Button label={exited ? "Reactivate client" : "Mark as exited"} variant="secondary" full loading={exit.isPending} icon={<Feather name={exited ? "rotate-ccw" : "log-out"} size={15} color={palette.ink} />} onPress={doExit} style={{ marginBottom: spacing.sm }} />
+        <Button label="Delete client" variant="danger" full loading={del.isPending} icon={<Feather name="trash-2" size={15} color={palette.white} />} onPress={doDelete} />
       </BottomSheet>
 
       <AiBriefSheet id={id!} visible={aiOpen} onClose={() => setAiOpen(false)} phone={phone} />
@@ -224,6 +305,7 @@ function ContactBtn({ icon, label, onPress, disabled }: { icon: string; label: s
 }
 
 const styles = StyleSheet.create({
+  deceased: { marginTop: spacing.md, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: palette.danger + "4D", backgroundColor: palette.danger + "0D", gap: 2 },
   screen: { flex: 1, backgroundColor: palette.surfaceAlt },
   hero: { backgroundColor: palette.surface, borderWidth: 1, borderRadius: radius.lg, padding: spacing.lg, marginBottom: spacing.sm },
   heroTop: { flexDirection: "row", gap: spacing.md },

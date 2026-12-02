@@ -30,6 +30,8 @@ import { computeNextReview } from "@/lib/investors/review-cadence";
 import { NomineesArray } from "@/lib/investors/nominee";
 import { ReferralsArray } from "@/lib/investors/referral";
 import { registerNomineePanDocs } from "@/lib/investors/nominee-docs";
+import { loadTenantLicense } from "@/lib/auth/license";
+import { NOMINEE_IDENTITY_FLAG } from "@/lib/investors/nominee-identity";
 import { recomputeFamilyHealthForInvestor } from "@/lib/families/health-persist";
 import { autoAdvance, resolveLeadIdForInvestor } from "@/lib/blueprints/auto-advance";
 import { getClientHealth } from "@/lib/metrics/health";
@@ -310,6 +312,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if (!parse.success)
       return NextResponse.json({ error: "invalid body", issues: parse.error.issues }, { status: 400 });
 
+    const identityNominees = parse.data.nominees
+      ? (await loadTenantLicense(session.tenantId, session.roles)).featureFlags?.[NOMINEE_IDENTITY_FLAG] === true
+      : false;
     const result = await withIdempotentMutation(session, req, parse.data, async (tx) => {
       // Data scope: a client outside the viewer's book reads as not found.
       const scope = await investorScopeCondition(tx, session);
@@ -615,7 +620,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       });
 
       // Register any newly-uploaded nominee PAN files as client documents.
-      if (nominating) await registerNomineePanDocs(tx, session.tenantId, id, parse.data.nominees, session.userId);
+      if (nominating) await registerNomineePanDocs(tx, session.tenantId, id, parse.data.nominees, session.userId, identityNominees);
 
       // A member's KYC/nominee/risk/etc. feeds its family's health too —
       // re-score the family this investor belongs to (no-op if unlinked).

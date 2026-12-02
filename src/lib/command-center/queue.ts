@@ -19,6 +19,7 @@
 import { sql } from "drizzle-orm";
 import { leadOpenSql } from "@/lib/metrics/leads";
 import { riskBucketSql } from "@/lib/risk-profile/buckets";
+import { TASK_TODAY_START } from "@/lib/tasks/due-sql";
 
 export type Severity = "now" | "today" | "soon";
 
@@ -409,7 +410,7 @@ export async function buildCommandQueue(
       WHERE status IN ('open','in_progress','blocked')
         AND deleted_at IS NULL
         AND due_at IS NOT NULL
-        AND due_at < now()
+        AND due_at < ${TASK_TODAY_START}
         ${scope("assignee_id", userId, firmWide)}${cscope("related_investor_id")}
       ORDER BY due_at ASC
       LIMIT 5
@@ -422,6 +423,7 @@ export async function buildCommandQueue(
       const taskHref = (x: any): string => {
         // A DPDP privacy request's task opens the request (lib/privacy/requests.ts).
         if (x.subject_type === "compliance" && x.type === "privacy_request" && x.subject_id) return `/dashboard/privacy-requests/${x.subject_id}`;
+        if (x.subject_type === "compliance" && x.type === "data_breach" && x.subject_id) return `/dashboard/data-breaches/${x.subject_id}`;
         if (x.related_investor_id) return `/dashboard/investors/${x.related_investor_id}`;
         if (x.related_lead_id) return `/dashboard/leads/${x.related_lead_id}`;
         if (x.related_meeting_id) return `/dashboard/review-meetings/${x.related_meeting_id}`;
@@ -453,7 +455,7 @@ export async function buildCommandQueue(
         WHERE status IN ('open','in_progress','blocked')
           AND deleted_at IS NULL
           AND due_at IS NOT NULL
-          AND due_at < now()
+          AND due_at < ${TASK_TODAY_START}
           AND due_at >= now() - interval '30 days'
           ${scope("assignee_id", userId, firmWide)}${cscope("related_investor_id")}
         ORDER BY due_at ASC

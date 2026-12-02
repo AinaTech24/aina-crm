@@ -7,6 +7,7 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import { queuedPatch } from "../../lib/offlineQueue";
+import { palette } from "../../theme/tokens";
 
 export type Severity = "now" | "today" | "soon";
 export type Tone = "rose" | "amber" | "sky" | "violet" | "emerald";
@@ -82,13 +83,13 @@ export function wishText(actionType: string, name: string): string {
 }
 
 const TONE_HEX: Record<Tone, string> = {
-  rose: "#DC2626",
-  amber: "#D97706",
-  sky: "#0EA5E9",
-  violet: "#7C3AED",
-  emerald: "#16A34A",
+  rose: palette.danger,
+  amber: palette.warning,
+  sky: palette.info,
+  violet: palette.violet,
+  emerald: palette.success,
 };
-export const toneColor = (t: Tone) => TONE_HEX[t] ?? "#64748B";
+export const toneColor = (t: Tone) => TONE_HEX[t] ?? palette.muted;
 
 /** lucide icon name (from the API) → Feather icon name. */
 const ICON_MAP: Record<string, string> = {
@@ -109,16 +110,35 @@ const ICON_MAP: Record<string, string> = {
 };
 export const featherIcon = (lucide: string) => ICON_MAP[lucide] ?? "alert-circle";
 
+/** Query params a native screen understands, kept when a web link is mapped. */
+const KEEP_QUERY: Record<string, string[]> = {
+  // Tasks tab reads ?due=overdue|today and ?approval=mine (approval notifications).
+  "/tasks": ["approval", "due"],
+};
+
 /** Convert a web /dashboard/... href to the mobile route (best-effort). */
 export function toMobileRoute(href: string): string | null {
   if (!href?.startsWith("/dashboard/")) return null;
-  const path = href.replace(/^\/dashboard\//, "").split("?")[0].replace(/\/+$/, "");
+  const [rawPath, rawQuery = ""] = href.replace(/^\/dashboard\//, "").split("?");
+  const path = rawPath.replace(/\/+$/, "");
   const seg = path.split("/").filter(Boolean);
   if (seg.length === 0) return null;
-  // Web pages whose native screen lives at a different path. Without this the
-  // 6:30 pm "close your day" push (→ /dashboard/tasks/daily) opened
-  // /m/tasks/daily, which the task screen read as a task id.
-  const ALIASES: Record<string, string> = { "tasks/daily": "/m/daily" };
-  if (ALIASES[seg.join("/")]) return ALIASES[seg.join("/")];
-  return "/m/" + seg.join("/");
+  // Web pages whose native screen lives at a different path, and pages the CRM
+  // removed (it redirects them; older notifications still link to them). Without
+  // this /dashboard/tasks/daily opened /m/tasks/daily, read as a task id.
+  const ALIASES: Record<string, string> = {
+    tasks: "/tasks",
+    "tasks/daily": "/tasks", "tasks/daily/team": "/tasks", "tasks/weekly-pack": "/tasks",
+    "my-day": "/home", "command-center": "/home", "next-best-action": "/home",
+    "pipeline-board": "/leads", lifecycle: "/leads", opportunities: "/m/opportunities",
+    // Removed from the CRM (it redirects them); older notifications still link here.
+    "compliance/command-center": "/home", "compliance/amfi-circulars": "/home", "content-library": "/home",
+    "complaints/disclosure": "/m/service-requests",
+  };
+  const target = ALIASES[seg.join("/")] ?? "/m/" + seg.join("/");
+  const keep = KEEP_QUERY[target];
+  if (!keep || !rawQuery) return target;
+  const name = (pair: string) => { try { return decodeURIComponent(pair.split("=")[0] ?? ""); } catch { return ""; } };
+  const kept = rawQuery.split("&").filter((pair) => keep.includes(name(pair)));
+  return kept.length ? `${target}?${kept.join("&")}` : target;
 }

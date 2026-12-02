@@ -3,7 +3,8 @@
  *
  * Every few minutes it sweeps all active tenants and, per task:
  *
- *   OVERDUE   → in-app alert to the assignee (guaranteed) + a one-time
+ *   OVERDUE   → from 10:00 am India the day after the due date (lib/tasks/due.ts):
+ *               in-app alert to the assignee (guaranteed) + a one-time
  *               `task.overdue` event on events_outbox (for the escalation
  *               recipe) + a best-effort email. `overdue_notified_at` dedups.
  *
@@ -42,6 +43,8 @@ import { escalateOverdueRevisits } from "@/lib/opportunities/later";
 import { loadLadder } from "@/lib/tasks/escalation-ladder";
 import { runEscalationLadder } from "@/lib/tasks/escalation-run";
 import { runQaSampling } from "@/lib/qa/sampling";
+import { TASK_OVERDUE_ALERT_BEFORE } from "@/lib/tasks/due-sql";
+import { workingDayStarted } from "@/lib/tasks/due";
 
 function fmtDue(due: string | Date | null): string {
   if (!due) return "";
@@ -67,7 +70,7 @@ async function scanTenantOverdue(tenantId: string): Promise<ScanOut> {
     const ladderOn = (await loadLadder(tx, tenantId)).enabled;
     const rows = (
       await tx.execute(sql`
-        SELECT t.id, t.title, t.due_at, t.priority, t.assignee_id,
+        SELECT t.id, t.title, t.due_at, t.priority, t.assignee_id, t.collaborator_ids,
                u.name AS assignee_name, u.email AS assignee_email, u.phone AS assignee_phone,
                u.reporting_manager_id AS assignee_rm_id
         FROM tasks t
@@ -75,7 +78,7 @@ async function scanTenantOverdue(tenantId: string): Promise<ScanOut> {
         WHERE t.tenant_id = ${tenantId}::uuid
           AND t.deleted_at IS NULL
           AND t.status IN ('open', 'in_progress', 'blocked')
-          AND t.due_at IS NOT NULL AND t.due_at < now()
+          AND t.due_at IS NOT NULL AND t.due_at < ${TASK_OVERDUE_ALERT_BEFORE}
           AND t.overdue_notified_at IS NULL
         ORDER BY t.due_at ASC
         LIMIT 500
@@ -83,7 +86,7 @@ async function scanTenantOverdue(tenantId: string): Promise<ScanOut> {
     ).rows as Array<{
       id: string; title: string; due_at: string; priority: string;
       assignee_id: string | null; assignee_name: string | null; assignee_email: string | null;
-      assignee_phone: string | null; assignee_rm_id: string | null;
+      assignee_phone: string | null; assignee_rm_id: string | null; collaborator_ids: string[] | null;
     }>;
 
     for (const r of rows) {
@@ -96,6 +99,18 @@ async function scanTenantOverdue(tenantId: string): Promise<ScanOut> {
           title: `Overdue: ${r.title}`,
           body: `This task was due ${fmtDue(r.due_at)} and is still open. Action it or reschedule.`,
           linkUrl: "/dashboard/tasks?due=overdue",
+          meta: { task_id: r.id },
+        });
+      }
+      for (const userId of r.collaborator_ids ?? []) {
+        await createNotification(tx, {
+          tenantId,
+          userId,
+          kind: "task.overdue",
+          severity: "warning",
+          title: `Overdue: ${r.title}`,
+          body: `This task you are working on was due ${fmtDue(r.due_at)} and is still open.`,
+          linkUrl: `/dashboard/tasks/${r.id}`,
           meta: { task_id: r.id },
         });
       }
@@ -140,7 +155,7 @@ async function scanTenantReminders(tenantId: string): Promise<ScanOut> {
   const count = await withTenant(tenantId, async (tx) => {
     const rows = (
       await tx.execute(sql`
-        SELECT t.id, t.title, t.due_at, t.assignee_id, u.email AS assignee_email
+        SELECT t.id, t.title, t.due_at, t.assignee_id, t.collaborator_ids, u.email AS assignee_email
         FROM tasks t
         LEFT JOIN users u ON u.id = t.assignee_id
         WHERE t.tenant_id = ${tenantId}::uuid
@@ -151,7 +166,7 @@ async function scanTenantReminders(tenantId: string): Promise<ScanOut> {
         ORDER BY t.remind_at ASC
         LIMIT 500
       `)
-    ).rows as Array<{ id: string; title: string; due_at: string | null; assignee_id: string | null; assignee_email: string | null }>;
+    ).rows as Array<{ id: string; title: string; due_at: string | null; assignee_id: string | null; assignee_email: string | null; collaborator_ids: string[] | null }>;
 
     for (const r of rows) {
       if (r.assignee_id) {
@@ -163,6 +178,18 @@ async function scanTenantReminders(tenantId: string): Promise<ScanOut> {
           title: `Reminder: ${r.title}`,
           body: r.due_at ? `Due ${fmtDue(r.due_at)}.` : "You set a reminder for this task.",
           linkUrl: "/dashboard/tasks?view=assigned_to_me",
+          meta: { task_id: r.id },
+        });
+      }
+      for (const userId of r.collaborator_ids ?? []) {
+        await createNotification(tx, {
+          tenantId,
+          userId,
+          kind: "task.reminder",
+          severity: "info",
+          title: `Reminder: ${r.title}`,
+          body: r.due_at ? `Due ${fmtDue(r.due_at)}.` : "A reminder was set on a task you are working on.",
+          linkUrl: `/dashboard/tasks/${r.id}`,
           meta: { task_id: r.id },
         });
       }
@@ -242,7 +269,8 @@ export async function runTaskReminderScan(): Promise<{ overdue: number; reminder
       console.error(`[task-scan] approval-escalation scan failed for tenant ${t}:`, (err as Error).message);
     }
     try {
-      escalations += await withTenant(t, (tx) => runEscalationLadder(tx, t));
+      // Escalations, like overdue alerts, wait for the working day (lib/tasks/due.ts).
+      if (workingDayStarted()) escalations += await withTenant(t, (tx) => runEscalationLadder(tx, t));
     } catch (err) {
       console.error(`[task-scan] escalation ladder failed for tenant ${t}:`, (err as Error).message);
     }

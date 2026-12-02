@@ -20,6 +20,7 @@ import { loadExposureBook } from "@/lib/investors/exposure-book";
 import { assetClassExposure } from "@/lib/investors/asset-class";
 import { assessSuitability } from "@/lib/investors/suitability";
 import { clientCompleteness } from "@/lib/investors/completeness";
+import { getClientHealth } from "@/lib/metrics/health";
 import { crossSellOpportunities } from "@/lib/investors/cross-sell";
 import {
   investors, folios, sips, goals, transactions, communications, tasks,
@@ -51,7 +52,13 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
           tx.select().from(sips).where(eq(sips.investorId, id)),
           tx.select().from(goals).where(eq(goals.investorId, id)),
           tx.select().from(communications).where(eq(communications.investorId, id)).orderBy(desc(communications.createdAt)).limit(20),
-          tx.select().from(tasks).where(and(eq(tasks.subjectId, id), eq(tasks.subjectType, "investor"), isNull(tasks.deletedAt))).limit(20),
+          // A task reaches a client through TWO links (CLAUDE.md, taskIsAbout):
+          // related_investor_id (task form, meetings, SIP defence) or subject
+          // investor (rejections, onboarding). Reading one hid the other's tasks.
+          tx.select().from(tasks).where(and(
+            sql`(${tasks.relatedInvestorId} = ${id}::uuid OR (${tasks.subjectType} = 'investor' AND ${tasks.subjectId} = ${id}::uuid))`,
+            isNull(tasks.deletedAt),
+          )).orderBy(desc(tasks.createdAt)).limit(20),
           tx.select().from(serviceRequests).where(eq(serviceRequests.investorId, id)).limit(20),
           tx.select().from(consents).where(eq(consents.investorId, id)),
           inv.rmId
@@ -99,6 +106,9 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
         // Same category fill as the client page and the suitability email.
         const exposure = assetClassExposure((await loadExposureBook(tx as any, session.tenantId, id, valuation)) as any);
         const completeness = clientCompleteness(inv as any);
+        // The client page's health card: the live score and each factor that cost
+        // points (getClientHealth keeps the stored score equal to it).
+        const health = await getClientHealth(tx as any, session.tenantId, id).catch(() => null);
         const suitability = assessSuitability((inv as any).riskProfile ?? null, exposure.equityPct, exposure.classifiedPct);
         const crossSell = crossSellOpportunities((inv as any).crossSell);
 
@@ -126,6 +136,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
           exposure,
           suitability,
           completeness,
+          health,
           crossSell,
         };
       },

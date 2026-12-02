@@ -9,13 +9,18 @@
  *    leadId is sent (the API enforces the XOR). A FAMILY meeting attaches to the
  *    family's PRIMARY investor + the familyId and is forced to category "review"
  *    — the web resolves the primary investor from its in-memory family list, so
- *    the family lookup here encodes "<familyId>:<primaryInvestorId>" as its value
- *    and buildBody splits it back apart.
+ *    the family search here encodes "<familyId>:<primaryInvestorId>" as its value
+ *    and buildBody splits it back apart. GET /api/families returns raw rows
+ *    (snake_case: family_name, head_name, primary_investor_id) 50 at a time, so
+ *    it is searched, not listed — the camelCase lookup it replaced labelled every
+ *    family "Family" and sent no investorId, so the POST failed its XOR check.
  *  - meetingType is derived from category via TYPE_FOR_CATEGORY.
  *  - The web pushes to the review-meetings LIST after create → no detail redirect.
  */
 
 import type { FormSpec } from "./types";
+import { istToIso } from "../../components/form/due";
+import { clientNameById, leadNameById, presetName } from "./pickers";
 
 // 15-minute time slots across the day, labelled 12-hour (mirrors TIME_SLOTS).
 const TIME_SLOTS: Array<{ value: string; label: string }> = (() => {
@@ -52,7 +57,8 @@ export const reviewMeetingForm: FormSpec = {
   title: "Schedule review meeting",
   endpoint: "/api/review-meetings",
   submitLabel: "Schedule meeting",
-  invalidate: ["review-meetings"],
+  // The meetings list is ["meetings", …]; the meeting also lands on the calendar and in a reminder task.
+  invalidate: ["meetings", "calendar", "tasks", "task-kpis", "command-center"],
 
   initial: (params) => {
     const def = defaultDateTimeParts();
@@ -60,6 +66,9 @@ export const reviewMeetingForm: FormSpec = {
       subjectKind: params.leadId ? "lead" : "client",
       investorId: params.investorId ?? "",
       leadId: params.leadId ?? "",
+      // Opened from the client's / lead's page: show the name, not "Selected".
+      _investorName: presetName(params, "investorId"),
+      _leadName: presetName(params, "leadId"),
       familyId: "", // encodes "<familyId>:<primaryInvestorId>"
       subject: "",
       category: ["new", "review", "follow_up"].includes(params.category ?? "") ? params.category! : "review",
@@ -70,9 +79,14 @@ export const reviewMeetingForm: FormSpec = {
       locationOrLink: "",
       discussionPoints: "",
       rmId: "",
+      coAttendeeIds: [],
       status: "scheduled",
     };
   },
+
+  // Only the chosen subject's picker shows (web: Client / Lead / Family tabs);
+  // a family meeting is always a review.
+  derive: (v) => (v.subjectKind === "family" && v.category !== "review" ? { category: "review" } : null),
 
   validate: (v) => {
     const e: Record<string, string> = {};
@@ -81,6 +95,7 @@ export const reviewMeetingForm: FormSpec = {
     if (v.subjectKind === "client" && !v.investorId) e.investorId = "Pick a client";
     else if (v.subjectKind === "lead" && !v.leadId) e.leadId = "Pick a lead";
     else if (v.subjectKind === "family" && !v.familyId) e.familyId = "Pick a family";
+    else if (v.subjectKind === "family" && !String(v.familyId).split(":")[1]) e.familyId = "This family has no head client yet — set one in Families first.";
     return Object.keys(e).length ? e : null;
   },
 
@@ -106,8 +121,11 @@ export const reviewMeetingForm: FormSpec = {
           searchEndpoint: "/api/search",
           searchEnvelope: "investors",
           searchLabel: (i) => i.name,
-          searchSublabel: (i) => [i.pan, i.segment_tag].filter(Boolean).join(" · "),
+          searchSublabel: (i) => [i.pan_display, i.segment_tag].filter(Boolean).join(" · "),
+          searchDisplayKey: "_investorName",
+          searchInitialLabel: clientNameById,
           placeholder: "Search a client by name or PAN…",
+          visibleIf: (v) => v.subjectKind === "client",
         },
         {
           key: "leadId",
@@ -117,24 +135,35 @@ export const reviewMeetingForm: FormSpec = {
           searchEnvelope: "leads",
           searchLabel: (l) => l.name,
           searchSublabel: (l) => [l.phone, l.stage ? String(l.stage).replace(/_/g, " ") : ""].filter(Boolean).join(" · "),
+          searchDisplayKey: "_leadName",
+          searchInitialLabel: leadNameById,
           placeholder: "Search a lead by name or phone…",
+          visibleIf: (v) => v.subjectKind === "lead",
         },
         {
           key: "familyId",
           label: "Family",
-          type: "lookup",
-          lookupEndpoint: "/api/families",
-          lookupEnvelope: "families",
-          lookupValue: (f) => `${f.id}:${f.primaryInvestorId ?? ""}`,
-          lookupLabel: (f) => `${f.familyName ?? f.headName ?? "Family"}`,
+          type: "typeahead",
+          searchEndpoint: "/api/families",
+          searchEnvelope: "families",
+          searchParam: "q",
+          searchExtraParams: { limit: "20" },
+          searchValue: (f) => `${f.id}:${f.primary_investor_id ?? f.primaryInvestorId ?? ""}`,
+          searchLabel: (f) => f.family_name ?? f.familyName ?? f.head_name ?? f.headName ?? "Family",
+          searchSublabel: (f) => [
+            f.head_name ?? f.headName ? `Head: ${f.head_name ?? f.headName}` : null,
+            f.member_count != null ? `${f.member_count} member${Number(f.member_count) === 1 ? "" : "s"}` : null,
+            (f.primary_investor_id ?? f.primaryInvestorId) ? null : "no head client",
+          ].filter(Boolean).join(" · "),
           placeholder: "Search a family group…",
-          clearable: true,
-          help: "only families with a primary client can be met",
+          visibleIf: (v) => v.subjectKind === "family",
         },
         {
           key: "category",
           label: "Meeting type",
           type: "select",
+          // A family meeting is a review (web ScheduleMeetingForm).
+          visibleIf: (v) => v.subjectKind !== "family",
           options: [
             { value: "new", label: "New Meeting" },
             { value: "review", label: "Review Meeting" },
@@ -152,7 +181,8 @@ export const reviewMeetingForm: FormSpec = {
             { value: "phone", label: "Phone" },
           ],
         },
-        { key: "meetingDay", label: "Date", type: "date" },
+        // Quick chips (Today 5 pm / Tomorrow 10 am) set the day AND the time slot.
+        { key: "meetingDay", label: "Date", type: "date", timeKey: "meetingTime" },
         { key: "meetingTime", label: "Time", type: "select", options: TIME_SLOTS },
         { key: "durationMinutes", label: "Duration (minutes)", type: "number" },
         {
@@ -174,6 +204,18 @@ export const reviewMeetingForm: FormSpec = {
           placeholder: "Use the client's RM",
           clearable: true,
         },
+        {
+          // A joint meeting (CRM 2026-10-01): colleagues alongside the RM — each is
+          // saved as a team attendee and told; the meeting shows in their meetings.
+          key: "coAttendeeIds",
+          label: "Colleagues joining (optional)",
+          type: "multiselect",
+          lookupEndpoint: "/api/review-meetings/team",
+          lookupEnvelope: "team",
+          lookupLabel: (u) => u.name,
+          lookupFilter: (u, form) => u.id !== form.rmId,
+          help: "Up to 10.",
+        },
         { key: "locationOrLink", label: "Location / link" },
         { key: "discussionPoints", label: "Discussion points (agenda)", type: "textarea" },
       ],
@@ -185,12 +227,14 @@ export const reviewMeetingForm: FormSpec = {
       subject: form.subject || undefined,
       category: form.category,
       meetingType: TYPE_FOR_CATEGORY[form.category] ?? "portfolio_review",
-      meetingDate: new Date(`${form.meetingDay}T${form.meetingTime || "11:00"}:00`).toISOString(),
+      // The slot is India time, whatever zone the phone is set to.
+      meetingDate: istToIso(`${form.meetingDay}T${form.meetingTime || "11:00"}`),
       durationMinutes: parseInt(form.durationMinutes, 10) || 30,
       meetingMode: form.meetingMode,
       locationOrLink: form.locationOrLink || undefined,
       discussionPoints: form.discussionPoints || undefined,
       rmId: form.rmId || undefined,
+      coAttendeeIds: Array.isArray(form.coAttendeeIds) && form.coAttendeeIds.length ? form.coAttendeeIds.slice(0, 10) : undefined,
       status: form.status,
     };
     if (form.subjectKind === "client") body.investorId = form.investorId;

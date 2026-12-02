@@ -8,6 +8,7 @@ import { assertActiveLicense } from "@/lib/auth/license";
 import { recordAudit, clientMetaFromHeaders } from "@/lib/audit";
 import { RTA_FILE_KINDS, RTA_SOURCES } from "@/db/schema/rta_imports";
 import { getMailbackPasswords, passwordsToTry } from "@/lib/rta/mailback-config";
+import { cleanTypedPassword } from "@/lib/rta/password-variants";
 import { Q } from "@/workers/queues";
 import { RTA_FILE_TYPE_BY_KIND } from "@/lib/rta/file-types";
 
@@ -36,6 +37,10 @@ const BodySchema = z.object({
   key: z.string().min(1).max(500),
   filename: z.string().min(1).max(300),
   password: z.string().max(200).optional(),
+  /** Keep the typed password with the firm's saved ones once it opens the file. */
+  rememberPassword: z.boolean().optional(),
+  /** More passwords typed for this upload (the bulk uploader: one per line). Tried too; the one that opens the file is kept. */
+  typedPasswords: z.array(z.string().min(1).max(200)).max(10).optional(),
 });
 
 export async function POST(req: NextRequest) {
@@ -52,7 +57,9 @@ export async function POST(req: NextRequest) {
       { status: 400 }
     );
   }
-  const { source, kind, key, filename: fileName, password } = parsed.data;
+  const { source, kind, key, filename: fileName, password, rememberPassword, typedPasswords: typedRaw } = parsed.data;
+  // Line breaks in a pasted password are a paste accident (see cleanTypedPassword); nothing else is changed.
+  const typedPasswords = (typedRaw ?? []).map(cleanTypedPassword).filter((p) => p.trim());
 
   // SECURITY: the `key` is supplied by the client (it came from
   // /api/rta-imports/upload-url, which builds keys as `tenants/<tenantId>/rta/...`).
@@ -174,7 +181,9 @@ export async function POST(req: NextRequest) {
           key,
           filename: fileName,
           password: password || undefined,
+          rememberPassword: rememberPassword === true && (!!password || typedPasswords.length > 0),
           passwords: savedPasswords,
+          typedPasswords,
           rta: source,
           reportType: "",
           dryRun: false,
@@ -191,7 +200,9 @@ export async function POST(req: NextRequest) {
           key,
           filename: fileName,
           password: password || undefined,
+          rememberPassword: rememberPassword === true && (!!password || typedPasswords.length > 0),
           passwords: savedPasswords,
+          typedPasswords,
           userId: session.userId,
           branchId: session.branchId,
           roles: session.roles,

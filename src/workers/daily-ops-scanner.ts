@@ -46,6 +46,7 @@
  * Total daily run: ~25 seconds for 500 tenants.
  */
 
+import { runRetentionPolicy } from "@/lib/privacy/retention";
 import { eq, sql } from "drizzle-orm";
 import { riskExpiresOnSql } from "@/lib/risk-profile/expiry";
 import { withSystem, withTenant } from "@/db/client";
@@ -59,6 +60,7 @@ import { checkRtaFeedHealth } from "@/lib/rta/feed-health";
 import { waitForAumRefresh } from "./aum-refresh";
 import { matchBookedBusiness } from "@/lib/business/rta-match";
 import { retireEmptyPlaceholders } from "@/lib/rta/placeholder-sweep";
+import { purgeDeletedReports } from "@/lib/reports/trash";
 import { holdsMoneySql, restoreTrashedHolders } from "@/lib/investors/holds-money";
 import { syncRtaJourneys } from "@/lib/blueprints/rta-route";
 import { completeExpiredSips } from "@/lib/finance/sip-lifecycle";
@@ -117,6 +119,8 @@ interface ScanResult {
   rtaLinesFlagged: number;
   placeholdersRetired: number;
   holdersRestored: number;
+  /** Erased by the firm's DPDP retention policy (lib/privacy/retention.ts). */
+  retentionErased: number;
   durationMs: number;
 }
 
@@ -183,6 +187,7 @@ export async function scanTenant(tenantId: string): Promise<ScanResult> {
     rtaLinesFlagged: 0,
     placeholdersRetired: 0,
     holdersRestored: 0,
+    retentionErased: 0,
     durationMs: 0,
   };
 
@@ -1270,6 +1275,16 @@ export async function scanTenant(tenantId: string): Promise<ScanResult> {
     console.error("[daily-ops] restoring money-holding clients failed for", tenantId, (e as Error)?.message);
   }
 
+  // ── DPDP retention: erase what the firm's policy says it no longer needs
+  // (lib/privacy/retention.ts). Off until the firm sets it; after the restore
+  // above, so a client holding money is never in reach.
+  try {
+    const r = await withTenant(tenantId, (tx) => runRetentionPolicy(tx, tenantId), { roles: ["system"] });
+    result.retentionErased = r.leads + r.clients;
+  } catch (e) {
+    console.error("[daily-ops] retention policy failed for", tenantId, (e as Error)?.message);
+  }
+
   // ── Physical route: forms with the RTA settle from the feed (lib/blueprints/rta-route.ts).
   try {
     await withTenant(tenantId, (tx) => syncRtaJourneys(tx, tenantId), { roles: ["system"] });
@@ -1367,6 +1382,15 @@ export async function runDailyOpsScan(): Promise<{
     console.error("[daily-ops] client auto-purge pass failed:", (e as Error)?.message);
   }
 
+  // ── Custom reports left in "Recently deleted" past 30 days are erased
+  // (lib/reports/trash.ts) — until then their creator can restore them.
+  try {
+    const n = await withSystem((tx) => purgeDeletedReports(tx as any));
+    if (n) console.log(`[daily-ops] erased ${n} custom report(s) past Recently deleted`);
+  } catch (e) {
+    console.error("[daily-ops] report purge failed:", (e as Error)?.message);
+  }
+
   const tenants = await listActiveTenants();
   const failed: string[] = [];
   const totals = {
@@ -1403,6 +1427,7 @@ export async function runDailyOpsScan(): Promise<{
     rtaLinesFlagged: 0,
     placeholdersRetired: 0,
     holdersRestored: 0,
+    retentionErased: 0,
   };
   // Each tenant scan is fully independent (its own withTenant tx, RLS-scoped to
   // that tenant's rows), so they can run concurrently without lock contention.
@@ -1444,6 +1469,7 @@ export async function runDailyOpsScan(): Promise<{
       totals.rtaLinesFlagged += r.rtaLinesFlagged;
       totals.placeholdersRetired += r.placeholdersRetired;
       totals.holdersRestored += r.holdersRestored;
+      totals.retentionErased += r.retentionErased;
   };
   const worker = async () => {
     for (;;) {

@@ -15,8 +15,11 @@
 
 import { emailAdapter } from "./adapters/resend";
 import { loadEmailConfig } from "./email-config";
+import { describeMailError } from "./connection-error";
+import { isUsernameLogin } from "@/lib/auth/username-login";
 
-export type SystemEmailResult = { sent: boolean; reason?: string };
+/** `detail`: what went wrong, in words an admin can act on (describeMailError) — for admin screens only. */
+export type SystemEmailResult = { sent: boolean; reason?: string; detail?: string };
 
 export async function sendSystemEmail(args: {
   tenantId: string;
@@ -26,7 +29,14 @@ export async function sendSystemEmail(args: {
   html?: string;
   /** Stable key so a retried send dedupes provider-side. */
   idempotencyKey?: string;
+  /** Extra recipients copied in (e.g. the NDA signer on the welcome email). */
+  cc?: string[];
+  /** In-memory attachments (a tax invoice or a signed NDA PDF). */
+  attachments?: Array<{ filename: string; content: Buffer }>;
 }): Promise<SystemEmailResult> {
+  if (isUsernameLogin(args.to)) {
+    return { sent: false, reason: "no_email", detail: "This team member signs in with a username and has no email address." };
+  }
   // Resolve the platform SMTP config — DB (Aina Admin → Email) first, env (SMTP_*)
   // as fallback.
   const cfg = await loadEmailConfig();
@@ -39,7 +49,11 @@ export async function sendSystemEmail(args: {
           `transactional auth email (to ${args.to}, subject "${args.subject}") was NOT sent.`
       );
     }
-    return { sent: false, reason: "email_not_configured" };
+    return {
+      sent: false,
+      reason: "email_not_configured",
+      detail: cfg.problem ?? "The platform's outgoing email is not set up (Aina Admin → Email).",
+    };
   }
   try {
     await emailAdapter.send({
@@ -52,11 +66,16 @@ export async function sendSystemEmail(args: {
       smtp: { host: cfg.host, port: cfg.port, secure: cfg.secure, user: cfg.user ?? "", pass: cfg.pass ?? "" },
       fromOverride: cfg.from,
       idempotencyKey: args.idempotencyKey,
+      ...(args.attachments?.length ? { attachments: args.attachments } : {}),
+      ...(args.cc?.length ? { cc: args.cc } : {}),
     });
     return { sent: true };
   } catch (e: any) {
     console.error("[system-email] send failed:", e?.message ?? e);
-    return { sent: false, reason: "send_failed" };
+    // The mail server's own reason, made readable ("Authentication failed …",
+    // "Couldn't reach the server …"). It used to be dropped here, so every admin
+    // screen could only say "could not be sent" with nothing to fix.
+    return { sent: false, reason: "send_failed", detail: describeMailError(e, "smtp") };
   }
 }
 

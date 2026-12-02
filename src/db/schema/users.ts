@@ -13,6 +13,9 @@ export const users = pgTable(
      *  0101). Drives the Branch → Desk → RM roll-up in the monthly MIS reports. */
     deskId: uuid("desk_id"),
     email: text("email").notNull(),
+    /** A username that signs this person in besides `email` (lib/auth/username-login.ts, 0298).
+     *  Unique across the platform (index users_login_username_unique, on lower()). */
+    loginUsername: text("login_username"),
     name: text("name").notNull(),
     phone: text("phone"),
     passwordHash: text("password_hash"),
@@ -162,6 +165,8 @@ export const users = pgTable(
     offboardedAt: timestamp("offboarded_at", { withTimezone: true }),
     /** Self-serve signup verification. null = email not yet confirmed. */
     emailVerifiedAt: timestamp("email_verified_at", { withTimezone: true }),
+    /** Mobile confirmed by an SMS code at the online purchase (0269). null = not verified. */
+    mobileVerifiedAt: timestamp("mobile_verified_at", { withTimezone: true }),
     /**
      * Soft-delete → Trash. Set when an owner/admin moves the employee to Trash
      * (an alternative to offboarding). A row with deletedAt set is hidden from

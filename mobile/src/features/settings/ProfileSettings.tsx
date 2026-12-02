@@ -134,7 +134,7 @@ export function ProfileSettings() {
 
         {!u.emailVerified ? (
           <Button label="Send verification email" variant="secondary" style={{ marginTop: spacing.sm }} loading={verifyEmail.isPending}
-            onPress={() => verifyEmail.mutate()} icon={<Feather name="mail" size={16} color={palette.ink} />} />
+            onPress={() => verifyEmail.mutate(undefined, { onSuccess: (r: any) => (r?.emailSent === false ? toast.error("The email could not be sent. Try again later.") : toast.success("Verification email sent")) })} icon={<Feather name="mail" size={16} color={palette.ink} />} />
         ) : null}
 
         {/* 2FA nudge */}
@@ -143,7 +143,7 @@ export function ProfileSettings() {
           <Text variant="body" style={{ flex: 1, color: palette.ink }}>
             {data.twoFaEnabled ? "2FA enabled — your account is protected." : "2FA not enabled. Turn it on for extra security."}
           </Text>
-          <Button label={data.twoFaEnabled ? "Manage" : "Enable"} size="sm" variant="secondary" onPress={() => router.push("/m/settings/security" as any)} />
+          <Button label={data.twoFaEnabled ? "Manage" : "Enable"} size="sm" variant="secondary" onPress={() => router.push("/m/settings-security" as any)} />
         </Card>
 
         {/* Your details */}
@@ -230,7 +230,7 @@ function Row({ label, value, last }: { label: string; value: string; last?: bool
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: palette.surfaceAlt },
   avatar: { width: 52, height: 52, borderRadius: radius.pill, backgroundColor: palette.brand, alignItems: "center", justifyContent: "center" },
-  camBadge: { position: "absolute", right: -2, bottom: -2, width: 20, height: 20, borderRadius: 10, backgroundColor: palette.ink, alignItems: "center", justifyContent: "center", borderWidth: 2, borderColor: palette.surface },
+  camBadge: { position: "absolute", right: -2, bottom: -2, width: 20, height: 20, borderRadius: 10, backgroundColor: palette.inverse, alignItems: "center", justifyContent: "center", borderWidth: 2, borderColor: palette.surface },
   section: { fontSize: fontSize.xs, fontWeight: fontWeight.bold, letterSpacing: 0.6, color: palette.muted, marginTop: spacing.xl, marginBottom: spacing.sm },
   row: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", padding: spacing.lg },
   actRow: { flexDirection: "row", alignItems: "center", gap: spacing.md, paddingVertical: spacing.md, paddingHorizontal: spacing.lg },

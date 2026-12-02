@@ -15,6 +15,7 @@ export interface CalendarItem {
   title: string;
   href: string;
   subjectType?: "investor" | "lead";
+  subjectId?: string;
   avatarUrl?: string | null;
 }
 
@@ -46,9 +47,12 @@ export function currentMonth(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
 }
 
-/** The 6 kinds getCalendarItems produces — mirrors the web InteractiveCalendar
- *  KIND_META (label + icon + colour). Drives the filter legend + day dots. */
+/** The 7 kinds getCalendarItems produces — mirrors the web InteractiveCalendar
+ *  KIND_META (label + icon + colour). Drives the filter legend + day dots.
+ *  A kind missing here is dropped from the calendar: "meeting" (the Meetings
+ *  module, including ones I attend) was, so no meeting ever showed. */
 export const CALENDAR_KINDS: { value: string; label: string; icon: string; color: string }[] = [
+  { value: "meeting", label: "Meeting", icon: "video", color: "#0891B2" },
   { value: "task", label: "Task", icon: "check-square", color: "#D97706" },
   { value: "follow_up", label: "Follow-up", icon: "phone-call", color: "#2563EB" },
   { value: "review", label: "Review", icon: "users", color: "#7C3AED" },
@@ -60,7 +64,7 @@ export const kindLabel = (k: string) => CALENDAR_KINDS.find((x) => x.value === k
 
 const KIND_ICON: Record<string, string> = {
   task: "check-square",
-  meeting: "users",
+  meeting: "video",
   review: "users",
   review_meeting: "users",
   follow_up: "phone-call",
@@ -87,4 +91,21 @@ const KIND_COLOR: Record<string, string> = {
   campaign: "#DB2777",
   compliance: "#E11D48",
 };
-export const kindColor = (k: string) => KIND_COLOR[k] ?? "#64748B";
+/** The legend's colour first, so a kind's dot, chip and row all match (meeting was cyan in the legend, violet on the day). */
+export const kindColor = (k: string) => CALENDAR_KINDS.find((x) => x.value === k)?.color ?? KIND_COLOR[k] ?? "#64748B";
+
+/**
+ * Where an item opens in the app. The feed's links are the web's: a task links
+ * to the whole task list and a client meeting to the client, so the row's own
+ * id (`task-<uuid>`, `meeting-<uuid>`) opens the record itself. Compliance
+ * expiries pointed at the Compliance Center, which the firm removed: a client's
+ * KYC opens the client, an ARN / NISM expiry opens nothing.
+ */
+export function calendarItemRoute(it: Pick<CalendarItem, "id" | "kind" | "href" | "subjectType" | "subjectId">, toMobileRoute: (href: string) => string | null): string | null {
+  const own = (prefix: string) => (it.id.startsWith(prefix) ? it.id.slice(prefix.length) : "");
+  if (it.kind === "task" && own("task-")) return `/m/tasks/${own("task-")}`;
+  if (it.kind === "meeting" && own("meeting-")) return `/m/review-meetings/${own("meeting-")}`;
+  if (it.kind === "compliance") return own("compliance-kyc-") ? `/m/investors/${own("compliance-kyc-")}` : null;
+  if (it.kind === "sip" && it.subjectType === "investor" && it.subjectId) return `/m/investors/${it.subjectId}`;
+  return toMobileRoute(it.href);
+}

@@ -17,25 +17,28 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
-  Pencil, Check, Plus, GripVertical, X, RotateCcw, Circle, ChevronDown, ChevronUp, Star,
+  Pencil, Check, Plus, Search, GripVertical, X, RotateCcw, Circle, ChevronDown, ChevronUp, Star,
   // ── nav module icons (rendered here by name; see ICONS map) ──
   Activity, AlertTriangle, BarChart3, Bot, Boxes, Briefcase, Cake, Calculator,
   Calendar, CalendarCheck, CalendarOff, ClipboardCheck, Copy, CreditCard,
   FileSignature, FileText, FolderArchive, GitBranch, HeartHandshake, Image as ImageIcon,
   Inbox, LayoutDashboard, ListChecks, Megaphone, MessageSquare, PhoneCall, PieChart,
   Radio, Repeat, Scale, ScrollText, Shield, ShieldCheck, Sparkles, Target, TrendingUp,
-  UserCog, Users, Users2, Wallet, Workflow, XOctagon,
+  UserCog, Users, Users2, Wallet, ReceiptText, Workflow, XOctagon,
   // ── unique-icon replacements for the de-duplicated sidebar ──
   UserPlus, Presentation, CalendarClock, ShieldAlert, LayoutTemplate, Library, Gauge,
   FileCheck, UserCheck, ClipboardList, Newspaper, Stamp, BellRing, Package, FolderOpen,
   LineChart, Scissors, Shuffle, Building2, TrendingDown, Network, IndianRupee,
   LifeBuoy, MessageSquareWarning, Zap, GraduationCap,
-  CopyCheck, Settings, Trash2, Landmark, Crosshair,
+  CopyCheck, Settings, Trash2, Landmark, Crosshair, DoorOpen, Truck, HeartPulse, Umbrella,
+  // ── group heading icons (GROUP_ICON) ──
+  House, SquareCheckBig, Contact, Compass, BriefcaseBusiness, Lightbulb, UsersRound, Building, Database, Folder,
   type LucideIcon,
 } from "lucide-react";
 import { confirmDialog } from "@/components/ui/ConfirmProvider";
+import { expandReplaced, insuranceSideItem } from "@/lib/nav/insurance-items";
 
 /**
  * Name → component map for every icon the sidebar nav uses. The server passes a
@@ -50,12 +53,12 @@ const ICON_LIST: LucideIcon[] = [
   FileSignature, FileText, FolderArchive, GitBranch, HeartHandshake, ImageIcon,
   Inbox, LayoutDashboard, ListChecks, Megaphone, MessageSquare, PhoneCall, PieChart,
   Radio, Repeat, Scale, ScrollText, Shield, ShieldCheck, Sparkles, Target, TrendingUp,
-  UserCog, Users, Users2, Wallet, Workflow, XOctagon,
+  UserCog, Users, Users2, Wallet, ReceiptText, Workflow, XOctagon,
   UserPlus, Presentation, CalendarClock, ShieldAlert, LayoutTemplate, Library, Gauge,
   FileCheck, UserCheck, ClipboardList, Newspaper, Stamp, BellRing, Package, FolderOpen,
   LineChart, Scissors, Shuffle, Building2, TrendingDown, Network, IndianRupee,
   LifeBuoy, MessageSquareWarning, Zap, GraduationCap,
-  CopyCheck, Settings, Trash2, Landmark, Crosshair,
+  CopyCheck, Settings, Trash2, Landmark, Crosshair, DoorOpen, Truck, HeartPulse, Umbrella,
 ];
 
 /* Keyed by each icon's lucide `displayName` (the canonical name) — which is
@@ -81,6 +84,15 @@ export type NavItemData = {
   badge?: number;
   /** Module is in BETA (platform Module Controls) — shows a "Beta" tag. */
   beta?: boolean;
+  /** The default group this item used to sit in. A saved layout that still
+   *  holds it in a group of that title moves it to `defaultGroup` (a per-firm
+   *  regroup, e.g. the Insurance folder, without a VERSION bump that would
+   *  reset every firm's sidebar). Moved once: after that the saved layout has
+   *  it in its new group and the user may move it freely. */
+  movedFrom?: string;
+  /** The item this one took over from. A saved layout or pin that holds that
+   *  item shows this one in its place (Life and General for Insurance). */
+  replaces?: string;
 };
 
 type Group = { id: string; title: string; items: string[] /* hrefs */ };
@@ -96,6 +108,27 @@ const VERSION = 4;
 
 /** Pinned favourites are shortcuts, not a second sidebar. */
 const MAX_PINNED = 6;
+
+/** Each built-in group's heading icon, by group id (the slug of its default
+ *  title; "advice" is Planning Tools in a layout saved before the rename). A
+ *  group the user made gets a plain folder. */
+const GROUP_ICON: Record<string, LucideIcon> = {
+  home: House,
+  work: SquareCheckBig,
+  clients: Contact,
+  "planning-tools": Compass,
+  advice: Compass,
+  business: BriefcaseBusiness,
+  insights: Lightbulb,
+  compliance: ShieldCheck,
+  team: UsersRound,
+  practice: Building,
+  "data-admin": Database,
+  insurance: Shield,
+};
+
+/** A named dashboard and its pages (/dashboard/<id>, /manage, /new) are the Dashboard item's. */
+const DASHBOARD_PAGE = /^\/dashboard\/(manage|new|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(\/|$)/;
 
 /** The red action-count pill, shared by an item and by its collapsed group. */
 const COUNT_PILL = "rounded-full bg-rose-500 px-1.5 min-w-[1.1rem] text-center text-2xs font-semibold leading-[1.1rem] text-white";
@@ -138,7 +171,9 @@ function reconcile(saved: SavedLayout | null, items: NavItemData[]): Group[] {
   const groups: Group[] = saved.groups.map((g) => ({
     id: g.id,
     title: RENAMED_GROUPS[g.title ?? ""] ?? g.title ?? "",
-    items: (g.items || []).filter((h) => {
+    items: expandReplaced(g.items || [], items).filter((h) => {
+      const moved = available.get(h)?.movedFrom;
+      if (moved && moved === (RENAMED_GROUPS[g.title ?? ""] ?? g.title)) return false; // re-homed below
       if (available.has(h) && !seen.has(h)) {
         seen.add(h);
         return true;
@@ -146,19 +181,54 @@ function reconcile(saved: SavedLayout | null, items: NavItemData[]): Group[] {
       return false;
     }),
   }));
-  // Append newly-available items to a group matching their default title.
+  // Append newly-available items to a group matching their default title. A
+  // group the saved layout lacks goes where the default puts it (after the
+  // nearest default group before it), not at the bottom.
+  const order = defaultGroupOrder(items);
   for (const it of items) {
     if (seen.has(it.href)) continue;
     const title = it.defaultGroup ?? "";
     let g = groups.find((x) => x.title === title);
     if (!g) {
       g = { id: title === "" ? "main" : slug(title), title, items: [] };
-      groups.push(g);
+      groups.splice(slotFor(groups, order, title), 0, g);
     }
     g.items.push(it.href);
     seen.add(it.href);
   }
   return groups;
+}
+
+const defaultGroupOrder = (items: NavItemData[]) => [...new Set(items.map((i) => i.defaultGroup ?? ""))];
+
+/** Index just after the nearest default group before `title` that `groups` has; else the end. */
+function slotFor(groups: Group[], order: string[], title: string): number {
+  for (let k = order.indexOf(title) - 1; k >= 0; k--) {
+    const prev = groups.findIndex((x) => x.title === order[k]);
+    if (prev >= 0) return prev + 1;
+  }
+  return groups.length;
+}
+
+/**
+ * Once per person: a group that holds a re-homed item (`movedFrom`, e.g. the
+ * Insurance folder) is put in its default place, even in a layout saved while
+ * it sat at the bottom. Returns the ids placed now; after that the person may
+ * drag the group anywhere.
+ */
+function placeRegrouped(groups: Group[], items: NavItemData[], done: Set<string>): string[] {
+  const order = defaultGroupOrder(items);
+  const placed: string[] = [];
+  for (const it of items) {
+    if (!it.movedFrom) continue;
+    const i = groups.findIndex((g) => g.items.includes(it.href));
+    if (i < 0 || done.has(groups[i].id) || groups[i].title !== it.defaultGroup) continue;
+    const [g] = groups.splice(i, 1);
+    groups.splice(slotFor(groups, order, g.title), 0, g);
+    placed.push(g.id);
+    done.add(g.id);
+  }
+  return placed;
 }
 
 export function CustomizableNav({
@@ -169,10 +239,15 @@ export function CustomizableNav({
   storageKey: string;
 }) {
   const pathname = usePathname() ?? "";
+  const segment = useSearchParams()?.get("segment");
+  const router = useRouter();
   const itemMap = useMemo(() => new Map(items.map((i) => [i.href, i])), [items]);
 
   const [layout, setLayout] = useState<Group[]>(() => buildDefault(items));
   const [editing, setEditing] = useState(false);
+  // Sidebar search: a typed word replaces the grouped menu with the modules
+  // whose name contains it (any group, collapsed or not).
+  const [query, setQuery] = useState("");
   const [dragHref, setDragHref] = useState<string | null>(null);
   // Group drag-to-reorder + the inline "new group" composer (name + modules),
   // replacing the old window.prompt.
@@ -196,7 +271,24 @@ export function CustomizableNav({
   useEffect(() => {
     try {
       const raw = localStorage.getItem(storageKey);
-      setLayout(reconcile(raw ? (JSON.parse(raw) as SavedLayout) : null, items));
+      const next = reconcile(raw ? (JSON.parse(raw) as SavedLayout) : null, items);
+      // Re-homed groups go to their default place once (see placeRegrouped).
+      const placedKey = `${storageKey}:placed`;
+      let done = new Set<string>();
+      try {
+        const p = JSON.parse(localStorage.getItem(placedKey) ?? "[]");
+        if (Array.isArray(p)) done = new Set(p.filter((x): x is string => typeof x === "string"));
+      } catch {
+        /* unreadable: place again */
+      }
+      if (placeRegrouped(next, items, done).length) {
+        try {
+          localStorage.setItem(placedKey, JSON.stringify([...done]));
+        } catch {
+          /* storage off: harmless, it is placed again next load */
+        }
+      }
+      setLayout(next);
     } catch {
       setLayout(buildDefault(items));
     }
@@ -249,7 +341,7 @@ export function CustomizableNav({
   useEffect(() => {
     try {
       const raw = localStorage.getItem(pinKey);
-      if (raw) setPinned((JSON.parse(raw) as string[]).slice(0, MAX_PINNED));
+      if (raw) setPinned(expandReplaced(JSON.parse(raw) as string[], items).slice(0, MAX_PINNED));
     } catch {
       /* ignore */
     }
@@ -272,15 +364,23 @@ export function CustomizableNav({
   const pinsFull = pinned.length >= MAX_PINNED;
   const pinnedSet = new Set(pinned);
   // Only pinned items the user still has access to, in pin order.
+  const needle = query.trim().toLowerCase();
+  const searching = !editing && needle.length > 0;
+  const matches = searching ? items.filter((it) => it.label.toLowerCase().includes(needle)) : [];
   const pinnedItems = pinned.map((h) => itemMap.get(h)).filter((it): it is NavItemData => !!it);
 
   // Whether a pathname falls under an href (exact, or a "/"-bounded sub-route).
   const matchesPath = (h: string) =>
-    h === "/dashboard" ? pathname === "/dashboard" : pathname === h || pathname.startsWith(h + "/");
+    h === "/dashboard" ? pathname === "/dashboard" || DASHBOARD_PAGE.test(pathname) : pathname === h || pathname.startsWith(h + "/");
   // Most-specific match wins: a link is active only if NO other nav item has a
   // longer href that also matches. Fixes "/dashboard/sips" (SIP Tracker) lighting
   // up on "/dashboard/sips/at-risk" (SIP At-Risk).
+  // A page both Insurance sides share belongs to the side in its address,
+  // unless the menu has an item of its own for that page (the Insurance folder).
+  const sideItem = insuranceSideItem(pathname, segment);
+  const sideOnly = !!sideItem && !items.some((i) => i.href !== sideItem && matchesPath(i.href));
   const isActive = (href: string) => {
+    if (sideOnly) return href === sideItem;
     if (!matchesPath(href)) return false;
     return !items.some((i) => i.href !== href && i.href.length > href.length && matchesPath(i.href));
   };
@@ -386,7 +486,25 @@ export function CustomizableNav({
       {/* Customise toolbar -- hidden when the rail is collapsed to icons. The old
           "Search modules" box lived here; searching pages is now Ctrl/Cmd+K. */}
       <div className="sidebar-when-expanded px-3 pt-3 pb-1 space-y-2">
-        <div className="flex items-center justify-end gap-1.5">
+        <div className="flex items-center gap-1.5">
+          <label className="relative min-w-0 flex-1">
+            <span className="sr-only">Search modules</span>
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") setQuery("");
+                if (e.key === "Enter" && matches[0]) {
+                  router.push(matches[0].href);
+                  setQuery("");
+                }
+              }}
+              placeholder="Search modules…"
+              className="h-[34px] w-full rounded-lg bg-secondary pl-8 pr-2 text-xs outline-none placeholder:text-muted-foreground focus:ring-2 focus:ring-ring/40"
+            />
+          </label>
           {/* Customize toggle — icon only, sits next to the search box. */}
           <button
             type="button"
@@ -413,7 +531,16 @@ export function CustomizableNav({
       <nav aria-label="Main navigation" data-tour="sidebar" className="flex-1 overflow-y-auto overflow-x-hidden px-3 pb-4 pt-2 space-y-2 scrollbar-thin">
         {/* ⭐ Pinned favourites — the user's own shortcuts, above every group, so
             the long menu isn't a daily scroll. Hidden while editing/searching. */}
-        {!editing && pinnedItems.length > 0 && (
+        {searching && (
+          <div className="space-y-1">
+            {matches.length === 0 ? (
+              <div className="px-2 py-3 text-xs text-muted-foreground">No module matches “{query.trim()}”.</div>
+            ) : (
+              matches.map((it) => <NavRow key={`find-${it.href}`} item={it} active={isActive(it.href)} />)
+            )}
+          </div>
+        )}
+        {!searching && !editing && pinnedItems.length > 0 && (
           <div>
             <div className="sidebar-section-title px-2 mb-2.5 flex items-center gap-1.5">
               <Star className="size-3 fill-amber-400 text-amber-400 shrink-0" />
@@ -444,7 +571,7 @@ export function CustomizableNav({
             onCancel={() => setShowAddGroup(false)}
           />
         )}
-        {          /* ---- grouped layout ---- */
+        {searching ? null : /* ---- grouped layout ---- */
           layout.map((g) => {
             // De-duplicate: a pinned item lives in the Pinned section only, not
             // again inside its group (while editing we show everything so the
@@ -521,10 +648,18 @@ export function CustomizableNav({
                     aria-expanded={!isCollapsed}
                     className="sidebar-section-title group/sec w-full px-3 py-2.5 flex items-center gap-2 text-left rounded-md hover:bg-secondary transition-colors"
                   >
-                    {/* Reference group labels are bare uppercase text — no
-                        folder glyph. The collapse chevron shows on hover so
-                        the affordance survives without cluttering the rail. */}
-                    <span className="flex-1 truncate text-2xs font-semibold uppercase tracking-[0.08em] text-muted-foreground">
+                    {/* A folder reads differently from a module: its icon sits in a
+                        tinted chip (solid for the folder you are in) and its name
+                        is bold, while modules are bare glyphs nested below it. */}
+                    {(() => {
+                      const Icon = GROUP_ICON[g.id] ?? Folder;
+                      return (
+                        <span className={`nav-group-chip ${groupActive ? "nav-group-chip-active" : ""}`} aria-hidden>
+                          <Icon className="size-4" />
+                        </span>
+                      );
+                    })()}
+                    <span className={`flex-1 truncate text-sm font-semibold ${groupActive ? "text-primary" : "text-foreground"}`}>
                       {g.title}
                     </span>
                     {groupBadge > 0 && (
@@ -539,7 +674,7 @@ export function CustomizableNav({
 
                 {/* Items stay mounted; when the section is collapsed we hide them
                     via CSS so the icon-rail still shows every glyph. */}
-                <div className={`nav-sec-body space-y-1 min-h-[8px]  ${isCollapsed || dragGroupId === g.id ? "nav-sec-collapsed" : ""}`}>
+                <div className={`nav-sec-body space-y-1 min-h-[8px] ${titled && !editing ? "nav-sec-nested" : ""} ${isCollapsed || dragGroupId === g.id ? "nav-sec-collapsed" : ""}`}>
                   {visibleItems.map((href) => {
                     const it = itemMap.get(href);
                     if (!it) return null;

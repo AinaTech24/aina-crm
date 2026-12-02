@@ -47,7 +47,9 @@ import { durableDelivery } from "./durable-delivery";
 import { firmIntroTokens, readFirmEmailIntro } from "@/lib/firm/email-intro";
 import { leadSubject } from "@/lib/comms/lead-subject";
 import { privacyContact, privacyNoticePath } from "@/lib/privacy/notice";
+import { MINOR_MARKETING_REASON, isMinorRecord } from "@/lib/privacy/minors";
 import { recordNoticeSentOnce } from "@/lib/privacy/consent";
+import { realEmail } from "@/lib/auth/username-login";
 
 
 export type DispatchChannel = "whatsapp" | "email" | "sms";
@@ -430,6 +432,12 @@ export async function dispatch(tx: Tx, input: DispatchInput): Promise<DispatchRe
     if (decision.blocked) {
       return skip(tx, communicationId, input, "skipped_consent", decision.message);
     }
+  }
+
+  // 3-minor. No marketing to a child (DPDP s.9, lib/privacy/minors.ts) —
+  // whatever consent is on file. Service messages are not affected.
+  if (effectiveCategory === "marketing" && input.investorId && subject && isMinorRecord(subject as { isMinor?: boolean | null; dob?: string | Date | null })) {
+    return skip(tx, communicationId, input, "skipped_consent", MINOR_MARKETING_REASON);
   }
 
   // -----------------------------------------------------------
@@ -969,7 +977,7 @@ async function loadInvestor(tx: Tx, id: string) {
       .from(users)
       .where(eq(users.id, (i as any).rmId));
     enriched.rm_name = rm?.name ?? "";
-    enriched.rm_email = rm?.email ?? "";
+    enriched.rm_email = realEmail(rm?.email) ?? "";
     enriched.rm_phone = rm?.phone ?? "";
     enriched.rm_designation = CLIENT_FACING_DESIGNATION;
     // Relative keys must be absolute for Gmail/Outlook, same as the firm logo.

@@ -23,7 +23,7 @@ import { startCampaignDispatcherWorker } from "./campaign-dispatcher";
 import { startImapPollerWorker } from "./imap-poller";
 import { startRtaInboxPollerWorker } from "./rta-inbox-poller";
 import { startZohoSyncWorker } from "./zoho-sync";
-import { startRtaImportWorker, enqueueRerunsForAllFirms } from "./rta-import-worker";
+import { startRtaImportWorker, enqueueRerunsForAllFirms, enqueueRescansForAllFirms, enqueueSipReapplyForAllFirms } from "./rta-import-worker";
 import { startDailyBriefingWorker } from "./daily-briefing";
 import { startWeeklyDigestWorker } from "./weekly-digest";
 import { runDailyOpsScan } from "./daily-ops-scanner";
@@ -40,7 +40,7 @@ import { syncMfSchemeCatalog, enrichMfSchemes } from "@/lib/finance/mfapi";
 import { describeRun, getLastRun, recordRun } from "./scheduler-state";
 import { recordDailySnapshots } from "./firm-snapshot-recorder";
 import { runDscReminder } from "./dsc-reminder";
-import { runReviewDueReminder } from "./review-due-reminder";
+import { runBillingDaily, runBillingEmailRetries, runOnboardingNudges } from "@/lib/billing/jobs";
 import { captureError } from "@/lib/observability/capture";
 
 const groups = (process.env.WORKER_GROUPS ?? "outbox,wf,seg,sched,wa_sync,mail,ops,monthly,nav,recon,market,feed,statements,zoho,rta,briefing")
@@ -146,6 +146,46 @@ scheduleDaily("rta", "rta-rerun", 21, 45, enqueueRerunsForAllFirms);
 
 if (groups.includes("rta")) {
   stops.push(startRtaImportWorker());
+  // Once after the ZIP opener was fixed (password kept as typed, its other forms
+  // tried, ZipCrypto read by CRC — 2026-11-17): retry every firm's already-refused
+  // ZIPs with the passwords it has saved, instead of waiting for someone to save one.
+  void (async () => {
+    const job = "rta-rescan-rejected-opener-2026-11-17";
+    if (await getLastRun(job)) return;
+    try {
+      const r = await enqueueRescansForAllFirms();
+      console.log(`[rta-rescan] queued a rescan of refused ZIPs for ${r.firms} firm(s)`);
+      await recordRun(job, "ok", `${r.firms} firm(s)`);
+    } catch (err) {
+      captureError("[rta-rescan] one-off rescan failed to queue", err);
+    }
+  })();
+  // Once after password-protected Excel files became readable (2026-11-18): a CAMS .xls
+  // that is an encrypted workbook was filed as "layout not recognised"; retry those.
+  void (async () => {
+    const job = "rta-rescan-encrypted-excel-2026-11-18";
+    if (await getLastRun(job)) return;
+    try {
+      const r = await enqueueRescansForAllFirms();
+      console.log(`[rta-rescan] queued a rescan of unreadable Excel files for ${r.firms} firm(s)`);
+      await recordRun(job, "ok", `${r.firms} firm(s)`);
+    } catch (err) {
+      captureError("[rta-rescan] one-off rescan failed to queue", err);
+    }
+  })();
+  // Once after SIP registers began acting on the registrar's own status (2026-11-24): re-apply each firm's
+  // kept SIP registers so SIPs already stored as active get their ended status, with no re-upload.
+  void (async () => {
+    const job = "rta-reapply-sip-status-2026-11-24";
+    if (await getLastRun(job)) return;
+    try {
+      const r = await enqueueSipReapplyForAllFirms();
+      console.log(`[rta-reapply] queued a SIP register re-apply for ${r.firms} firm(s)`);
+      await recordRun(job, "ok", `${r.firms} firm(s)`);
+    } catch (err) {
+      captureError("[rta-reapply] one-off SIP re-apply failed to queue", err);
+    }
+  })();
   // FP mailback import shares the "rta" worker group (same import surface).
 }
 // Morning briefing — 8 AM IST digest (in-app + email) per RM/owner. The worker
@@ -193,30 +233,34 @@ scheduleDaily("ops", "daily-firm-snapshot", 0, 5, recordDailySnapshots, "FIRM_SN
 scheduleDaily("ops", "dsc-reminder", 7, 0, runDscReminder, "DSC_REMINDER_ON_BOOT");
 
 /**
- * Client review-due reminder — raises a task (7-day lead) AND an in-app bell
- * alert on the due date for each client whose review cadence falls due.
- * Cadence-agnostic: it covers the presets AND a custom "every N days"
- * schedule such as every 100 days.
- *
- * Hourly, not daily, and once on boot: an RM who logs a review today expects
- * the reminder to appear when it comes due, not up to 24h later. Both the task
- * and the notification are idempotent on (client, due date), so a re-run inside
- * the same day is a no-op — the extra ticks cost one indexed query per tenant.
+ * AUM-priced billing (lib/billing/jobs.ts). Daily at 03:20: the renewal review
+ * re-prices every renewal falling within the next 7 days from the firm's AUM in
+ * the CRM — once per firm per renewal date, so a re-run or a catch-up changes
+ * nothing. Hourly: retry tax-invoice and welcome emails that did not go, and
+ * send the one follow-up to a day-old quote that never became a firm.
+ * Daily at 04:40 (10:10 IST): the one "need a hand importing your clients?"
+ * email to a firm that paid 3+ days ago and has no clients (lib/onboarding).
  */
+scheduleDaily("ops", "billing-renewal-review", 3, 20, () => runBillingDaily(), "BILLING_REVIEW_ON_BOOT");
+scheduleDaily("ops", "onboarding-stalled-nudge", 4, 40, () => runOnboardingNudges(), "ONBOARDING_NUDGE_ON_BOOT");
 if (groups.includes("ops")) {
   const tick = async () => {
     try {
-      await runReviewDueReminder();
+      await runBillingEmailRetries();
     } catch (err) {
-      console.error("[review-due] tick failed:", (err as Error).message);
+      console.error("[billing-email-retry] tick failed:", (err as Error).message);
     }
   };
-  const interval = setInterval(tick, 60 * 60 * 1000); // hourly
+  const interval = setInterval(tick, 60 * 60 * 1000);
   interval.unref?.();
   stops.push(() => clearInterval(interval));
-  void tick();
-  console.log("[review-due] armed (hourly + on boot)");
 }
+
+// The client review-due reminder (a "Portfolio review due — <client>" task and
+// bell alert for every client whose review date came round) was turned off for
+// every firm on 2026-11-17 at the owner's request; migration 0263 cancelled the
+// open tasks it had raised. The review date itself still shows on the client,
+// the dashboards and the Families "Review due" filter.
 
 /**
  * Monthly compliance checklist — seeds the standard SEBI-flavoured tasks

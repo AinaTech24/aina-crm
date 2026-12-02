@@ -10,11 +10,18 @@ import { assertActiveLicense } from "@/lib/auth/license";
 import { recordAudit, clientMetaFromHeaders } from "@/lib/audit";
 import { createNotification } from "@/lib/notifications/create";
 import { mobileTaskScope } from "@/lib/mobile/access";
-import { assertMobileAssignee, assertMobileSubjects } from "@/lib/mobile/record-access";
+import { assertAssigneeInBranch, assertMobileAssignee, assertMobileSubjects } from "@/lib/mobile/record-access";
 import { withIdempotentMutation } from "@/lib/api/idempotent-mutation";
 import { tasks, users, investors, leads } from "@/db/schema";
-import { bookBusinessFromTask } from "@/lib/tasks/book-business";
-import { taskClientVisibleSql, taskLeadVisibleSql, taskScopeSql } from "@/lib/tasks/scope";
+import { bookBusinessFromLines, bookBusinessFromTask } from "@/lib/tasks/book-business";
+import { REQUEST_TYPE_BY_KEY } from "@/lib/tasks/request-types";
+import { investorScopeSql } from "@/lib/investors/access";
+import { subTaskAssignedToSql, taskClientVisibleSql, taskLeadVisibleSql, taskScopeSql } from "@/lib/tasks/scope";
+import { TASK_TODAY_START } from "@/lib/tasks/due-sql";
+import { worksOnSql } from "@/lib/tasks/collaborators-sql";
+import { MAX_COLLABORATORS, cleanCollaborators } from "@/lib/tasks/collaborators";
+import { assertCollaborators } from "@/lib/tasks/collaborators-server";
+import { notifyCollaboratorsAdded } from "@/lib/tasks/collaborator-notify";
 
 export const dynamic = "force-dynamic";
 
@@ -50,6 +57,8 @@ const Body = z.object({
    *  column. Defaults to 'open' for the normal create flow. */
   status: z.enum(["open", "in_progress", "blocked", "completed", "cancelled"]).default("open"),
   assigneeId: z.string().uuid().optional(),
+  /** Teammates who work on it with the assignee. */
+  collaboratorIds: z.array(z.string().uuid()).max(MAX_COLLABORATORS).optional(),
   dueAt: z.string().optional(),
   /** The day the task was entered, YYYY-MM-DD — blank means today. */
   entryDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
@@ -103,10 +112,37 @@ const Body = z.object({
             units: z.number().min(0).optional(),
             allUnits: z.boolean().optional(),
             folio: z.string().max(60).optional(),
-      /** KYC / KYC update: which KYC the client will do. */
-      kycMode: z.enum(["online", "physical"]).optional(),
             sipDay: z.string().regex(/^([1-9]|[12]\d|2[0-8])$/).optional(),
             frequency: z.enum(["weekly", "monthly", "quarterly", "half_yearly", "yearly"]).optional(),
+          }),
+        )
+        .max(50)
+        .optional(),
+      /** KYC / KYC update: which KYC the client will do. */
+      kycMode: z.enum(["online", "physical"]).optional(),
+      /** The request table (lib/tasks/request-lines, flag taskRequestTable):
+       *  one row per request, each for the task's client or a member of
+       *  their family. */
+      lines: z
+        .array(
+          z.object({
+            investorId: z.string().uuid(),
+            investorName: z.string().max(200),
+            requestKey: z.string().max(60),
+            schemeName: z.string().max(250).optional(),
+            schemeCode: z.string().max(40).optional(),
+            amcName: z.string().max(150).optional(),
+            assetCategory: z.string().max(150).optional(),
+            fromSchemeName: z.string().max(250).optional(),
+            fromSchemeCode: z.string().max(40).optional(),
+            amount: z.number().min(0).max(1e13).optional(),
+            units: z.number().min(0).optional(),
+            allUnits: z.boolean().optional(),
+            folio: z.string().max(60).optional(),
+            sipDay: z.string().regex(/^([1-9]|[12]\d|2[0-8])$/).optional(),
+            frequency: z.enum(["weekly", "monthly", "quarterly", "half_yearly", "yearly"]).optional(),
+            mode: z.enum(["online", "offline", "physical"]).optional(),
+            note: z.string().max(300).optional(),
           }),
         )
         .max(50)
@@ -152,7 +188,7 @@ export async function GET(req: NextRequest) {
     const assigneeFilter = csv(g("assignee"));
     const due = g("due"); // today | overdue | sla_risk
     const approval = g("approval"); // "" | pending | mine  (awaiting sign-off)
-    const view = g("view"); // "" | to_me | by_me | kanban
+    const view = g("view") === "assigned_to_me" ? "to_me" : g("view"); // "" | to_me | by_me | kanban
     const isKanban = view === "kanban";
     const sortKey = (["created", "created_asc", "due", "due_desc", "priority"] as const).includes(g("sort") as any) ? g("sort") : "created";
     const createdFrom = g("created_from") || g("created");
@@ -166,11 +202,11 @@ export async function GET(req: NextRequest) {
       async (tx) => {
         const conds: any[] = [eq(tasks.tenantId, session.tenantId), isNull(tasks.deletedAt)];
         if (session.mobile) conds.push(mobileTaskScope(session));
-        if (!canViewAll) conds.push(or(eq(tasks.assigneeId, session.userId), eq(tasks.createdById, session.userId))!);
+        if (!canViewAll) conds.push(or(worksOnSql(session.userId), eq(tasks.createdById, session.userId), subTaskAssignedToSql(sql`${tasks.meta}`, session.userId))!);
         // view.all reaches other people's tasks only when their client / lead
         // is in the viewer's scope (lib/tasks/scope.ts).
         else conds.push(await taskScopeSql(tx, session, "tasks"));
-        if (view === "to_me") conds.push(eq(tasks.assigneeId, session.userId));
+        if (view === "to_me") conds.push(or(worksOnSql(session.userId), subTaskAssignedToSql(sql`${tasks.meta}`, session.userId))!);
         else if (view === "by_me") conds.push(eq(tasks.createdById, session.userId));
         // Kanban shows every status; the list defaults to open when no status
         // filter — UNLESS an approval filter is active (pending-approval tasks
@@ -191,8 +227,10 @@ export async function GET(req: NextRequest) {
         if (typeFilter.length) conds.push(inArray(tasks.type, typeFilter as any));
         if (deptFilter.length) conds.push(inArray(tasks.department, deptFilter as any));
         if (assigneeFilter.length) conds.push(inArray(tasks.assigneeId, assigneeFilter as any));
-        if (due === "today") conds.push(sql`due_at::date = current_date`);
-        else if (due === "overdue") conds.push(sql`due_at < now()`);
+        // The India day — the database session runs in UTC, so due_at::date =
+        // current_date was off between 00:00 and 05:30 IST.
+        if (due === "today") conds.push(sql`(due_at AT TIME ZONE 'Asia/Kolkata')::date = (now() AT TIME ZONE 'Asia/Kolkata')::date`);
+        else if (due === "overdue") conds.push(sql`due_at < ${TASK_TODAY_START}`);
         else if (due === "sla_risk") conds.push(sql`sla_due_at IS NOT NULL AND sla_due_at < now() + interval '24 hours'`);
         if (isDate(createdFrom)) conds.push(sql`${tasks.createdAt} >= ${createdFrom}::date`);
         if (isDate(createdTo)) conds.push(sql`${tasks.createdAt} < (${createdTo}::date + interval '1 day')`);
@@ -252,12 +290,10 @@ export async function POST(req: NextRequest) {
     const body = parse.data;
     const meta = clientMetaFromHeaders(req.headers);
 
-    // Users without task.edit.all may only create tasks assigned to themselves.
+    // Users without task.edit.all may give a task to themselves or to an active
+    // teammate in their branch — on the web as in the mobile app (checked below).
     const canEditAll = can(session.roles, "task.edit.all", session.permissions);
     const assigneeId = body.assigneeId ?? session.userId;
-    if (!canEditAll && !session.mobile && assigneeId !== session.userId) {
-      return NextResponse.json({ error: "you can only assign tasks to yourself" }, { status: 403 });
-    }
 
     const id = uuid();
     // Derive subjectType/subjectId from the first related entity if the caller
@@ -282,6 +318,7 @@ export async function POST(req: NextRequest) {
 
     const result = await withIdempotentMutation(session, req, body, async (tx) => {
       await assertMobileAssignee(tx, session, assigneeId);
+      if (!canEditAll && !session.mobile && assigneeId !== session.userId) await assertAssigneeInBranch(tx, session, assigneeId);
       await assertMobileSubjects(tx, session, body);
       // Assignee must be a user in THIS tenant (the FK allows any tenant's user).
       const [u] = await tx
@@ -290,6 +327,8 @@ export async function POST(req: NextRequest) {
         .where(and(eq(users.id, assigneeId), eq(users.tenantId, session.tenantId)))
         .limit(1);
       if (!u) throw Object.assign(new Error("assignee not found in this firm"), { status: 400 });
+      const collaboratorIds = cleanCollaborators(body.collaboratorIds, assigneeId);
+      await assertCollaborators(tx, session, collaboratorIds, canEditAll);
 
       // Sub-tasks delegated to teammates: each delegate must be in this firm;
       // their name is kept on the item for display (as the task drawer does).
@@ -319,7 +358,40 @@ export async function POST(req: NextRequest) {
       // A financial request with a business mapping books its Business entry
       // (draft, the client's RM) from the same scheme rows — Operations never
       // keys it twice. lib/tasks/book-business.
-      const booking = body.request?.rows?.length
+      // The request table: every row is for the task's client or a member of
+      // that client's family, one the caller can open; names come from the
+      // record, never the browser. Its business is booked per member.
+      const lines = body.request?.lines?.length ? body.request.lines : null;
+      if (lines) {
+        if (!body.relatedInvestorId) throw Object.assign(new Error("pick the client these requests are for"), { status: 400 });
+        if (lines.some((l) => !REQUEST_TYPE_BY_KEY[l.requestKey])) throw Object.assign(new Error("unknown request type"), { status: 400 });
+        const ids = [...new Set([body.relatedInvestorId, ...lines.map((l) => l.investorId)])];
+        const scope = await investorScopeSql(tx, session, "i");
+        const ok = (
+          await tx.execute(sql`
+            SELECT i.id, i.name FROM investors i
+             WHERE i.tenant_id = ${session.tenantId}::uuid
+               AND i.id IN (${sql.join(ids.map((x) => sql`${x}::uuid`), sql`, `)})
+               AND i.deleted_at IS NULL AND i.merged_into_id IS NULL
+               AND ${scope}
+               AND (i.id = ${body.relatedInvestorId}::uuid
+                    OR i.family_id = (SELECT m.family_id FROM investors m WHERE m.id = ${body.relatedInvestorId}::uuid AND m.tenant_id = ${session.tenantId}::uuid))`)
+        ).rows as Array<{ id: string; name: string }>;
+        const names = new Map(ok.map((r) => [r.id, r.name]));
+        if (!names.has(body.relatedInvestorId) || lines.some((l) => !names.has(l.investorId))) {
+          throw Object.assign(new Error("a row is for someone outside this client's family"), { status: 400 });
+        }
+        for (const l of lines) l.investorName = names.get(l.investorId)!;
+      }
+      const lineBooking = lines
+        ? await bookBusinessFromLines(
+            tx,
+            { tenantId: session.tenantId, userId: session.userId, roles: session.roles, clientMeta: meta },
+            { taskId: id, title: body.title, lines },
+          )
+        : null;
+
+      const booking = !lines && body.request?.rows?.length
         ? await bookBusinessFromTask(
             tx,
             { tenantId: session.tenantId, userId: session.userId, roles: session.roles, clientMeta: meta },
@@ -352,6 +424,7 @@ export async function POST(req: NextRequest) {
         priority: body.priority,
         status: body.status,
         assigneeId,
+        collaboratorIds,
         createdById: session.userId,
         entryDate: body.entryDate ?? null, // null → the database sets today (India)
         dueAt: body.dueAt ? new Date(body.dueAt) : null,
@@ -383,6 +456,10 @@ export async function POST(req: NextRequest) {
             if (Object.keys(r).length) m.request = r;
           }
           if (booking?.booked) m.businessEntryId = booking.entryId;
+          if (lineBooking?.entryIds.length) {
+            m.businessEntryId = lineBooking.entryIds[0];
+            m.businessEntryIds = lineBooking.entryIds;
+          }
           if (templateId) m.templateId = templateId;
           return Object.keys(m).length ? m : undefined;
         })(),
@@ -420,10 +497,15 @@ export async function POST(req: NextRequest) {
           meta: { task_id: id, assigned_by: session.userId, priority: body.priority },
         });
       }
+      // Collaborators are told the task is shared with them.
+      const sharedWith = collaboratorIds.filter((c) => c !== session.userId);
+      if (sharedWith.length) {
+        await notifyCollaboratorsAdded(tx, { tenantId: session.tenantId, taskId: id, title: body.title, actorId: session.userId, userIds: sharedWith });
+      }
       // Each teammate a sub-task was delegated to hears about it (not the
       // creator, and not the task's own assignee, who was notified above).
       for (const [delegateId] of delegates) {
-        if (delegateId === session.userId || delegateId === assigneeId) continue;
+        if (delegateId === session.userId || delegateId === assigneeId || collaboratorIds.includes(delegateId)) continue;
         await createNotification(tx, {
           tenantId: session.tenantId,
           userId: delegateId,
@@ -438,6 +520,7 @@ export async function POST(req: NextRequest) {
       return {
         id,
         ...(booking ? { businessEntryId: booking.booked ? booking.entryId : null, businessNotBooked: booking.booked ? undefined : booking.reason } : {}),
+        ...(lineBooking ? { businessEntryIds: lineBooking.entryIds, businessEntryId: lineBooking.entryIds[0] ?? null, ...(lineBooking.reason ? { businessNotBooked: lineBooking.reason } : {}) } : {}),
       };
     });
     return NextResponse.json(result, { status: 201 });

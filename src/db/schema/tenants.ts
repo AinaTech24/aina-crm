@@ -131,6 +131,14 @@ export const tenants = pgTable(
     emailIntro: jsonb("email_intro").$type<Record<string, unknown>>().notNull().default({}),
     /** The firm's DPDP privacy notice settings (migration 0255, lib/privacy/notice.ts). */
     privacyNotice: jsonb("privacy_notice").$type<Record<string, unknown>>().notNull().default({}),
+    /** DPDP retention policy (migration 0257, lib/privacy/retention.ts): off until the firm sets it. */
+    dataRetention: jsonb("data_retention").$type<Record<string, unknown>>().notNull().default({}),
+    /** Everyone in the firm must sign in with a second factor (migration 0258). */
+    require2fa: boolean("require_2fa").notNull().default(false),
+    /** The firm allows AI features — its data may go to the AI provider (migration 0258, lib/ai/firm-switch.ts). */
+    aiEnabled: boolean("ai_enabled").notNull().default(true),
+    /** Payroll settings (migration 0261, lib/payroll/settings.ts). */
+    payrollSettings: jsonb("payroll_settings").$type<Record<string, unknown>>().notNull().default({}),
 
     /** Age → risk-category bands for bulk provisional profiling. NULL = use the
      *  product defaults in src/lib/risk-profile/age-bands.ts. */
@@ -181,6 +189,21 @@ export const tenants = pgTable(
      *  non-null value hides the tenant from the list and blocks its logins. */
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
     deletedBy: uuid("deleted_by"),
+    /** Bought online (/pricing): sent to the setup wizard until `onboardedAt`
+     *  is stamped (migration 0266). Firms created any other way stay false. */
+    onboardingRequired: boolean("onboarding_required").notNull().default(false),
+    onboardedAt: timestamp("onboarded_at", { withTimezone: true }),
+    /** Where tax invoices go besides the owner (optional). */
+    billingEmail: text("billing_email"),
+    /** false = the firm said it is not GST-registered; null = not asked yet. */
+    gstRegistered: boolean("gst_registered"),
+    /** The one welcome email on finishing onboarding (lib/onboarding/welcome.ts). */
+    welcomeEmailStatus: text("welcome_email_status"),
+    welcomeEmailAttempts: integer("welcome_email_attempts").notNull().default(0),
+    welcomeEmailSentAt: timestamp("welcome_email_sent_at", { withTimezone: true }),
+    welcomeEmailLastError: text("welcome_email_last_error"),
+    /** The one "need a hand importing your clients?" email (lib/onboarding/stalled.ts, 0269). */
+    onboardingNudgedAt: timestamp("onboarding_nudged_at", { withTimezone: true }),
     ...timestamps,
   },
   (t) => ({

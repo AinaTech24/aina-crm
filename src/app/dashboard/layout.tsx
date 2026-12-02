@@ -1,10 +1,12 @@
 import { cache } from "react";
 import Link from "next/link";
+import { buttonClass } from "@/components/ui/button-class";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import {
   LayoutDashboard,
   ShieldCheck,
+  ShieldAlert,
   Users,
   Workflow,
   MessageSquare,
@@ -33,6 +35,7 @@ import {
   PieChart,
   Calculator,
   Wallet,
+  ReceiptText,
   // palette-only pages (PALETTE_ONLY)
   Zap, Activity, Megaphone, FileCheck, ScrollText, ClipboardCheck, Stamp, Network, Package, Copy, Trash2,
   // ── unique-icon replacements for the de-duplicated sidebar ──
@@ -48,13 +51,21 @@ import {
   IndianRupee,
   Landmark,
   Crosshair,
+  LineChart,
+  DoorOpen,
+  Truck,
+  FileText,
+  CalendarClock,
+  HeartPulse,
+  Umbrella,
 } from "lucide-react";
 import { eq, sql } from "drizzle-orm";
 import { withTenant } from "@/db/client";
 import { tenants, users, tenantUiLayouts } from "@/db/schema";
 import { requireSession, requirePageSession } from "@/lib/auth/session";
-import { primaryRoleLabel, can } from "@/lib/auth/rbac";
+import { primaryRoleLabel, can, type Capability } from "@/lib/auth/rbac";
 import { loadTenantLicense, isPathAllowedWhenRestricted } from "@/lib/auth/license";
+import { isPathAllowedDuringSetup, onboardingGate } from "@/lib/legal/documents";
 import { tenantAccessibleNavKeys, isGatableNav, gatedNavKeyForPath } from "@/config/nav-access";
 import { pickLogo } from "@/lib/branding/logo";
 import type { Metadata } from "next";
@@ -71,16 +82,22 @@ import { ShellBox } from "@/components/layout/ShellBox";
 import { CustomizableNav, type NavItemData } from "@/components/layout/CustomizableNav";
 import { loadModuleControls } from "@/lib/platform/module-controls";
 import { QuickCreateFab } from "@/components/layout/QuickCreateFab";
+import { ContentWatchdog } from "@/components/layout/ContentWatchdog";
 import { CommandPalette } from "@/components/layout/CommandPalette";
 import { ActivityLauncher } from "@/components/activities/ActivityLauncher";
 import ProductTour from "@/components/layout/ProductTour";
 import { MobileNav } from "@/components/layout/MobileNav";
 import { ProfileMenu } from "@/components/layout/ProfileMenu";
 import { ToastProvider } from "@/components/ui/Toast";
+import { FirmFlagsProvider } from "@/components/common/FirmFlags";
+import { NOMINEE_IDENTITY_FLAG } from "@/lib/investors/nominee-identity";
 import { ConfirmProvider } from "@/components/ui/ConfirmProvider";
 import { buildTenantThemeCss } from "@/lib/branding/theme";
 import { overdueTaskSql } from "@/lib/metrics/tasks";
 import { formatDate } from "@/lib/format";
+import { INSURANCE_FOLDER_FLAG } from "@/lib/nav/insurance-folder";
+import { worksOnSql } from "@/lib/tasks/collaborators-sql";
+import { INSURANCE_NAV_KEY } from "@/lib/nav/insurance-items";
 
 export const dynamic = "force-dynamic";
 
@@ -92,12 +109,22 @@ type NavItem = {
   roles?: string[];
   /** Required module key — gated by tenant package. */
   module?: string;
+  /** Required capability (any of) — for pages a role grant cannot express (payroll). */
+  caps?: Capability[];
   /** Always tag as Beta, regardless of the platform Module Controls setting. */
   beta?: boolean;
   /** The key access is granted by, when it differs from `href` — a page that
    *  moved keeps the key firms' grants, Module Controls and people's module
    *  lists were stored under (see src/config/nav-access.ts: never change a key). */
   accessKey?: string;
+  /** A per-firm feature flag that must be on (Aina Admin → the firm → feature flags). */
+  flag?: string;
+  /** The group this item used to sit in: a saved sidebar that still has it
+   *  there moves it to its new group once (CustomizableNav reconcile). */
+  movedFrom?: string;
+  /** The item this one took over from: a saved sidebar or pin that holds it
+   *  shows this one in its place (CustomizableNav expandReplaced). */
+  replaces?: string;
 };
 
 type NavSection = { title: string; items: NavItem[] };
@@ -141,6 +168,11 @@ const NAV: NavSection[] = [
       { href: "/dashboard/review-meetings", label: "Meetings", icon: Presentation, module: "review_meetings",
         roles: ["owner", "rm", "branch_head", "back_office", "ops"] },
       { href: "/dashboard/service-requests", label: "Service Requests", icon: LifeBuoy, module: "service_requests" },
+      // One firm's module (Akshar Invest, 2026-11-26): the per-firm flag is its
+      // only gate. Not in the nav-access catalog (lib/visitors/access.ts).
+      { href: "/dashboard/visitors", label: "Visitor Register", icon: DoorOpen, flag: "visitorRegister" },
+      // Likewise Couriers (Akshar Invest, 2026-11-27; lib/couriers/access.ts).
+      { href: "/dashboard/couriers", label: "Couriers", icon: Truck, flag: "courierRegister" },
       // No "Operations" item: the Operations Dashboard lives in the Dashboard
       // dropdown like every role dashboard (removed from WORK 2026-10-01).
       // /dashboard/operations still redirects there for old links.
@@ -176,8 +208,11 @@ const NAV: NavSection[] = [
         roles: ["owner", "rm", "branch_head", "back_office", "ops", "compliance"] },
       { href: "/dashboard/proposals", label: "Proposals", icon: FileSignature, module: "proposals",
         roles: ["owner", "rm", "branch_head", "back_office", "ops", "compliance"] },
-      // Claims / Renewals / Protection-gap / Commission are tabs inside this module.
-      { href: "/dashboard/insurance", label: "Insurance", icon: Shield, module: "insurance",
+      // Life and General Insurance. Claims / Renewals / Protection-gap /
+      // Commission are tabs inside each. Both keep the one Insurance grant.
+      { href: "/dashboard/insurance/life", accessKey: INSURANCE_NAV_KEY, replaces: INSURANCE_NAV_KEY, label: "Life Insurance", icon: HeartPulse, module: "insurance",
+        roles: ["owner", "rm", "branch_head", "back_office", "ops", "compliance"] },
+      { href: "/dashboard/insurance/general", accessKey: INSURANCE_NAV_KEY, replaces: INSURANCE_NAV_KEY, label: "General Insurance", icon: Umbrella, module: "insurance",
         roles: ["owner", "rm", "branch_head", "back_office", "ops", "compliance"] },
     ],
   },
@@ -193,6 +228,9 @@ const NAV: NavSection[] = [
         roles: ["owner", "branch_head", "rm", "back_office", "ops"] },
       { href: "/dashboard/fixed-deposits", label: "Fixed Deposits", icon: Landmark,
         roles: ["owner", "branch_head", "rm", "back_office", "ops", "compliance"] },
+      // Daily brokerage + DMAT accounts — We Care's Zoho "Equity" module (2026-11-20).
+      { href: "/dashboard/equity", label: "Equity desk", icon: LineChart, flag: "zohoImport",
+        caps: ["reports.business", "reports.manage"] },
       { href: "/dashboard/expected-inflows", label: "Expected Inflows", icon: IndianRupee,
         roles: ["owner", "branch_head", "rm", "back_office", "ops"] },
     ],
@@ -228,6 +266,10 @@ const NAV: NavSection[] = [
       // everyone; the admin views (grid, settings, approvals) are gated in-page.
       { href: "/dashboard/attendance", label: "Attendance", icon: CalendarCheck },
       { href: "/dashboard/leave-applications", label: "Leave", icon: CalendarOff },
+      // Payroll: amounts are owner-only unless granted (payroll.manage / payroll.view).
+      { href: "/dashboard/payroll", label: "Payroll", icon: Wallet, caps: ["payroll.manage", "payroll.view"] },
+      // Each person's own payslips.
+      { href: "/dashboard/my-pay", label: "My pay", icon: ReceiptText },
       { href: "/dashboard/induction", label: "Induction", icon: GraduationCap },
       { href: "/dashboard/announcements", label: "Announcements", icon: BellRing },
     ],
@@ -262,6 +304,39 @@ const NAV: NavSection[] = [
     ],
   },
 ];
+
+/**
+ * One Insurance folder (per-firm flag "insuranceFolder"; Investment Options,
+ * 2026-11-27): the policy register leaves Planning Tools and every insurance
+ * page gets its own item in an "Insurance" group after Business — the pages
+ * that are otherwise tabs inside the register. Same hrefs, module and access
+ * keys as before (nav-access.ts already lists all five), so firm and person
+ * grants apply unchanged. The insurance team sees the folder too; the old
+ * single item left them out. Labels are the pages' H1s ("Insurance Policies"
+ * is the register's title under this flag).
+ */
+const INSURANCE_ROLES = ["owner", "rm", "branch_head", "back_office", "ops", "compliance", "insurance_team"];
+const INSURANCE_FOLDER: NavSection = {
+  title: "Insurance",
+  items: [
+    { href: "/dashboard/insurance/life", accessKey: INSURANCE_NAV_KEY, replaces: INSURANCE_NAV_KEY, label: "Life Insurance", icon: HeartPulse, module: "insurance", roles: INSURANCE_ROLES, movedFrom: "Planning Tools" },
+    { href: "/dashboard/insurance/general", accessKey: INSURANCE_NAV_KEY, replaces: INSURANCE_NAV_KEY, label: "General Insurance", icon: Umbrella, module: "insurance", roles: INSURANCE_ROLES, movedFrom: "Planning Tools" },
+    { href: "/dashboard/insurance/renewals", label: "Insurance Renewals", icon: CalendarClock, module: "insurance", roles: INSURANCE_ROLES },
+    { href: "/dashboard/insurance-claims", label: "Insurance Claims", icon: FileText, module: "insurance", roles: INSURANCE_ROLES },
+    { href: "/dashboard/insurance/protection-gap", label: "Protection-Gap Radar", icon: ShieldAlert, module: "insurance", roles: INSURANCE_ROLES },
+    { href: "/dashboard/insurance/commission", label: "Insurance Commission", icon: IndianRupee, module: "insurance", roles: INSURANCE_ROLES },
+  ],
+};
+
+/** NAV with the Insurance folder in place of the two items under Planning Tools. */
+function navWithInsuranceFolder(nav: NavSection[]): NavSection[] {
+  const out: NavSection[] = [];
+  for (const section of nav) {
+    out.push({ ...section, items: section.items.filter((i) => i.accessKey !== INSURANCE_NAV_KEY) });
+    if (section.title === "Business") out.push(INSURANCE_FOLDER);
+  }
+  return out;
+}
 
 /**
  * Pages that left the sidebar in the ten-group layout but must stay findable.
@@ -303,6 +378,7 @@ const PALETTE_ONLY: NavSection[] = [
       { href: "/dashboard/compliance", label: "Compliance & DDQ readiness", icon: FileCheck, module: "ddq", roles: ["owner", "compliance"] },
       { href: "/dashboard/audit-log", label: "Audit log", icon: ClipboardCheck, module: "audit_log", roles: ["owner", "compliance"] },
       { href: "/dashboard/privacy-requests", label: "Privacy requests", icon: ShieldCheck, roles: ["owner", "compliance"] },
+      { href: "/dashboard/data-breaches", label: "Data breaches", icon: ShieldAlert, roles: ["owner", "compliance"] },
       { href: "/dashboard/legal-registrations", label: "Legal registrations", icon: Stamp, roles: ["owner", "compliance"] },
       { href: "/dashboard/sub-distributors", label: "Sub-distributors", icon: Network, roles: ["owner", "compliance"] },
     ],
@@ -388,6 +464,17 @@ export default async function DashboardLayout({ children }: { children: React.Re
   const pathname = reqHeaders.get("x-pathname") ?? "";
   const pathAllowed = isPathAllowedWhenRestricted(pathname);
 
+  // A firm that bought online finishes the setup wizard (firm details, Terms,
+  // the NDA) before the CRM opens; a firm with a NEW Terms / NDA version
+  // accepts it first (the owner — others carry on). Billing and Support stay
+  // open throughout (lib/legal/documents.ts).
+  if (!license.isRestricted && !session.isPlatformAdmin) {
+    const gate = await onboardingGate(session.tenantId);
+    const mustGo =
+      gate.mode === "setup" || (gate.mode === "reaccept" && can(session.roles, "settings.billing", session.permissions));
+    if (mustGo && !isPathAllowedDuringSetup(pathname)) redirect("/onboarding/setup");
+  }
+
   const tenantP = getShellTenant(session.tenantId);
   const { userModules, avatarUrl, twoFaEnabled, navBadges, branchList, firmLayoutRows } = await withTenant(session.tenantId, async (tx) => {
     // Per-user sidebar module grant (Module-19). null = inherit all tenant modules.
@@ -407,11 +494,11 @@ export default async function DashboardLayout({ children }: { children: React.Re
     const badges = await tx
       .transaction(async (sp) => sp.execute(sql`
         SELECT
-          -- Overdue tasks assigned to ME — lib/metrics/tasks.ts, the same
-          -- definition as every overdue count on the dashboards and My Day.
+          -- Overdue tasks assigned to ME or shared with me — overdue as defined
+          -- in lib/metrics/tasks.ts.
           (SELECT count(*)::int FROM tasks t
             WHERE t.tenant_id = ${session.tenantId}::uuid
-              AND t.assignee_id = ${session.userId}::uuid
+              AND ${worksOnSql(session.userId, "t")}
               AND ${overdueTaskSql("t")}) AS tasks_overdue,
           -- waiting_customer is excluded on purpose: the ball is in the client's court.
           (SELECT count(*)::int FROM service_requests
@@ -470,6 +557,12 @@ export default async function DashboardLayout({ children }: { children: React.Re
   });
 
   const tenant = await tenantP;
+  // The firm requires two-factor sign-in (tenants.require_2fa): someone signed
+  // in before it was switched on, without 2FA, is sent to set it up first.
+  // New sign-ins never get this far — /api/auth/login makes them enrol.
+  if (tenant?.require2fa && !twoFaEnabled && !pathname.startsWith("/dashboard/settings/security")) {
+    redirect("/dashboard/settings/security?required=1");
+  }
   const firmLayoutMap: Record<string, Record<string, any>> = {};
   for (const r of firmLayoutRows) (firmLayoutMap[r.moduleKey] ??= {})[r.kind] = r.data;
   const layoutAdmin = can(session.roles, "settings.users", session.permissions);
@@ -549,6 +642,8 @@ export default async function DashboardLayout({ children }: { children: React.Re
     // everyone, whether it is switched off by its own href or its access key.
     if (moduleControls[key] === "disabled" || moduleControls[i.href] === "disabled") return false;
     if (i.roles && !session.roles.some((r) => i.roles!.includes(r) || r === "owner")) return false;
+    if (i.caps && !i.caps.some((c) => can(session.roles, c, session.permissions))) return false;
+    if (i.flag && license.featureFlags?.[i.flag] !== true) return false;
     if (isGatableNav(key)) {
       // Admin → MFD: the firm must have access to this sidebar item.
       if (!tenantAllowedSet.has(key)) return false;
@@ -557,7 +652,8 @@ export default async function DashboardLayout({ children }: { children: React.Re
     }
     return true;
   };
-  const visible = NAV.map((section) => ({ ...section, items: section.items.filter(canSee) }))
+  const navSections = license.featureFlags?.[INSURANCE_FOLDER_FLAG] === true ? navWithInsuranceFolder(NAV) : NAV;
+  const visible = navSections.map((section) => ({ ...section, items: section.items.filter(canSee) }))
     .filter((s) => s.items.length > 0);
 
   // Flatten the role/module-filtered nav into items the client CustomizableNav
@@ -572,6 +668,8 @@ export default async function DashboardLayout({ children }: { children: React.Re
       defaultGroup: section.title,
       badge: navBadges[item.href] > 0 ? navBadges[item.href] : undefined,
       beta: !!item.beta || moduleControls[item.accessKey ?? item.href] === "beta",
+      ...(item.movedFrom ? { movedFrom: item.movedFrom } : {}),
+      ...(item.replaces ? { replaces: item.replaces } : {}),
     }))
   );
   // The palette searches the menu plus the pages that left it.
@@ -659,6 +757,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
   return (
     <ToastProvider>
     <ConfirmProvider>
+    <FirmFlagsProvider flags={{ [NOMINEE_IDENTITY_FLAG]: license.featureFlags?.[NOMINEE_IDENTITY_FLAG] === true }}>
       {/* Per-tenant theme override — re-declares the brand CSS variables on
           :root. Rendered after globals.css in document order, so it wins. */}
       {themeCss && (
@@ -748,7 +847,18 @@ export default async function DashboardLayout({ children }: { children: React.Re
             <NavBlockedNotice />
           ) : (
             <>
-              {license.isRestricted && pathAllowed && <RestrictedBanner license={license} />}
+              {/* A firm that has never paid gets ONE message: on Billing itself the
+                  page says it ("Finish your payment…"), so the banner stays away. */}
+              {license.isRestricted && pathAllowed && !(license.neverPaid && /^\/dashboard\/billing(\/|$)/.test(pathname)) && (
+                <RestrictedBanner license={license} />
+              )}
+              {!license.isRestricted && license.renewal?.phase === "grace" && (
+                <RenewalDueBanner
+                  daysLeft={license.renewal.daysLeft ?? 0}
+                  graceEndsOn={license.renewal.graceEndsOn}
+                  canRenew={can(session.roles, "settings.billing", session.permissions)}
+                />
+              )}
               {children}
             </>
           )}
@@ -757,6 +867,8 @@ export default async function DashboardLayout({ children }: { children: React.Re
       {/* Floating quick-create button — bottom-right. Lets users add a lead,
           client, task, meeting, proposal or service request from anywhere
           without hunting through the sidebar. */}
+      {/* Reloads once when a page's content never arrives or a chunk fails after a deploy. */}
+      <ContentWatchdog />
       {!license.isRestricted && <QuickCreateFab />}
       {/* Ctrl/⌘-K command palette — jump to any module, quick-create, or search
           records. Gets the same role/license-filtered nav as the sidebar. */}
@@ -768,12 +880,62 @@ export default async function DashboardLayout({ children }: { children: React.Re
           quick-create and notifications so a new user isn't overwhelmed. */}
       {!license.isRestricted && <ProductTour />}
     </ShellBox>
+    </FirmFlagsProvider>
     </ConfirmProvider>
     </ToastProvider>
   );
 }
 
+/**
+ * A renewal not paid on its due date: 7 days' grace with full access (the
+ * owner's rule A). The owner and anyone who manages billing get a persistent
+ * banner with a Renew button; everyone else a softer notice.
+ */
+function RenewalDueBanner({ daysLeft, graceEndsOn, canRenew }: { daysLeft: number; graceEndsOn: string; canRenew: boolean }) {
+  const left = daysLeft === 0 ? "today is the last day" : `${daysLeft} day${daysLeft === 1 ? "" : "s"} left`;
+  if (!canRenew) {
+    return (
+      <div role="status" className="mb-4 rounded-xl border border-border bg-secondary/70 px-3.5 py-2.5 text-sm text-muted-foreground print:hidden">
+        Your firm&apos;s subscription renewal is due — the owner has been asked to renew ({left}).
+      </div>
+    );
+  }
+  return (
+    <div role="alert" className="mb-6 rounded-xl border border-warning/50 bg-warning/5 p-3.5 flex flex-wrap items-center gap-3 text-sm print:hidden">
+      <div className="size-9 rounded-lg bg-warning/10 grid place-items-center flex-shrink-0">
+        <AlertTriangle className="size-4" />
+      </div>
+      <div className="flex-1 min-w-0">
+        <span className="font-semibold">Your subscription renewal is due — renew now.</span>{" "}
+        <span className="text-muted-foreground">
+          {left[0].toUpperCase() + left.slice(1)} of full access (until {formatDate(graceEndsOn)}). Renewing in this time costs nothing extra.
+        </span>
+      </div>
+      <Link href="/dashboard/billing" className="btn-primary text-xs whitespace-nowrap">
+        Renew
+      </Link>
+    </div>
+  );
+}
+
 function RestrictedBanner({ license }: { license: any }) {
+  if (license.neverPaid) {
+    // A firm whose first purchase is not paid yet: nothing to "renew".
+    return (
+      <div role="status" className="mb-6 rounded-xl border border-warning/50 bg-warning/5 p-3.5 flex flex-wrap items-center gap-3 text-sm">
+        <div className="size-9 rounded-lg bg-warning/10 grid place-items-center flex-shrink-0">
+          <AlertTriangle className="size-4" />
+        </div>
+        <div className="flex-1 min-w-0">
+          <span className="font-semibold">Finish your payment to open your CRM.</span>{" "}
+          <span className="text-muted-foreground">Your package is saved in Billing. Until it is paid, only Billing and Support are open.</span>
+        </div>
+        <Link href="/dashboard/billing" className={buttonClass("primary", "sm")}>
+          Pay now
+        </Link>
+      </div>
+    );
+  }
   return (
     <div className="mb-6 rounded-xl border border-amber-200 bg-gradient-to-r from-amber-50 to-amber-50/60 p-3.5 flex items-center gap-3 text-sm shadow-sm">
       <div className="size-9 rounded-lg bg-amber-100 grid place-items-center flex-shrink-0">
@@ -795,6 +957,27 @@ function RestrictedBanner({ license }: { license: any }) {
 }
 
 function RestrictedNotice({ license }: { license: any }) {
+  if (license.neverPaid) {
+    return (
+      <div className="max-w-2xl mx-auto mt-12 card-elevated p-10 text-center brand-soft">
+        <div className="size-16 mx-auto rounded-2xl bg-warning/10 grid place-items-center shadow-md">
+          <AlertTriangle className="size-8" />
+        </div>
+        <h1 className="text-2xl font-bold mt-5 tracking-tight">Finish your payment to open your CRM</h1>
+        <p className="text-muted-foreground mt-2 max-w-md mx-auto">
+          Your account is ready and your package is saved in Billing. Once it is paid, the setup takes a few minutes and your CRM opens.
+        </p>
+        <div className="mt-6 flex flex-wrap gap-2 justify-center">
+          <Link href="/dashboard/billing" className={buttonClass("primary")}>
+            Pay now
+          </Link>
+          <Link href="/dashboard/support" className={buttonClass("secondary")}>
+            Contact support
+          </Link>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="max-w-2xl mx-auto mt-12 card-elevated p-10 text-center brand-soft">
       <div className="size-16 mx-auto rounded-2xl bg-amber-100 grid place-items-center shadow-md">
@@ -807,7 +990,7 @@ function RestrictedNotice({ license }: { license: any }) {
         {license.reason ?? "Your subscription needs attention before you can continue using the app."}
       </p>
       <div className="mt-6 space-y-2 text-sm text-left bg-secondary/60 rounded-xl p-4 border border-border/60">
-        <Row label="Package" value={license.packageKey ?? "—"} />
+        <Row label="Plan" value={license.aumPriced ? `AUM-based · ${license.maxUsers} user${license.maxUsers === 1 ? "" : "s"}` : license.packageKey ?? "—"} />
         <Row label="Status" value={license.status} />
         <Row label="License end" value={license.licenseEndAt?.toLocaleDateString("en-IN") ?? "—"} />
       </div>

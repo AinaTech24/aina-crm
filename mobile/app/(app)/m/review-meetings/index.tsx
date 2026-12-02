@@ -2,7 +2,10 @@
  * Review Meetings — web parity. Stats ribbon (upcoming / this week / completed
  * MTD / overdue), search + a full filter/sort sheet (category / status / mode /
  * type / RM / date range / sort), an upgraded meeting card, and a FAB that opens
- * the schedule form. Tap → detail; long-press → edit / cancel.
+ * the schedule form. Tap → detail; long-press → edit / cancel. A List / Kanban
+ * switch opens the web's status board (long-press a card to move it; a
+ * reschedule needs a new date, so it is never a destination). A move is made
+ * at once and the toast offers Undo (the status back) for ~5 s.
  */
 
 import React, { useState, useEffect, useMemo } from "react";
@@ -22,13 +25,21 @@ import { FAB } from "../../../../src/components/ui/FAB";
 import { SkeletonList } from "../../../../src/components/ui/Skeleton";
 import { EmptyState, SearchEmptyState, ErrorState } from "../../../../src/components/states";
 import { MeetingFilters, EMPTY_MEETING_FILTERS, countMeetingFilters, type UiMeetingFilters } from "../../../../src/features/meetings/MeetingFilters";
-import { useMeetings, useCancelMeeting, MEETING_STATUSES, OUTCOME_TONE, type Meeting } from "../../../../src/features/meetings/api";
+import { useMeetings, useCancelMeetingById, canCancelMeeting, MEETING_STATUSES, OUTCOME_TONE, type Meeting } from "../../../../src/features/meetings/api";
+import { useMe, hasCap } from "../../../../src/api/me";
 import { useTeam } from "../../../../src/features/team/api";
 import { meetingStatusBadge } from "../../../../src/lib/status";
 import { titleCase } from "../../../../src/lib/format";
 import { confirmDelete } from "../../../../src/lib/confirm";
 import { palette, radius, spacing, fontWeight } from "../../../../src/theme/tokens";
 import { asIcon } from "../../../../src/lib/icons";
+import { KanbanBoard, type KanbanMoveOutcome } from "../../../../src/components/domain/KanbanBoard";
+import { UndoToastHost } from "../../../../src/features/lists/UndoToastHost";
+import { LayoutSwitch } from "../../../../src/components/ui/LayoutSwitch";
+import { api } from "../../../../src/api/client";
+import { toast } from "../../../../src/lib/toast";
+import { toneColors } from "../../../../src/theme";
+import { useQueryClient } from "@tanstack/react-query";
 
 function useDebounced<T>(value: T, delay = 350): T {
   const [v, setV] = useState(value);
@@ -101,12 +112,18 @@ export default function MeetingsList({ embedded = false }: { embedded?: boolean 
   const [filters, setFilters] = useState<UiMeetingFilters>({ ...EMPTY_MEETING_FILTERS });
   const [sheetOpen, setSheetOpen] = useState(false);
   const [rowAction, setRowAction] = useState<Meeting | null>(null);
+  const [layout, setLayout] = useState<"list" | "kanban">("list");
+  const isKanban = layout === "kanban";
+  const qc = useQueryClient();
   const debounced = useDebounced(search);
-  const cancel = useCancelMeeting(rowAction?.id ?? "");
+  const cancel = useCancelMeetingById();
   const rmOptions = useTeam().data?.rows ?? [];
+  const { data: me } = useMe();
+  const manageAll = hasCap(me?.capabilities, "review_meeting.manage.all");
 
   // The status chip row is a quick override on top of the sheet's status set.
-  const statusCsv = status ? status : filters.status.join(",");
+  // The board shows every status, so the chips step aside there.
+  const statusCsv = isKanban ? filters.status.join(",") : status ? status : filters.status.join(",");
   const apiFilters = useMemo(() => ({
     q: debounced,
     category: filters.category.join(","),
@@ -125,9 +142,35 @@ export default function MeetingsList({ embedded = false }: { embedded?: boolean 
   const activeCount = countMeetingFilters(filters) - filters.status.length; // status shown as chips
 
   const open = (id: string) => router.push(`/m/review-meetings/${id}`);
+  const refreshMeeting = (id: string) => Promise.all([qc.invalidateQueries({ queryKey: ["meetings"] }), qc.invalidateQueries({ queryKey: ["meeting", id] })]);
+  const moveMeeting = async (m: Meeting, to: string): Promise<KanbanMoveOutcome | undefined> => {
+    const from = m.status ?? "scheduled";
+    try {
+      await api.patch(`/api/review-meetings/${m.id}`, { status: to });
+      // Undo puts the status back through the same PATCH.
+      return {
+        message: `Moved to ${meetingStatusBadge(to).label}`,
+        undo: from !== to
+          ? async () => {
+              try { await api.patch(`/api/review-meetings/${m.id}`, { status: from }); }
+              catch (e: any) { toast.error(e?.message ?? "Couldn't undo"); }
+              finally { await refreshMeeting(m.id); }
+            }
+          : undefined,
+      };
+    } catch (e: any) {
+      toast.error(e?.message ?? "Couldn't move the meeting");
+      return undefined;
+    } finally {
+      // Awaited, so the board keeps the card where it was dropped until the fresh list lands.
+      await refreshMeeting(m.id);
+    }
+  };
   const doCancel = (m: Meeting) => {
     setRowAction(null);
-    confirmDelete({ title: "Cancel this meeting?", message: "It's marked cancelled and the reminder is cleared.", confirmLabel: "Cancel meeting" }, () => cancel.mutate());
+    // The id travels with the call: the sheet (and rowAction) is gone by the time this confirms.
+    confirmDelete({ title: "Cancel this meeting?", message: "It's marked cancelled and the reminder is cleared.", confirmLabel: "Cancel meeting" },
+      () => cancel.mutate(m.id, { onSuccess: () => toast.success("Meeting cancelled") }));
   };
 
   const header = (
@@ -147,13 +190,16 @@ export default function MeetingsList({ embedded = false }: { embedded?: boolean 
           <Text style={{ fontWeight: fontWeight.medium, color: activeCount ? palette.brand : palette.ink }}>Filter & sort{activeCount ? ` · ${activeCount}` : ""}</Text>
         </Pressable>
         {activeCount > 0 ? <Pressable onPress={() => setFilters({ ...EMPTY_MEETING_FILTERS, status: filters.status })} hitSlop={8}><Text variant="caption" style={{ color: palette.danger }}>Clear</Text></Pressable> : null}
+        <LayoutSwitch value={layout} onChange={setLayout} />
       </View>
-      <View style={styles.chips}>
-        <Chip label="All" selected={status === ""} onPress={() => setStatus("")} />
-        {MEETING_STATUSES.map((s) => (
-          <Chip key={s} label={titleCase(s)} selected={status === s} onPress={() => setStatus(status === s ? "" : s)} />
-        ))}
-      </View>
+      {!isKanban ? (
+        <View style={styles.chips}>
+          <Chip label="All" selected={status === ""} onPress={() => setStatus("")} />
+          {MEETING_STATUSES.map((s) => (
+            <Chip key={s} label={titleCase(s)} selected={status === s} onPress={() => setStatus(status === s ? "" : s)} />
+          ))}
+        </View>
+      ) : null}
     </View>
   );
 
@@ -167,6 +213,32 @@ export default function MeetingsList({ embedded = false }: { embedded?: boolean 
         </>
       ) : isError ? (
         <ErrorState message={(error as any)?.message} onRetry={() => refetch()} />
+      ) : isKanban ? (
+        <View style={{ flex: 1 }}>
+          <View style={{ paddingHorizontal: spacing.lg }}>{header}</View>
+          <KanbanBoard<Meeting>
+            columns={MEETING_STATUSES.map((k) => {
+              const b = meetingStatusBadge(k);
+              return { key: k, label: b.label, color: toneColors(b.tone as any).fg, noDrop: k === "rescheduled" };
+            })}
+            items={meetings}
+            columnOf={(m) => m.status ?? "scheduled"}
+            keyOf={(m) => m.id}
+            onOpen={(m) => open(m.id)}
+            onMove={moveMeeting}
+            renderCard={(m) => {
+              const who = m.subject_name ?? m.investor_name ?? m.lead_name;
+              return (
+                <View style={{ gap: 2 }}>
+                  <Text variant="caption" style={{ fontWeight: fontWeight.semibold }} numberOfLines={2}>{m.subject ?? titleCase(m.meeting_type) ?? "Meeting"}</Text>
+                  {who ? <Text variant="caption" tone="muted" numberOfLines={1}>{who}{m.lead_id ? " · Lead" : ""}</Text> : null}
+                  <Text variant="caption" tone={isOverdue(m) ? "danger" : "muted"} numberOfLines={1}>{fmtMeetingWhen(m.meeting_date)}{m.meeting_mode ? ` · ${titleCase(m.meeting_mode)}` : ""}</Text>
+                  {m.rm_name ? <Text variant="caption" tone="faint" numberOfLines={1}>RM: {m.rm_name}</Text> : null}
+                </View>
+              );
+            }}
+          />
+        </View>
       ) : (
         <FlashList
           data={meetings}
@@ -180,12 +252,15 @@ export default function MeetingsList({ embedded = false }: { embedded?: boolean 
         />
       )}
       <FAB icon="plus" label="Schedule meeting" onPress={() => router.push("/m/review-meetings/new" as any)} />
+      <UndoToastHost />
 
       <MeetingFilters visible={sheetOpen} onClose={() => setSheetOpen(false)} value={filters} onApply={setFilters} rmOptions={rmOptions} />
 
       <BottomSheet visible={!!rowAction} onClose={() => setRowAction(null)} title={rowAction?.subject ?? "Meeting"}>
         <Button label="Open & edit meeting" variant="secondary" full icon={<Feather name="edit-2" size={15} color={palette.ink} />} onPress={() => { const id = rowAction?.id; setRowAction(null); if (id) open(id); }} style={{ marginBottom: spacing.sm }} />
-        <Button label="Cancel meeting" variant="danger" full loading={cancel.isPending} icon={<Feather name="x-circle" size={15} color="#fff" />} onPress={() => rowAction && doCancel(rowAction)} />
+        {rowAction && rowAction.status !== "cancelled" && rowAction.status !== "completed" && canCancelMeeting(rowAction, me?.user?.id, manageAll) ? (
+          <Button label="Cancel meeting" variant="danger" full loading={cancel.isPending} icon={<Feather name="x-circle" size={15} color={palette.white} />} onPress={() => rowAction && doCancel(rowAction)} />
+        ) : null}
       </BottomSheet>
     </View>
   );

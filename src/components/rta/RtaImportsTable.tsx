@@ -10,10 +10,12 @@
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { Loader2, Trash2, RotateCcw, RefreshCw } from "lucide-react";
+import { Loader2, Trash2, RotateCcw, RefreshCw, KeyRound, Download, Stethoscope } from "lucide-react";
 import { RTA_FILE_TYPE_BY_KIND } from "@/lib/rta/file-types";
 import { formatRelative, formatDate } from "@/lib/utils";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { confirmDialog, promptDialog } from "@/components/ui/ConfirmProvider";
+import { TryPasswordsDialog } from "@/components/rta/TryPasswordsDialog";
 
 type Row = {
   id: string;
@@ -30,6 +32,10 @@ type Row = {
   created_at: string;
   uploaded_by_name: string | null;
   remarks: string | null;
+  /** A SIP register's own account of the rows it left out, or filed under a client the book does not count. */
+  note?: string | null;
+  /** The source file is still stored (a completed import's is kept 14 days). */
+  has_file?: boolean;
 };
 
 function StatusBadge({ status }: { status: string }) {
@@ -55,6 +61,8 @@ function StatusBadge({ status }: { status: string }) {
  * time. A completed import purges its own file, so there is nothing to re-read.
  */
 function canReimport(r: Row): boolean {
+  // A completed SIP register can be re-applied while its file is kept: that is how stored SIPs pick up the registrar's status.
+  if (r.status === "completed" && r.kind === "monthly_sip_book" && r.has_file) return true;
   if (r.status === "completed" || r.status === "uploaded" || r.status === "parsing") return false;
   return (
     (r.rows_skipped ?? 0) > 0 ||
@@ -63,6 +71,14 @@ function canReimport(r: Row): boolean {
     r.status === "rejected" ||
     r.status === "partial"
   );
+}
+
+/** Rows neither imported, skipped nor failed: a SIP register's STP / SWP and cancelled rows, left out on purpose. */
+function leftOutOf(r: Row): number {
+  // Only a SIP register counts its rows this way; a folio master counts FOLIOS
+  // as imported against ROWS in the file, so the gap there means nothing.
+  if (r.kind !== "monthly_sip_book" || (r.status !== "completed" && r.status !== "partial")) return 0;
+  return Math.max(0, (r.rows_total ?? 0) - (r.rows_imported ?? 0) - (r.rows_skipped ?? 0) - (r.rows_failed ?? 0));
 }
 
 function reimportHint(r: Row): string {
@@ -79,17 +95,83 @@ export function RtaImportsTable({ recent, trashed }: { recent: Row[]; trashed: R
   const [purgeIds, setPurgeIds] = useState<string[] | null>(null); // non-null = confirm open
   const [reimporting, setReimporting] = useState<string | null>(null);
   const [reimportMsg, setReimportMsg] = useState<string | null>(null);
+  const [tryOpen, setTryOpen] = useState(false);
 
-  async function reimport(id: string) {
+  /**
+   * A file no saved password opens: the person who made the request knows its
+   * password (a registrar lets one be set on every request, so they differ).
+   * Type it once for this file, and say whether to keep it for the next ones.
+   */
+  async function reimportWithPassword(id: string, canSave: boolean) {
+    const typed = await promptDialog({
+      title: "This file's ZIP password",
+      message: "The password you typed for this report when you requested it from the registrar. It is tried on this file only, unless you choose to keep it.",
+      label: "ZIP password",
+      secret: true,
+      confirmLabel: "Open the file",
+    });
+    if (!typed) return;
+    const save = canSave
+      ? await confirmDialog({
+          title: "Keep this password for the next files?",
+          message: "Files from the registrar that use the same password will then import on their own.",
+          confirmLabel: "Keep it",
+          cancelLabel: "Only this file",
+        })
+      : false;
+    await reimport(id, { password: typed, save });
+  }
+
+  /** "Why won't this open?" — what the archive is and whether any password passes its exact check. */
+  const [diag, setDiag] = useState<Record<string, string>>({});
+  const [diagBusy, setDiagBusy] = useState<string | null>(null);
+  async function diagnose(id: string) {
+    const typed = await promptDialog({
+      title: "Check this file against a password",
+      message: "Type the password you believe locks this file (or leave it blank to test only the saved ones). It is only tested here — never saved or shown. The result names which saved password opens the file.",
+      label: "Password",
+      secret: true,
+      confirmLabel: "Check the file",
+    });
+    if (typed === null) return;
+    setDiagBusy(id);
+    try {
+      const res = await fetch(`/api/rta-imports/${id}/diagnose`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ password: typed }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) { setDiag((d) => ({ ...d, [id]: j.error ?? "Could not check this file." })); return; }
+      const lines = [
+        `${j.file} — ${(j.sizeBytes / 1024).toFixed(0)} KB, ${j.startsWithPK ? "a ZIP" : "NOT a ZIP"}. Tested ${j.typedTried ? "your password + " : ""}${j.savedTried} saved password(s).`,
+        ...j.entries.map((e: { name: string; kind: string; method: string; matches: Array<{ who: string; form: string }> }) =>
+          `• ${e.name}: ${e.kind}, ${e.method}${e.matches.length ? ` — OPENED by ${e.matches.map((m) => `${m.who} (${m.form})`).join(", ")}` : e.kind.startsWith("AES") ? " — no tested password fits" : ""}`),
+        `Result: ${j.verdict}`,
+      ];
+      setDiag((d) => ({ ...d, [id]: lines.join("\n") }));
+    } finally {
+      setDiagBusy(null);
+    }
+  }
+
+  async function reimport(id: string, extra?: { password: string; save: boolean }) {
     setReimporting(id);
     setReimportMsg(null);
     try {
-      const res = await fetch(`/api/rta-imports/${id}/reimport`, { method: "POST" });
+      const res = await fetch(`/api/rta-imports/${id}/reimport`, {
+        method: "POST",
+        ...(extra ? { headers: { "content-type": "application/json" }, body: JSON.stringify(extra) } : {}),
+      });
       const j = await res.json().catch(() => ({}));
       if (!res.ok) { setReimportMsg(j.error ?? "Could not re-import this file"); return; }
       // The worker picks it up within a second or two; the in-flight poller
       // above then refreshes until it reaches a terminal state.
-      setReimportMsg("Re-import queued — this row will update shortly.");
+      setReimportMsg(
+        extra && j.alreadySaved
+          ? "Queued — but that password is already saved, so nothing new is being tried. If the file is refused again it was locked with a different password."
+          : "Re-import queued — this row will update shortly.",
+      );
       router.refresh();
     } finally {
       setReimporting(null);
@@ -160,6 +242,46 @@ export function RtaImportsTable({ recent, trashed }: { recent: Row[]; trashed: R
             <Trash2 className="size-3.5" /> Trash{trashed.length ? ` (${trashed.length})` : ""}
           </button>
         </div>
+
+        {tab === "recent" && recent.some((r) => r.status === "rejected") && (
+          <div className="text-xs text-amber-900 border border-amber-200 rounded-md px-3 py-2 bg-amber-50 space-y-1">
+            <div className="font-medium">
+              {recent.filter((r) => r.status === "rejected").length} file(s) could not be opened — no saved password fits.
+            </div>
+            <div>
+              A registrar lets a different ZIP password be set on every request, so a file can be refused while others from the same
+              registrar import. Save that password under{" "}
+              <Link href="/dashboard/settings/integrations" className="underline">Settings → Integrations → RTA Mailback</Link> and the
+              waiting files import on their own — or press the key button on a row to open just that file. Using the same password on
+              every request avoids this.
+            </div>
+            <div>
+              Not sure it is really a different password? Click the download icon on one of these rows and open that file on your computer
+              (7-Zip or WinZip) with the password you use. If it refuses there too, the file really was locked with another password — the
+              CRM cannot open what your own computer cannot. If it opens there, tell us which row: that would be a fault on our side.
+            </div>
+            <div>
+              If other files from the same registrar are importing, the saved password is right for those — these were requested with a
+              different one. Type that password once below: it opens every waiting file that uses it, and is kept for the next ones.
+            </div>
+            <button
+              type="button"
+              disabled={busy || !!reimporting}
+              onClick={() => {
+                const first = recent.find((r) => r.status === "rejected" && (r.source === "cams" || r.source === "kfintech"));
+                if (first) void reimportWithPassword(first.id, true);
+              }}
+              className="btn-secondary text-xs mt-1"
+            >
+              <KeyRound className="size-3.5" /> Enter the password for these files
+            </button>{" "}
+            <button type="button" onClick={() => setTryOpen(true)} className="btn-secondary text-xs mt-1">
+              <KeyRound className="size-3.5" /> Try a list of passwords on all of them
+            </button>
+          </div>
+        )}
+
+        <TryPasswordsDialog open={tryOpen} onClose={() => setTryOpen(false)} refused={recent.filter((r) => r.status === "rejected").length} />
 
         {reimportMsg && (
           <div className="text-2xs text-muted-foreground border rounded-md px-2.5 py-1.5 bg-secondary/40">
@@ -239,11 +361,22 @@ export function RtaImportsTable({ recent, trashed }: { recent: Row[]; trashed: R
                       <span className="text-emerald-700 font-medium">{r.rows_imported ?? 0}</span>
                       {(r.rows_skipped ?? 0) > 0 && <span className="text-amber-700"> · {r.rows_skipped} skip</span>}
                       {(r.rows_failed ?? 0) > 0 && <span className="text-rose-700"> · {r.rows_failed} fail</span>}
+                      {leftOutOf(r) > 0 && (
+                        <span className="text-muted-foreground" title="Not missing data: rows that are not SIPs (STP / SWP) or SIPs the registrar shows cancelled. Open the file for the breakdown.">
+                          {" "}· {leftOutOf(r)} left out
+                        </span>
+                      )}
                     </td>
                     <td className="py-2.5 pl-4">
                       <StatusBadge status={r.status} />
                       {r.remarks && (r.status === "failed" || r.status === "partial" || r.status === "rejected") && (
-                        <div className="text-2xs text-rose-600 mt-0.5 max-w-[20rem] truncate" title={r.remarks}>{r.remarks}</div>
+                        <div className="text-2xs text-rose-600 mt-0.5 max-w-[24rem] line-clamp-3 whitespace-normal" title={r.remarks}>{r.remarks}</div>
+                      )}
+                      {r.note && (r.status === "completed" || r.status === "partial") && (
+                        <div className="text-2xs text-muted-foreground mt-0.5 max-w-[24rem] line-clamp-3 whitespace-normal" title={r.note}>{r.note}</div>
+                      )}
+                      {diag[r.id] && (
+                        <pre className="mt-1 max-w-[34rem] whitespace-pre-wrap rounded-md border border-border bg-secondary/50 p-2 text-2xs text-foreground font-sans">{diag[r.id]}</pre>
                       )}
                     </td>
                     <td className="py-2.5 text-xs text-muted-foreground">{r.uploaded_by_name ?? "—"}</td>
@@ -261,6 +394,40 @@ export function RtaImportsTable({ recent, trashed }: { recent: Row[]; trashed: R
                               {reimporting === r.id
                                 ? <Loader2 className="size-3.5 animate-spin" />
                                 : <RefreshCw className="size-3.5" />}
+                            </button>
+                          )}
+                          {(r.status === "rejected" || ((r.status === "completed" || r.status === "partial") && r.has_file)) && (
+                            <>
+                            <button
+                              onClick={() => diagnose(r.id)}
+                              disabled={busy || diagBusy === r.id}
+                              className="btn-icon"
+                              title={r.status === "rejected" ? "Why won't this open? Test a password against the file" : "Which saved password opens this file?"}
+                              aria-label="Check this file against a password"
+                            >
+                              {diagBusy === r.id ? <Loader2 className="size-3.5 animate-spin" /> : <Stethoscope className="size-3.5" />}
+                            </button>
+                            </>
+                          )}
+                          {r.has_file && (
+                            <a
+                              href={`/api/rta-imports/${r.id}/file`}
+                              className="btn-icon"
+                              title={r.status === "completed" ? "Download the complete file exactly as received (kept for 14 days after a successful import)" : "Download the file exactly as received — to try it on your computer with your password"}
+                              aria-label="Download the stored file"
+                            >
+                              <Download className="size-3.5" />
+                            </a>
+                          )}
+                          {r.status === "rejected" && (
+                            <button
+                              onClick={() => reimportWithPassword(r.id, r.source === "cams" || r.source === "kfintech")}
+                              disabled={busy || reimporting === r.id}
+                              className="text-muted-foreground hover:text-brand-cyan p-1 disabled:opacity-50"
+                              title="Open this file with its own ZIP password"
+                              aria-label="Enter this file's ZIP password"
+                            >
+                              <KeyRound className="size-3.5" />
                             </button>
                           )}
                           <button onClick={() => bulk("trash", [r.id])} disabled={busy} className="text-muted-foreground hover:text-rose-600 p-1" title="Move to trash" aria-label="Move to trash">

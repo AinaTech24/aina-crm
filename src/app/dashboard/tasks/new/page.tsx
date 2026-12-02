@@ -14,7 +14,7 @@ import { PageHeaderCard } from "@/components/layout/PageHeaderCard";
  * queries keep working.
  */
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
@@ -35,11 +35,28 @@ import {
 } from "lucide-react";
 import { InvestorLookup } from "@/components/common/InvestorLookup";
 import { EMPTY_REQUEST, KYC_MODES, RequestPicker, emptyRow, num, type RequestValues } from "@/components/tasks/RequestPicker";
-import { REDEMPTION_ROUTE_CHECKLISTS, REQUEST_TYPE_BY_KEY, categoryOfType, type TaskCategory } from "@/lib/tasks/request-types";
+import { CATEGORY_LABEL, INSURANCE_TASKS_FLAG, REDEMPTION_ROUTE_CHECKLISTS, REQUEST_TYPE_BY_KEY, categoryOfType, type TaskCategory } from "@/lib/tasks/request-types";
 import { notify } from "@/components/ui/Toast";
 import { RmSelector } from "@/components/common/RmSelector";
 import { SelectField } from "@/components/ui/SelectField";
 import { DateField } from "@/components/ui/DateField";
+import { TaskFilePicker } from "@/components/tasks/TaskFilePicker";
+import { TASK_ATTACHMENTS_FLAG, uploadTaskFiles } from "@/lib/tasks/upload-attachments";
+import { RequestTable, emptyLine, lineNum, type FamilyMember, type LineValues } from "@/components/tasks/RequestTable";
+import {
+  TASK_REQUEST_TABLE_FLAG,
+  channelOfLines,
+  checklistForLines,
+  lineColumns,
+  lineProblem,
+  taskTypeForLines,
+  titleForLines,
+  totalOfLines,
+  type RequestLine,
+} from "@/lib/tasks/request-lines";
+import { reminderInstant } from "@/lib/tasks/due";
+import { TeamMultiSelect } from "@/components/common/TeamMultiSelect";
+import { MAX_COLLABORATORS } from "@/lib/tasks/collaborators";
 
 type TaskTemplate = {
   id: string;
@@ -72,6 +89,7 @@ export default function NewTaskPage() {
     entryDate: todayLocal(), // today; the person may change it
     dueDate: defaultDueDate(3),
     assigneeId: "",
+    collaboratorIds: [] as string[],
     remarks: "",
     requiresApproval: false,
     reminder: "none", // none | at_due | 1h | 3h | 1d | 2d | 1w  (relative to due)
@@ -98,19 +116,70 @@ export default function NewTaskPage() {
   const [autoChecklistKey, setAutoChecklistKey] = useState<string | null>(null);
   /** The firm's `redemptionOnlineOffline` flag: a redemption asks Online / Offline. */
   const [redemptionRoute, setRedemptionRoute] = useState(false);
+  /** The firm's `insuranceTasks` flag: the Insurance category. */
+  const [insuranceTasks, setInsuranceTasks] = useState(false);
+  /** The firm's `taskRequestTable` flag: requests are rows in a table (any mix, any family member). */
+  const [tableOn, setTableOn] = useState(false);
+  /** The firm's `taskAttachmentsMulti` flag: attach files while creating. */
+  const [filesOn, setFilesOn] = useState(false);
+  const [files, setFiles] = useState<File[]>([]);
+  const [uploadNote, setUploadNote] = useState<string | null>(null);
+  /** Table mode: the type of task. General has no table; Financial,
+   *  Non-financial and Insurance each offer only their own requests. */
+  const [tableCat, setTableCat] = useState<TaskCategory>("general");
+  const reqMode = tableCat !== "general";
+  const [lines, setLines] = useState<LineValues[]>([]);
+  const [members, setMembers] = useState<FamilyMember[]>([]);
+  /** The title the table last suggested — replaced as rows change, never one the user typed. */
+  const lastAutoTitle = useRef("");
+  /** The signed-in user: the assignee when "Assign to" is left blank. */
+  const [myId, setMyId] = useState("");
+  const assignee = form.assigneeId || myId;
   useEffect(() => {
     (async () => {
       try {
         const r = await fetch("/api/me");
         if (!r.ok) return;
         const j = await r.json();
+        setMyId(j?.user?.id ?? "");
         setRedemptionRoute(j?.license?.featureFlags?.redemptionOnlineOffline === true);
+        setInsuranceTasks(j?.license?.featureFlags?.[INSURANCE_TASKS_FLAG] === true);
+        const table = j?.license?.featureFlags?.[TASK_REQUEST_TABLE_FLAG] === true;
+        setTableOn(table);
+        setFilesOn(j?.license?.featureFlags?.[TASK_ATTACHMENTS_FLAG] === true);
       } catch {
         /* the flag is optional — the ordinary form still works */
       }
     })();
   }, []);
   const routeOn = redemptionRoute && requestKey === "redemption";
+
+  // Opened from a client's page ("Add task" in its More menu): that client is
+  // already picked, and saving returns there. Their name comes from the
+  // family-members route, which applies the viewer's own access.
+  const [backToClient, setBackToClient] = useState("");
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    const id = q.get("investorId") ?? "";
+    if (!/^[0-9a-f-]{36}$/i.test(id)) return;
+    if (q.get("from") === "client") setBackToClient(id);
+    let gone = false;
+    (async () => {
+      try {
+        const r = await fetch(`/api/investors/${id}/family-members`);
+        if (!r.ok || gone) return;
+        const j = await r.json();
+        const me = Array.isArray(j.members) ? j.members.find((m: { isSelf?: boolean }) => m.isSelf) : null;
+        if (me?.name && !gone) pickClient(id, me.name);
+      } catch {
+        /* the picker still works by hand */
+      }
+    })();
+    return () => {
+      gone = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // ── Task templates ──
   const [templates, setTemplates] = useState<TaskTemplate[]>([]);
@@ -152,7 +221,11 @@ export default function NewTaskPage() {
     // A template whose type is a financial / non-financial request opens that
     // request in the picker (an old bare "financial" opens the category only).
     const tplCategory = categoryOfType(t.taskType);
-    if (t.taskType && tplCategory !== "general") {
+    if (tableOn && t.taskType && tplCategory !== "general") {
+      // Table mode: the template's type and request become the first row.
+      setTableCat(tplCategory);
+      setLines([emptyLine(form.relatedInvestorId, REQUEST_TYPE_BY_KEY[t.taskType] ? t.taskType : "")]);
+    } else if (t.taskType && tplCategory !== "general") {
       setCategory(tplCategory);
       setRequestKey(REQUEST_TYPE_BY_KEY[t.taskType] ? t.taskType : "");
     }
@@ -274,12 +347,122 @@ export default function NewTaskPage() {
   }
 
   function pickClient(id: string, name: string) {
+    if (tableOn) void loadMembers(id, name);
     setForm((s) => ({
       ...s,
       relatedInvestorId: id,
       relatedInvestorName: name,
       title: requestKey && titleIsAuto(s.title, requestKey, s.relatedInvestorName) ? autoTitle(requestKey, name) : s.title,
     }));
+  }
+
+  /** The client and their family, for the table's Member column. Rows for
+   *  someone no longer in the list move to the client. */
+  async function loadMembers(id: string, name: string) {
+    let list: FamilyMember[] = id ? [{ id, name, role: "", isSelf: true }] : [];
+    if (id) {
+      try {
+        const r = await fetch(`/api/investors/${id}/family-members`);
+        if (r.ok) {
+          const j = await r.json();
+          if (Array.isArray(j.members) && j.members.length) list = j.members;
+        }
+      } catch {
+        /* the client alone still works */
+      }
+    }
+    setMembers(list);
+    const ids = new Set(list.map((m) => m.id));
+    setLines((ls) => ls.map((l) => (ids.has(l.investorId) ? l : { ...l, investorId: id })));
+  }
+
+  function changeTableCat(c: TaskCategory) {
+    if (c === tableCat) return;
+    setTableCat(c);
+    const on = c !== "general";
+    // Rows of another type go: keep who each row is for, start the request again.
+    if (on) {
+      const kept = lines.filter((l) => !l.requestKey || REQUEST_TYPE_BY_KEY[l.requestKey]?.category === c);
+      setLines(kept.length ? kept : [emptyLine(lines[0]?.investorId || form.relatedInvestorId)]);
+    }
+    if (!on) {
+      if (autoChecklistKey) {
+        setChecklist([]);
+        setAutoChecklistKey(null);
+      }
+      if (!titleTouched && form.title === lastAutoTitle.current) set("title", "");
+    }
+  }
+
+  // Table mode starts with one empty row.
+  useEffect(() => {
+    if (tableOn && reqMode && lines.length === 0) setLines([emptyLine(form.relatedInvestorId)]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tableOn, reqMode]);
+
+  // Table mode: the suggested title and sub-tasks follow the rows — until the
+  // user types a title or edits the list themselves.
+  const lineSig = lines.map((l) => `${l.investorId}:${l.requestKey}:${l.mode}`).join("|");
+  useEffect(() => {
+    if (!tableOn || !reqMode) return;
+    const picked = lines.filter((l) => l.requestKey).map((l) => ({ investorId: l.investorId, requestKey: l.requestKey, mode: l.mode || undefined }));
+    const title = titleForLines(picked, form.relatedInvestorName);
+    setForm((s) => {
+      if (titleTouched || (s.title.trim() && s.title !== lastAutoTitle.current)) return s;
+      lastAutoTitle.current = title;
+      return { ...s, title };
+    });
+    if (checklist.length === 0 || autoChecklistKey) {
+      const items = checklistForLines(picked, { redemptionRoute });
+      setChecklist(items.map((text) => ({ id: crypto.randomUUID(), text, done: false })));
+      setAutoChecklistKey(items.length ? "table" : null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lineSig, form.relatedInvestorName, reqMode, tableOn, redemptionRoute]);
+
+  /** The table's rows as the API takes them, or an error to show. */
+  function tableLines(): { lines: RequestLine[] } | { error: string } {
+    if (!form.relatedInvestorId) return { error: "Pick the client these requests are for." };
+    const used = lines.filter((l) => l.requestKey || l.schemeName.trim() || l.amount.trim());
+    if (!used.length) return { error: "Add at least one request." };
+    const out: RequestLine[] = [];
+    for (const [i, l] of used.entries()) {
+      const cols = lineColumns(REQUEST_TYPE_BY_KEY[l.requestKey]);
+      const amount = lineNum(l.amount);
+      const units = lineNum(l.units);
+      if ((cols.has("amount") && l.amount.trim() && amount == null) || (cols.has("units") && !l.allUnits && l.units.trim() && units == null)) {
+        return { error: `Row ${i + 1}: enter amounts and units as numbers.` };
+      }
+      const who = l.investorId || form.relatedInvestorId;
+      const line: RequestLine = {
+        investorId: who,
+        investorName: members.find((m) => m.id === who)?.name ?? form.relatedInvestorName,
+        requestKey: l.requestKey,
+        ...(cols.has("scheme") && l.schemeName.trim()
+          ? {
+              schemeName: l.schemeName.trim(),
+              ...(l.schemeCode ? { schemeCode: l.schemeCode } : {}),
+              ...(l.amcName ? { amcName: l.amcName } : {}),
+              ...(l.assetCategory ? { assetCategory: l.assetCategory } : {}),
+            }
+          : {}),
+        ...(cols.has("fromScheme") && l.fromSchemeName.trim()
+          ? { fromSchemeName: l.fromSchemeName.trim(), ...(l.fromSchemeCode ? { fromSchemeCode: l.fromSchemeCode } : {}) }
+          : {}),
+        ...(cols.has("amount") && amount != null ? { amount } : {}),
+        ...(cols.has("units") && l.allUnits ? { allUnits: true } : {}),
+        ...(cols.has("units") && !l.allUnits && units != null ? { units } : {}),
+        ...(cols.has("folio") && l.folio.trim() ? { folio: l.folio.trim() } : {}),
+        ...(cols.has("sipDay") && l.sipDay ? { sipDay: l.sipDay } : {}),
+        ...(cols.has("frequency") && l.frequency ? { frequency: l.frequency } : {}),
+        ...(cols.has("mode") && l.mode ? { mode: l.mode } : {}),
+        ...(l.note.trim() ? { note: l.note.trim() } : {}),
+      };
+      const problem = lineProblem(line, i);
+      if (problem) return { error: problem };
+      out.push(line);
+    }
+    return { lines: out };
   }
 
   async function save() {
@@ -291,10 +474,15 @@ export default function NewTaskPage() {
       setErr("Enter a name for the custom task type.");
       return;
     }
+    const table = tableOn && reqMode ? tableLines() : null;
+    if (table && "error" in table) {
+      setErr(table.error);
+      return;
+    }
     const req = requestKey ? REQUEST_TYPE_BY_KEY[requestKey] : undefined;
     if (category !== "general") {
       if (!req) {
-        setErr(`Pick the ${category === "financial" ? "financial" : "non-financial"} request.`);
+        setErr(`Pick the ${CATEGORY_LABEL[category].toLowerCase()} request.`);
         return;
       }
       if (!form.relatedInvestorId) {
@@ -351,14 +539,15 @@ export default function NewTaskPage() {
         entryDate: form.entryDate || undefined,
         dueAt: form.dueDate ? new Date(form.dueDate).toISOString() : undefined,
         assigneeId: form.assigneeId || undefined,
+        // The assignee is already on the task, however they got into this list.
+        collaboratorIds: form.collaboratorIds.filter((id) => id !== assignee),
         remarks: form.remarks || undefined,
         requiresApproval: form.requiresApproval || undefined,
       };
       // Reminder — computed relative to the due date.
       if (form.reminder !== "none" && form.dueDate) {
         const offsetMin: Record<string, number> = { at_due: 0, "1h": 60, "3h": 180, "1d": 1440, "2d": 2880, "1w": 10080 };
-        const base = new Date(form.dueDate).getTime();
-        payload.remindAt = new Date(base - (offsetMin[form.reminder] ?? 0) * 60000).toISOString();
+        payload.remindAt = reminderInstant(form.dueDate, offsetMin[form.reminder] ?? 0).toISOString();
       }
       const cleanChecklist = checklist
         .map((c) => ({
@@ -407,6 +596,15 @@ export default function NewTaskPage() {
             : {}),
         };
       }
+      // The request table: the task's type, total and mode come from its rows.
+      if (table && "lines" in table) {
+        payload.type = taskTypeForLines(table.lines);
+        const total = totalOfLines(table.lines);
+        if (total != null) payload.boValue = total;
+        const channel = channelOfLines(table.lines);
+        if (channel) payload.boChannel = channel;
+        payload.request = { lines: table.lines };
+      }
       if (form.relatedInvestorId) payload.relatedInvestorId = form.relatedInvestorId;
       if (form.relatedLeadId) payload.relatedLeadId = form.relatedLeadId;
       if (form.relatedMeetingId) payload.relatedMeetingId = form.relatedMeetingId;
@@ -422,12 +620,27 @@ export default function NewTaskPage() {
         return;
       }
       // Say what happened to the Business entry a financial request books.
-      if (j.businessEntryId) {
+      if (Array.isArray(j.businessEntryIds) && j.businessEntryIds.length > 1) {
+        notify.success(`Booked ${j.businessEntryIds.length} Business entries as drafts (one per client) — confirmed when the task is completed.`, "Task created");
+      } else if (j.businessEntryId) {
         notify.success("Booked in Business entries as a draft — it is confirmed when the task is completed.", "Task created");
       } else if (j.businessNotBooked === "not_allowed") {
         notify.warning("Task created, but your role cannot book Business entries — ask Operations to add it.", "Not booked");
       }
-      router.push(`/dashboard/tasks`);
+      // The files picked on the form go up now that the task exists.
+      if (filesOn && files.length && typeof j.id === "string") {
+        setUploadNote(`Uploading ${files.length} ${files.length === 1 ? "file" : "files"}…`);
+        const up = await uploadTaskFiles(j.id, files);
+        if (up.failed.length) {
+          notify.warning(
+            `${up.uploaded.length} of ${files.length} files attached. Not attached: ${up.failed.map((f) => `${f.file.name} (${f.error})`).join(", ")} — add them from the task's Attachments.`,
+            "Task created",
+          );
+        } else {
+          notify.success(`${up.uploaded.length} ${up.uploaded.length === 1 ? "file" : "files"} attached.`, "Task created");
+        }
+      }
+      router.push(backToClient ? `/dashboard/investors/${backToClient}` : `/dashboard/tasks`);
     } finally {
       setBusy(false);
     }
@@ -435,7 +648,7 @@ export default function NewTaskPage() {
 
   const advancedTouched =
     !!form.description.trim() ||
-    (category === "general" && form.type !== "follow_up") ||
+    (category === "general" && !reqMode && form.type !== "follow_up") ||
     form.reminder !== "none" ||
     form.requiresApproval ||
     !!form.recurrence ||
@@ -459,7 +672,7 @@ export default function NewTaskPage() {
 
   return (
     <div
-      className="space-y-4 max-w-3xl mx-auto"
+      className={`space-y-4 mx-auto ${tableOn && reqMode ? "max-w-6xl" : "max-w-3xl"}`}
       onKeyDown={(e) => {
         // Ctrl/Cmd+Enter saves from anywhere in the form.
         if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && !busy && form.title.trim()) {
@@ -469,10 +682,10 @@ export default function NewTaskPage() {
       }}
     >
       <Link
-        href="/dashboard/tasks"
+        href={backToClient ? `/dashboard/investors/${backToClient}` : "/dashboard/tasks"}
         className="text-sm text-muted-foreground hover:underline hover:text-foreground flex items-center gap-1"
       >
-        <ChevronLeft className="size-4" /> Back to tasks
+        <ChevronLeft className="size-4" /> {backToClient ? "Back to client" : "Back to tasks"}
       </Link>
 
       <PageHeaderCard title={<><ListChecks className="size-6 text-muted-foreground" /> New task</>} />
@@ -535,7 +748,7 @@ export default function NewTaskPage() {
         <div className="block">
           <div className="text-xs font-medium mb-1">
             For client{" "}
-            {category === "general" ? (
+            {category === "general" && !(tableOn && reqMode) ? (
               <span className="ml-1 text-2xs text-muted-foreground font-normal">· optional</span>
             ) : (
               <span className="text-rose-600">*</span>
@@ -565,6 +778,42 @@ export default function NewTaskPage() {
           />
         </label>
 
+        {tableOn ? (
+          <div className="space-y-3">
+            <div>
+              <div className="mb-1 text-xs font-medium">Type of task</div>
+              <div className="inline-flex gap-0.5 rounded-lg border border-border bg-card p-0.5" role="radiogroup" aria-label="Type of task">
+                {(
+                  [
+                    ["general", "General"],
+                    ["financial", "Financial"],
+                    ["non_financial", "Non-financial"],
+                    ...(insuranceTasks ? ([["insurance", "Insurance"]] as const) : []),
+                  ] as const
+                ).map(([c, label]) => (
+                  <button
+                    key={c}
+                    type="button"
+                    role="radio"
+                    aria-checked={tableCat === c}
+                    onClick={() => changeTableCat(c)}
+                    className={`rounded-md px-3 py-1 text-xs font-medium transition ${tableCat === c ? "bg-primary text-primary-foreground" : "hover:bg-secondary"}`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            {tableCat !== "general" && (
+              <RequestTable
+                lines={lines}
+                members={members.length ? members : form.relatedInvestorId ? [{ id: form.relatedInvestorId, name: form.relatedInvestorName, role: "", isSelf: true }] : []}
+                category={tableCat}
+                onChange={setLines}
+              />
+            )}
+          </div>
+        ) : (
         <RequestPicker
           category={category}
           requestKey={requestKey}
@@ -574,7 +823,9 @@ export default function NewTaskPage() {
           onKycMode={changeKycMode}
           onValues={setRequestValues}
           routeBelow={redemptionRoute}
+          insurance={insuranceTasks}
         />
+        )}
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div className="block">
@@ -624,6 +875,20 @@ export default function NewTaskPage() {
               placeholder="Me"
             />
           </label>
+
+          {/* Not a <label>: the picker holds several controls. */}
+          <div className="block">
+            <div className="text-xs font-medium mb-1">
+              Collaborators <span className="ml-1 text-2xs text-muted-foreground font-normal">· optional, work on it too</span>
+            </div>
+            <TeamMultiSelect
+              value={form.collaboratorIds.filter((id) => id !== assignee)}
+              onChange={(ids) => setForm((s) => ({ ...s, collaboratorIds: ids }))}
+              exclude={[assignee]}
+              max={MAX_COLLABORATORS}
+              placeholder="+ Add a collaborator"
+            />
+          </div>
         </div>
 
         {routeOn && (
@@ -668,6 +933,8 @@ export default function NewTaskPage() {
             ))}
           </div>
         </div>
+
+        {filesOn && <TaskFilePicker files={files} onChange={setFiles} disabled={busy} />}
       </div>
 
       {/* ── Everything else, behind one disclosure. ── */}
@@ -702,7 +969,7 @@ export default function NewTaskPage() {
 
             {/* General tasks only — financial and non-financial requests are
                 chosen at the top of the form, where they bring their own fields. */}
-            {category === "general" && (
+            {category === "general" && !reqMode && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <label className="block">
                 <div className="text-xs font-medium mb-1">Kind of general task</div>
@@ -739,12 +1006,12 @@ export default function NewTaskPage() {
                   disabled={!form.dueDate}
                 >
                   <option value="none">None</option>
-                  <option value="at_due">At due time</option>
-                  <option value="1h">1 hour before</option>
-                  <option value="3h">3 hours before</option>
-                  <option value="1d">1 day before</option>
-                  <option value="2d">2 days before</option>
-                  <option value="1w">1 week before</option>
+                  <option value="at_due">On the due date, 10:00 am</option>
+                  <option value="1h">1 hour before (9:00 am)</option>
+                  <option value="3h">3 hours before (7:00 am)</option>
+                  <option value="1d">1 day before, 10:00 am</option>
+                  <option value="2d">2 days before, 10:00 am</option>
+                  <option value="1w">1 week before, 10:00 am</option>
                 </SelectField>
               </label>
               <label className="flex items-start gap-2 sm:pt-6 cursor-pointer">
@@ -811,7 +1078,7 @@ export default function NewTaskPage() {
                 pickedId={form.relatedLeadId}
                 pickedLabel={form.relatedLeadName}
                 searchFn={async (q) => {
-                  const r = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
+                  const r = await fetch(`/api/search?q=${encodeURIComponent(q)}&modules=leads&limit=20`);
                   const j = await r.json();
                   return (j.leads ?? []).map((l: any) => ({
                     id: l.id,
@@ -922,7 +1189,7 @@ export default function NewTaskPage() {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-2xs text-muted-foreground hidden sm:inline">Ctrl + Enter to save</span>
         <div className="flex gap-2 ml-auto">
-          <Link href="/dashboard/tasks" className="btn-secondary">
+          <Link href={backToClient ? `/dashboard/investors/${backToClient}` : "/dashboard/tasks"} className="btn-secondary">
             Cancel
           </Link>
           <button
@@ -932,7 +1199,7 @@ export default function NewTaskPage() {
             className="btn-primary"
           >
             {busy ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />}
-            {busy ? "Saving…" : "Create task"}
+            {busy ? uploadNote ?? "Saving…" : "Create task"}
           </button>
         </div>
       </div>

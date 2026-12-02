@@ -25,6 +25,7 @@ import { resolveSchemeIdentity } from "./resolve-scheme";
 import { ownersOfFolios, releaseFormerOwners } from "./former-owners";
 import { fillCityStateFromPincode } from "@/lib/pincode/fill";
 import { followMerges, resolveNoPanClients, resolvePanClients, type ClientHint } from "./client-match";
+import { autoFamiliesAllowed } from "@/lib/families/auto";
 
 /**
  * Build a Postgres array literal that binds a JS array as ONE array value.
@@ -159,7 +160,15 @@ export async function importRtaFolios(
       continue;
     }
     if (noPan) noPanKeys.add(key);
-    if (!clientByKey.has(key)) clientByKey.set(key, { inv: r.investor, isMinor, nominees: r.nominees, bank: r.bank });
+    if (!clientByKey.has(key)) clientByKey.set(key, { inv: { ...r.investor }, isMinor, nominees: r.nominees, bank: r.bank });
+    else {
+      // A client's folios are separate records and the FIRST one decided the KYC status, so a client
+      // whose first folio row carried no flag (another AMC, a blank cell) was imported "pending" although
+      // a later folio said KYC OK. KYC is the client's: verified if ANY of their records says so.
+      const have = clientByKey.get(key)!.inv;
+      if (r.investor.kycVerified && !have.kycVerified) have.kycVerified = true;
+      if (!have.ckycNumber && r.investor.ckycNumber) have.ckycNumber = r.investor.ckycNumber;
+    }
     if (isMinor && guardianPan) {
       minorGuardianPan.set(key, guardianPan);
       if (r.investor.guardianName && !guardianNames.get(guardianPan)) guardianNames.set(guardianPan, r.investor.guardianName);
@@ -603,11 +612,16 @@ export async function importRtaFolios(
      )
   ) || COALESCE(excluded.schemes, '[]'::jsonb)`;
 
+  const keepRealAmcName = sql`CASE WHEN excluded.amc_name = excluded.amc_code
+                                    THEN COALESCE(NULLIF(trim(${foliosTable.amcName}), ''), excluded.amc_name)
+                                    ELSE excluded.amc_name END`;
   const folioSet =
     kind !== "master"
       ? {
           investorId: sql`excluded.investor_id`,
-          amcName: sql`excluded.amc_name`,
+          // A file with no scheme names (CAMS R9C) sends the AMC CODE as the name;
+          // never let that placeholder overwrite a real fund-house name.
+          amcName: keepRealAmcName,
           rta: sql`excluded.rta`,
           schemes: mergedSchemes,
           // Re-total from the MERGED array — `excluded.aum` only covers the legs
@@ -622,7 +636,9 @@ export async function importRtaFolios(
         }
       : {
           investorId: sql`excluded.investor_id`,
-          amcName: sql`excluded.amc_name`,
+          // A file with no scheme names (CAMS R9C) sends the AMC CODE as the name;
+          // never let that placeholder overwrite a real fund-house name.
+          amcName: keepRealAmcName,
           rta: sql`excluded.rta`,
           schemes: sql`case when jsonb_array_length(coalesce(${foliosTable.schemes}, '[]'::jsonb)) = 0 then excluded.schemes else ${foliosTable.schemes} end`,
           updatedAt: sql`now()`,
@@ -747,6 +763,12 @@ export async function importRtaFolios(
         WHERE m.id = v.mid AND m.tenant_id = ${tenantId}::uuid
       `);
     }
+
+    // A firm that keeps its families by hand switches this off (Aina Admin →
+    // "Do not create families automatically", lib/families/auto.ts): the minors
+    // are still linked to their guardian above, but no family is created and
+    // nobody is placed into one. Nothing else in this import touches families.
+    if (!(await autoFamiliesAllowed(tenantId))) return summary;
 
     // (b) One household family per guardian — reuse the guardian's existing
     //     family, or a family they already head (a prior import), else create one.

@@ -32,7 +32,8 @@ export function AiBriefSheet({ id, visible, onClose, phone }: { id: string; visi
         {gen.isPending ? (
           <View style={styles.center}><ActivityIndicator color={palette.brand} /><Text variant="caption" tone="muted" style={{ marginTop: spacing.sm }}>Synthesising the brief…</Text></View>
         ) : gen.isError ? (
-          <View style={styles.center}><Text tone="muted">Couldn't generate the brief.</Text><Button label="Retry" variant="secondary" onPress={() => gen.mutate()} style={{ marginTop: spacing.md }} /></View>
+          // The server says why (e.g. the firm switched AI off — retrying won't help).
+          <View style={styles.center}><Text tone="muted" style={{ textAlign: "center" }}>{(gen.error as any)?.message || "Couldn't generate the brief."}</Text></View>
         ) : brief ? (
           <View>
             <Block title="Summary"><Text variant="body">{brief.summary}</Text></Block>
@@ -42,7 +43,7 @@ export function AiBriefSheet({ id, visible, onClose, phone }: { id: string; visi
             {brief.suggestedOpener ? (
               <Block title="Suggested opener">
                 <View style={styles.opener}><Text variant="caption">{brief.suggestedOpener}</Text></View>
-                {phone ? <Button label="Send on WhatsApp" icon={<Feather name="message-circle" size={15} color="#fff" />} onPress={() => openWhatsApp({ phone, text: brief.suggestedOpener, subjectType: "investor", subjectId: id, purpose: "AI opener" })} full style={{ marginTop: spacing.sm }} /> : null}
+                {phone ? <Button label="Send on WhatsApp" icon={<Feather name="message-circle" size={15} color={palette.white} />} onPress={() => openWhatsApp({ phone, text: brief.suggestedOpener, subjectType: "investor", subjectId: id, purpose: "AI opener" })} full style={{ marginTop: spacing.sm }} /> : null}
               </Block>
             ) : null}
           </View>

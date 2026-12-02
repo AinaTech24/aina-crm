@@ -118,6 +118,7 @@ export const NAV_ACCESS_GROUPS: NavAccessGroup[] = [
       { key: "/dashboard/sops", label: "Operations Manual" },
       { key: "/dashboard/audit-log", label: "Audit Log", module: "audit_log" },
       { key: "/dashboard/privacy-requests", label: "Privacy Requests" },
+      { key: "/dashboard/data-breaches", label: "Data Breaches" },
       { key: "/dashboard/legal-registrations", label: "Legal Registrations" },
       { key: "/dashboard/sub-distributors", label: "Sub-Distributors" },
     ],
@@ -128,6 +129,10 @@ export const NAV_ACCESS_GROUPS: NavAccessGroup[] = [
       { key: "/dashboard/employees", label: "Team Members", module: "employees" },
       { key: "/dashboard/attendance", label: "Attendance" },
       { key: "/dashboard/leave-applications", label: "Leave" },
+      // Payroll and My pay are NOT grants: Payroll is gated by payroll.manage /
+      // payroll.view (owner only by default) and My pay shows only the viewer's
+      // own payslips. As catalog items they were hidden from every firm and
+      // team member whose sidebar list was saved before payroll existed.
       { key: "/dashboard/announcements", label: "Announcements" },
     ],
   },

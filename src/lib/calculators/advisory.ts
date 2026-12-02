@@ -3,7 +3,17 @@
  * reusing the verified goal-planning helpers. No UI, no data fetching.
  */
 
-import { fvSip, fvLumpsum, inflatedTarget, requiredSip } from "@/lib/goal-planning/calc";
+import { fvSip, fvLumpsum, inflatedTarget, requiredLumpsumToday, requiredSip } from "@/lib/goal-planning/calc";
+
+/**
+ * The one-time lumpsum TODAY shown beside a "SIP needed" figure: the present
+ * value of the same target at the same (nominal r/12) rate over the same
+ * months, less what is already saved — requiredSip nets `existing` grown at the
+ * same rate, so the PV of its shortfall is PV(target) − existing. Floor 0.
+ */
+export function lumpsumNetOfSavings(target: number, existing: number, returnPct: number, months: number): number {
+  return Math.max(0, requiredLumpsumToday(target, returnPct, Math.max(0, months)) - Math.max(0, existing));
+}
 
 /** Future value of an annual annuity-due (contribution at the start of each year). */
 function fvAnnualDue(amount: number, ratePct: number, years: number): number {
@@ -37,7 +47,8 @@ export function prepayVsInvest(p: {
     m++;
   }
   const loanClosedMonth = Math.min(m, H);
-  let prepayCorpus = 0;
+  // The closing month overpays (bal < 0): that change is invested, not lost.
+  let prepayCorpus = Math.max(0, -bal);
   for (let k = 0; k < H - loanClosedMonth; k++) prepayCorpus = prepayCorpus * (1 + inv) + (emi + p.surplusMonthly);
 
   // INVEST: pay EMI normally (loan closes at H), invest the surplus every month.
@@ -45,11 +56,14 @@ export function prepayVsInvest(p: {
   for (let k = 0; k < H; k++) investCorpus = investCorpus * (1 + inv) + p.surplusMonthly;
 
   const normalInterest = emi * H - p.outstanding;
+  const diff = prepayCorpus - investCorpus;
+  // Level within ₹1 or 0.05% (e.g. loan rate = return, or no surplus) is a tie, not a win.
+  const tie = Math.abs(diff) < Math.max(1, 0.0005 * Math.max(prepayCorpus, investCorpus));
   return {
     emi,
     prepayCorpus,
     investCorpus,
-    winner: prepayCorpus >= investCorpus ? ("prepay" as const) : ("invest" as const),
+    winner: tie ? ("tie" as const) : diff > 0 ? ("prepay" as const) : ("invest" as const),
     interestSaved: Math.max(0, normalInterest - prepayInterest),
     monthsSaved: Math.max(0, H - loanClosedMonth),
     gap: Math.abs(prepayCorpus - investCorpus),
@@ -70,13 +84,27 @@ export function btid(p: {
   const btidCorpus = fvAnnualDue(investable, p.mfReturnPct, p.years);
   const tradCorpus = fvAnnualDue(p.annualBudget, p.tradReturnPct, p.years);
   const tradCover = p.annualBudget * (p.tradCoverMultiple ?? 10);
+  // Equity LTCG on redemption: 12.5% above the ₹1.25 L exemption (from 23 Jul 2024).
+  const ltcg = (corpus: number, paidIn: number) => 0.125 * Math.max(0, corpus - paidIn - 125000);
+  const btidTax = ltcg(btidCorpus, investable * p.years);
+  // ULIP maturity is tax-free only while the annual premium is ≤ ₹2.5 L; above
+  // that its gains are taxed as equity LTCG too.
+  const ulipTaxFree = p.annualBudget <= 250000;
+  const tradTax = ulipTaxFree ? 0 : ltcg(tradCorpus, p.annualBudget * p.years);
+  const btidPostTax = btidCorpus - btidTax;
+  const tradPostTax = tradCorpus - tradTax;
   return {
     investable,
     btidCorpus,
     tradCorpus,
+    btidTax,
+    tradTax,
+    btidPostTax,
+    tradPostTax,
+    ulipTaxFree,
     btidCover: p.termCover,
     tradCover,
-    wealthGap: btidCorpus - tradCorpus,
+    wealthGap: btidPostTax - tradPostTax,
     coverGap: p.termCover - tradCover,
   };
 }
@@ -96,9 +124,12 @@ export function npsVsMf(p: {
   const npsLumpsum = npsCorpus * 0.6; // 60% tax-free at 60
   const npsAnnuityCorpus = npsCorpus * 0.4; // 40% mandatory annuity
   const npsMonthlyPension = (npsAnnuityCorpus * (p.annuityRatePct / 100)) / 12;
-  // Extra 80CCD(1B) benefit, capped at ₹50k/yr.
-  const annualNpsTaxSaved = Math.min(p.monthly * 12, 50000) * (p.taxSlabPct / 100);
-  return { npsCorpus, mfCorpus, npsLumpsum, npsAnnuityCorpus, npsMonthlyPension, annualNpsTaxSaved };
+  // Slab + 4% cess. The annuity pension is taxed as income.
+  const effSlab = (p.taxSlabPct / 100) * 1.04;
+  const npsMonthlyPensionPostTax = npsMonthlyPension * Math.max(0, 1 - effSlab);
+  // Extra 80CCD(1B) benefit, capped at ₹50k/yr — OLD regime only.
+  const annualNpsTaxSaved = Math.min(p.monthly * 12, 50000) * effSlab;
+  return { npsCorpus, mfCorpus, npsLumpsum, npsAnnuityCorpus, npsMonthlyPension, npsMonthlyPensionPostTax, annualNpsTaxSaved };
 }
 
 /* ── B4. Passive Income / Financial-Freedom Builder ── */
@@ -125,7 +156,8 @@ export function passiveIncome(p: {
   }
   const months = Math.round(p.yearsToFreedom * 12);
   const sip = months > 0 ? requiredSip(corpusNeeded, p.existingCorpus, p.buildReturnPct, months) : 0;
-  return { futureMonthly, corpusNeeded, requiredSip: Math.max(0, sip) };
+  const lumpsumToday = lumpsumNetOfSavings(corpusNeeded, p.existingCorpus, p.buildReturnPct, months);
+  return { futureMonthly, corpusNeeded, requiredSip: Math.max(0, sip), lumpsumToday };
 }
 
 /* ── B5. Dream Wedding Planner (and any inflated lump goal) ── */
@@ -139,7 +171,8 @@ export function inflatedGoalSip(p: {
   const futureCost = inflatedTarget(p.costToday, p.inflationPct, p.years);
   const months = Math.round(p.years * 12);
   const sip = months > 0 ? requiredSip(futureCost, p.existingSavings, p.returnPct, months) : 0;
-  return { futureCost, requiredSip: Math.max(0, sip), months };
+  const lumpsumToday = lumpsumNetOfSavings(futureCost, p.existingSavings, p.returnPct, months);
+  return { futureCost, requiredSip: Math.max(0, sip), lumpsumToday, months };
 }
 
 /* ── B6. Dream Car — Invest First vs Auto-loan ── */
@@ -156,6 +189,7 @@ export function dreamCar(p: {
   const months = Math.round(p.yearsToBuy * 12);
   const sipToBuyCash = months > 0 ? requiredSip(futurePrice, 0, p.investReturnPct, months) : 0;
   const investedCash = Math.max(0, sipToBuyCash) * months;
+  const lumpsumToBuyCash = lumpsumNetOfSavings(futurePrice, 0, p.investReturnPct, months);
   const down = (p.carPriceToday * p.downPaymentPct) / 100;
   const loan = Math.max(0, p.carPriceToday - down);
   const r = p.loanRatePct / 100 / 12;
@@ -163,7 +197,7 @@ export function dreamCar(p: {
   const emi = n === 0 ? 0 : r === 0 ? loan / n : (loan * r) / (1 - Math.pow(1 + r, -n));
   const loanTotal = down + emi * n;
   const loanInterest = emi * n - loan;
-  return { futurePrice, sipToBuyCash: Math.max(0, sipToBuyCash), investedCash, emi, loanTotal, loanInterest, down };
+  return { futurePrice, sipToBuyCash: Math.max(0, sipToBuyCash), lumpsumToBuyCash, investedCash, emi, loanTotal, loanInterest, down };
 }
 
 /* ── C7. Emergency Fund Planner ── */
@@ -177,7 +211,8 @@ export function emergencyFund(p: {
   const target = p.monthlyExpense * p.monthsBuffer;
   const gap = Math.max(0, target - p.existing);
   const sip = p.buildMonths > 0 && gap > 0 ? requiredSip(target, p.existing, p.parkReturnPct, p.buildMonths) : 0;
-  return { target, gap, requiredSip: Math.max(0, sip) };
+  const lumpsumToday = lumpsumNetOfSavings(target, p.existing, p.parkReturnPct, p.buildMonths);
+  return { target, gap, requiredSip: Math.max(0, sip), lumpsumToday };
 }
 
 /* ── C8. Retirement Bucket Strategy ── */

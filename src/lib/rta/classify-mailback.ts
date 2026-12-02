@@ -36,6 +36,36 @@ export function sourceFromSender(fromAddress: string | undefined | null): RtaSou
   return null;
 }
 
+/**
+ * Resolve the RTA from a MANUALLY FORWARDED mail's quoted header block.
+ *
+ * A hand-forward (not an auto-forward rule) rewrites `From:` to the forwarder's own
+ * address, so sourceFromSender sees the firm's mailbox and reports no RTA. The original
+ * sender survives in the block Gmail / Zoho / Outlook insert:
+ *
+ *     ---------- Forwarded message ----------
+ *     From: CAMS Mailback Server <donotreply@camsonline.com>
+ *
+ * Taken from the vittmantra self-hosted copy (2026-11-19). This is NOT a trust decision:
+ * body text can be forged. It only lets a file be CLASSIFIED when the sender line cannot
+ * say; the mail is still routed to a firm by its forward address, and a link is still
+ * fetched only from an allow-listed registrar host (`mailback-download.ts`).
+ */
+export function sourceFromForwardedBody(body: string | undefined | null): RtaSource | null {
+  const b = body ?? "";
+  if (!b) return null;
+  // Only the leading part: enough for the quoted header block, without scanning a big
+  // HTML payload on every message. ANY address in it counts — in an HTML forward the
+  // address sits inside markup, so a `From:`-anchored pattern would miss the common case.
+  const head = b.slice(0, 4000);
+  const addrs = head.match(/[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}/gi) ?? [];
+  for (const a of addrs) {
+    const hit = sourceFromSender(a);
+    if (hit) return hit;
+  }
+  return null;
+}
+
 /** Resolve CAMS vs KFintech from the file name when the sender is ambiguous. */
 function sourceFromFileName(name: string): RtaSource | null {
   const n = name.toLowerCase();
@@ -43,7 +73,21 @@ function sourceFromFileName(name: string): RtaSource | null {
   // "…214436725R9.zip"), so match on a TRAILING boundary (separator or end) —
   // NOT a leading word boundary — mirroring the kind detector. `\br9\b` failed
   // exactly this case and quarantined real R9 masters as "unrecognised".
-  if (/r9(?=[._\-\s]|$)/.test(n) || /wbr/.test(n) || /r2(?=[._\-\s]|$)/.test(n) || /r10(?=[._\-\s]|$)/.test(n) || /cams/.test(n)) {
+  //
+  // r4 / r22 / r49 belong here too: a real WBR4 zip ("…BMB220633086R4.zip") has no "wbr"
+  // or "cams" in its name, so without them a mail whose sender line is not the registrar
+  // (a hand-forward) resolved to NO source and the file was quarantined as unrecognised.
+  // CAMS also ships "Systematic_Registration_Status_P_….xls" with no report code at all.
+  //
+  // A report code may carry ONE variant letter (R9C, R2C, R4A): the kind detector already accepts it (see V),
+  // but this read the registrar from the bare code only, so a name like "20112026150728_232184868R9C.csv" —
+  // a CAMS static master with balance — had a kind and no registrar, and a bulk upload could not place it.
+  if (
+    /r(?:9|2|22|4|49|10)[a-z]?(?=[._\-\s]|$)/.test(n) ||
+    /wbr/.test(n) ||
+    /cams/.test(n) ||
+    /systematic[_\- ]?registration|registration[_\- ]?status/.test(n)
+  ) {
     return "cams";
   }
   if (/mfsd|kfin|karvy/.test(n)) return "kfintech";
@@ -84,6 +128,7 @@ const REPORT_TITLES: Array<[RegExp, RtaFileKind, string]> = [
   [/brokerage\s+(statement|report)|commission\s+(statement|report)/i, "monthly_brokerage", "Brokerage statement"],
   [/sip\s+(rejection|bounce|dishonour)/i, "sip_rejection_report", "SIP rejection report"],
   [/sip\s+registrations?/i, "monthly_sip_book", "SIP registrations report"],
+  [/systematic\s*registration/i, "monthly_sip_book", "Systematic registration status"],
 ];
 
 /**
@@ -95,6 +140,10 @@ const REPORT_TITLES: Array<[RegExp, RtaFileKind, string]> = [
  * keyword patterns against a body would mis-file reports. In text mode we
  * therefore trust ONLY explicit registrar report codes.
  */
+/** File names (lower-cased) a SIP register goes by when it carries no report code. */
+const SIP_REGISTER_NAME =
+  /systematic[_\-\s]*(?:transaction[_\-\s]*)?regist|sip[_\-\s]*stp[_\-\s]*(?:procured|report|regist)|sip[_\-\s]*regist|sip[_\-\s]*(?:cease|cancel)/;
+
 function detectKind(haystack: string, codesOnly: boolean): { kind: RtaFileKind; label: string } | null {
   const n = haystack.toLowerCase();
 
@@ -157,8 +206,15 @@ function detectKind(haystack: string, codesOnly: boolean): { kind: RtaFileKind; 
   if (/brok|commission|\bcomm[_\- ]|brmth|\bbr[_\- ]/.test(n)) {
     return { kind: "monthly_brokerage", label: "Monthly brokerage statement" };
   }
-  if (/(sip.*(reject|bounce|return|fail|dishon))|(reject.*(sip|nach))|nach.*(reject|return|dishon)/.test(n)) {
+  if (/(sip.*(reject|rej\b|rej[_\-\s]|bounce|return|fail|dishon|unsuccess))|(reject.*(sip|nach))|(unsuccess.*sip)|((nach|ecs).*(reject|return|dishon|fail))/.test(n)) {
     return { kind: "sip_rejection_report", label: "SIP rejection report" };
+  }
+  // A SIP register named in WORDS, not by report code: "Systematic_Registration_Status_P_….xls" (the
+  // name CAMS ships it under), "Systematic Transaction Registration", "SIP_STP_Procured", "SIP Registration
+  // Report", "SIPSTP_Report", "SIP Cease Report". Each used to be quarantined as "unrecognised" (or,
+  // with "transaction" in the name, read as a transaction feed) so its SIPs never reached the book.
+  if (SIP_REGISTER_NAME.test(n) && !/mandate|umrn|nach/.test(n)) {
+    return { kind: "monthly_sip_book", label: "SIP register" };
   }
   if (/mandate|umrn|nach.*(status|regist)/.test(n)) {
     return { kind: "nach_mandate_status", label: "NACH mandate status" };
@@ -176,11 +232,30 @@ function detectKind(haystack: string, codesOnly: boolean): { kind: RtaFileKind; 
  * Classify by (filename, senderDomain). Returns null when unrecognised so the
  * caller can quarantine rather than mis-import.
  */
+/**
+ * Is this file name, taken ALONE, a SIP rejection / bounce report? For a file found inside a ZIP,
+ * where the registrar is already known and the name carries no CAMS / KFintech marker.
+ */
+export function isSipRejectionFileName(fileName: string): boolean {
+  return detectKind(fileName, false)?.kind === "sip_rejection_report";
+}
+
+/** Is this file name, taken ALONE, a SIP register (CAMS WBR49 / KFintech MFSD230 / 243 / 313, or a name in words)? */
+export function isSipRegisterFileName(fileName: string): boolean {
+  return detectKind(fileName, false)?.kind === "monthly_sip_book";
+}
+
 export function classifyMailback(
   fileName: string,
-  fromAddress: string | undefined | null
+  fromAddress: string | undefined | null,
+  /**
+   * The RTA when it is known by other means than the From: header — a hand-forward
+   * rewrites From:, so the poller reads it from the quoted "Forwarded message" block
+   * (`sourceFromForwardedBody`) and passes it here.
+   */
+  knownSource?: RtaSource | null
 ): MailbackClass | null {
-  const source = sourceFromSender(fromAddress) ?? sourceFromFileName(fileName);
+  const source = sourceFromSender(fromAddress) ?? knownSource ?? sourceFromFileName(fileName);
   if (!source) return null;
   const hit = detectKind(fileName, false);
   if (!hit) return null;
@@ -199,10 +274,12 @@ export function classifyMailback(
 export function classifyMailbackFromText(
   subject: string | undefined | null,
   body: string | undefined | null,
-  fromAddress: string | undefined | null
+  fromAddress: string | undefined | null,
+  knownSource?: RtaSource | null
 ): MailbackClass | null {
   const text = `${subject ?? ""}\n${body ?? ""}`;
-  const source = sourceFromSender(fromAddress) ?? sourceFromFileName(text);
+  const source =
+    sourceFromSender(fromAddress) ?? knownSource ?? sourceFromForwardedBody(body) ?? sourceFromFileName(text);
   if (!source) return null;
   const hit = detectKind(text, true); // codes only — prose is too ambiguous
   if (!hit) return null;

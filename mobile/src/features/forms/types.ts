@@ -5,6 +5,7 @@
  */
 
 import type { useRouter } from "expo-router";
+import type { ComponentType, ReactNode } from "react";
 
 export type FieldType =
   | "text"
@@ -12,6 +13,7 @@ export type FieldType =
   | "tel"
   | "number"
   | "date"
+  | "due" // a due / follow-up date with quick chips; value "YYYY-MM-DD" or "YYYY-MM-DDTHH:MM" (IST)
   | "select"
   | "multiselect"
   | "textarea"
@@ -31,8 +33,10 @@ export interface FieldSpec {
   key: string;
   label: string;
   type?: FieldType; // default "text"
-  /** For select — plain strings or { value, label } pairs (mirrors the web). */
-  options?: Array<string | Option>;
+  /** For select — plain strings or { value, label } pairs (mirrors the web);
+   *  or a function of the form (a repeater row inside a repeater), for a list
+   *  that depends on another field (e.g. tax status by client type). */
+  options?: Array<string | Option> | ((v: FormValues) => Array<string | Option>);
   required?: boolean;
   placeholder?: string;
   help?: string;
@@ -42,6 +46,18 @@ export interface FieldSpec {
   format?: (v: any, form: FormValues) => string;
   /** date: cap the max selectable date at today. */
   maxToday?: boolean;
+  /** date: earliest / latest selectable day, "YYYY-MM-DD" (max wins over maxToday). */
+  min?: string;
+  max?: string;
+  /** date: a meeting / due date whose TIME is this other field ("HH:MM") — the
+   *  quick chips (Today 5 pm, Tomorrow 10 am) set both. */
+  timeKey?: string;
+  /** due: the India time a bare day is sent at (shown as the time picker's start). */
+  defaultTime?: string;
+  /** due: day-only chips after the two quick times (e.g. "3 days"). */
+  extraChips?: Array<{ label: string; days: number; time?: string }>;
+  /** select: show a search box over the options (long lists, e.g. countries). */
+  searchable?: boolean;
   keyboard?: "default" | "email-address" | "phone-pad" | "numeric" | "decimal-pad";
   autoCapitalize?: "none" | "sentences" | "words" | "characters";
   /** onChange transform (e.g. uppercase PAN, digits-only Aadhaar). */
@@ -67,6 +83,13 @@ export interface FieldSpec {
   searchValue?: (row: any) => string; // default row.id
   searchSublabel?: (row: any) => string;
   searchExtraParams?: Record<string, string>;
+  /** Form key holding the picked record's NAME (e.g. "_investorName"), shown
+   *  instead of "Selected" when the id was preset from route params. A pick
+   *  writes the name there too — so it must be a key the body never sends. */
+  searchDisplayKey?: string;
+  /** Resolve the name for a preset id (e.g. GET /api/investors/:id). Used only
+   *  when no label is known yet; return null to fall back to "Selected". */
+  searchInitialLabel?: (id: string) => Promise<string | null>;
 
   // repeater (list of sub-objects, e.g. nominees / referrals)
   itemFields?: FieldSpec[];
@@ -79,6 +102,12 @@ export interface SectionSpec {
   fields: FieldSpec[];
   /** Hide the whole section unless this returns true (e.g. edit-only sections). */
   visibleIf?: (v: FormValues) => boolean;
+  /** On a long (folded) form: true always opens it at first; false keeps it
+   *  folded unless something in it is missing. Default: open only when first or
+   *  something is missing (../../components/form/sections.ts). */
+  defaultOpen?: boolean;
+  /** The one line a folded section shows (default "3 of 5 filled"). */
+  summary?: (v: FormValues) => string | null;
 }
 
 export interface StepSpec {
@@ -117,8 +146,27 @@ export interface FormSpec {
   afterCreate?: (json: any, v: FormValues, ctx: AfterCreateCtx) => Promise<void> | void;
   /** Derived fields recomputed on every change (e.g. nextReviewAt). */
   derive?: (v: FormValues) => Partial<FormValues> | null;
+  /**
+   * Side effect run after every form change (a useEffect) — for work `derive`
+   * can't do synchronously, e.g. an async lookup whose answer should show the
+   * moment it lands: call `rederive()` then (derive re-runs on the current form).
+   * May return a cleanup, run before the next change.
+   */
+  effect?: (v: FormValues, ctx: { setField: (key: string, value: any) => void; rederive: () => void }) => void | (() => void);
+  /**
+   * A 409 whose body the form can act on (e.g. `{ existing }` — a client in the
+   * Trash to restore). Return what to show in place of the error line, or null
+   * for the plain message.
+   */
+  on409?: (body: any, ctx: AfterCreateCtx & { form: FormValues; dismiss: () => void }) => ReactNode | null;
+  /** Fold the sections of a long form: "auto" (3+ titled sections and 12+
+   *  fields), "always" (2+ titled sections) or "never". Default "auto". */
+  collapse?: "auto" | "always" | "never";
   /** TanStack query keys to invalidate on success (for list freshness). */
   invalidate?: string[];
+  /** A live notice under the first section (e.g. the lead duplicate scan). It
+   *  only informs — it never blocks the submit or changes the body. */
+  notice?: ComponentType<{ form: FormValues; isEdit: boolean }>;
 
   // ── Edit mode (when the route has ?editId=<id>) ──
   /** Header title in edit mode (default "Edit"). */

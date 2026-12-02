@@ -14,6 +14,8 @@ import {
   Plus,
   X,
   Info,
+  Eye,
+  EyeOff,
 } from "lucide-react";
 import { useToast } from "@/components/ui/Toast";
 import { PasswordInput } from "@/components/ui/PasswordInput";
@@ -44,6 +46,9 @@ type Status = {
   /** Every saved password's LABEL for each registrar — never the plaintext. */
   camsPasswords: PwLabel[];
   kfintechPasswords: PwLabel[];
+  /** Removed passwords still tried, last, on files nothing else opens. */
+  camsRetired?: number;
+  kfintechRetired?: number;
   hasCamsPassword: boolean;
   hasKfintechPassword: boolean;
   verifiedAt: string | null;
@@ -156,7 +161,7 @@ export function RtaMailbackCard() {
       const r = await fetch("/api/integrations/rta-mailback", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ [key]: [{ label: label.trim() || undefined, password: password.trim() }] }),
+        body: JSON.stringify({ [key]: [{ label: label.trim() || undefined, password }] }),
       });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) {
@@ -172,9 +177,33 @@ export function RtaMailbackCard() {
     }
   }
 
+  /** Forget a registrar's retired passwords for good. */
+  async function forgetRetired(source: "cams" | "kfintech") {
+    if (!(await confirmDialog({ title: "Forget retired passwords?", message: "They are erased for good. A file only an old schedule made will then stay refused until you type its password again.", confirmLabel: "Forget", tone: "danger" }))) return;
+    setSaving(source);
+    try {
+      const r = await fetch("/api/integrations/rta-mailback", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ forgetRetired: source }),
+      });
+      if (!r.ok) {
+        const j = await r.json().catch(() => ({}));
+        toast.error(j.error || "Couldn't forget them.", "RTA mailback");
+        return;
+      }
+      toast.success("Retired passwords forgotten.", "Saved");
+      await load();
+    } catch {
+      toast.error("Network error — couldn't forget them.");
+    } finally {
+      setSaving(null);
+    }
+  }
+
   /** Remove one saved password by index (0-based, matching display order). */
   async function removePassword(source: "cams" | "kfintech", index: number) {
-    if (!(await confirmDialog({ title: "Remove this password?", message: "Files that only that subscription can open will start showing as “not ours”.", confirmLabel: "Remove", tone: "danger" }))) return;
+    if (!(await confirmDialog({ title: "Remove this password?", message: "It moves to “retired”: it is no longer in your list, but it is still tried — last — on a file nothing else opens, so an old schedule's files do not become refusals. You can forget retired passwords for good below the list.", confirmLabel: "Remove", tone: "danger" }))) return;
     setSaving(source);
     try {
       const key = source === "cams" ? "camsPasswordsRemoveIndex" : "kfintechPasswordsRemoveIndex";
@@ -188,7 +217,7 @@ export function RtaMailbackCard() {
         toast.error(j.error || "Couldn't remove.", "RTA mailback");
         return;
       }
-      toast.success("Password removed.", "Saved");
+      toast.success("Password retired — still tried on files nothing else opens.", "Saved");
       await load();
     } catch {
       toast.error("Network error — couldn't remove.");
@@ -347,7 +376,9 @@ export function RtaMailbackCard() {
             <span>
               Enter the ZIP password you set with each RTA when subscribing to their mailback — stored encrypted. If your
               firm runs <strong>more than one ARN</strong>, each mailback subscription can have its own password: add every
-              one below and we try them all on each incoming file, so nothing from your own ARNs gets missed.
+              one below and we try them all on each incoming file, so nothing from your own ARNs gets missed.{" "}
+              <strong>CAMS and KFintech let a password be typed on every report request</strong> — a file whose request used a
+              password saved here opens by itself, any other is refused. Typing the same password every time keeps this list short.
             </span>
           </p>
           <PasswordManager
@@ -357,6 +388,8 @@ export function RtaMailbackCard() {
             saving={saving === "cams"}
             onAdd={(label, password) => addPassword("cams", label, password)}
             onRemove={(i) => removePassword("cams", i)}
+            retired={status.camsRetired ?? 0}
+            onForgetRetired={() => forgetRetired("cams")}
           />
           <PasswordManager
             source="kfintech"
@@ -365,6 +398,8 @@ export function RtaMailbackCard() {
             saving={saving === "kfintech"}
             onAdd={(label, password) => addPassword("kfintech", label, password)}
             onRemove={(i) => removePassword("kfintech", i)}
+            retired={status.kfintechRetired ?? 0}
+            onForgetRetired={() => forgetRetired("kfintech")}
           />
         </div>
       )}
@@ -447,6 +482,8 @@ function PasswordManager({
   saving,
   onAdd,
   onRemove,
+  retired = 0,
+  onForgetRetired,
 }: {
   source: "cams" | "kfintech";
   title: string;
@@ -454,6 +491,9 @@ function PasswordManager({
   saving: boolean;
   onAdd: (label: string, password: string) => void;
   onRemove: (index: number) => void;
+  /** Removed passwords still tried, last, on files nothing else opens. */
+  retired?: number;
+  onForgetRetired?: () => void;
 }) {
   const uid = useId();
   const [adding, setAdding] = useState(false);
@@ -491,10 +531,11 @@ function PasswordManager({
               key={`${e.label}-${i}`}
               className="flex items-center justify-between gap-2 rounded-lg border border-border bg-secondary/40 px-3 py-1.5"
             >
-              <span className="text-xs flex items-center gap-1.5 min-w-0">
+              <span className="text-xs flex items-center gap-1.5 min-w-0 flex-wrap">
                 <KeyRound className="size-3 text-muted-foreground shrink-0" />
                 <span className="truncate">{e.label}</span>
                 <span className="chip text-2xs bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">saved</span>
+                <RevealedPassword source={source} index={i} />
               </span>
               <button
                 type="button"
@@ -512,6 +553,17 @@ function PasswordManager({
 
       {entries.length === 0 && !adding && (
         <p className="text-2xs text-muted-foreground">No password saved yet.</p>
+      )}
+
+      {retired > 0 && (
+        <p className="text-2xs text-muted-foreground">
+          {retired} retired password{retired === 1 ? "" : "s"} — removed from the list above but still tried, last, on a file nothing else opens.{" "}
+          {onForgetRetired && (
+            <button type="button" onClick={onForgetRetired} disabled={saving} className="underline hover:text-foreground disabled:opacity-50">
+              Forget {retired === 1 ? "it" : "them"} for good
+            </button>
+          )}
+        </p>
       )}
 
       {adding && (
@@ -552,5 +604,68 @@ function PasswordManager({
         </form>
       )}
     </div>
+  );
+}
+
+/**
+ * The eye on a saved password: shows exactly what the importer will try on an archive.
+ * Owner only (the server says so); the value hides again after 30 seconds. Quotes mark where it
+ * starts and ends, and a leading / trailing space is called out — a space that was not meant is a
+ * classic reason a "right" password opens nothing.
+ */
+function RevealedPassword({ source, index }: { source: "cams" | "kfintech"; index: number }) {
+  const toast = useToast();
+  const [value, setValue] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+
+  function hide() {
+    if (timer.current) clearTimeout(timer.current);
+    setValue(null);
+  }
+
+  async function show() {
+    setBusy(true);
+    try {
+      const res = await fetch("/api/integrations/rta-mailback/reveal", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ source, index }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.error ?? "Could not show the password.");
+      setValue(String(data.password ?? ""));
+      if (timer.current) clearTimeout(timer.current);
+      timer.current = setTimeout(() => setValue(null), 30_000);
+    } catch (err) {
+      toast.error((err as Error).message, "Could not show");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const edgeSpace = value !== null && value !== value.trim();
+  return (
+    <span className="inline-flex items-center gap-1.5 min-w-0">
+      <button
+        type="button"
+        onClick={value === null ? show : hide}
+        disabled={busy}
+        className="btn-icon text-muted-foreground hover:text-foreground disabled:opacity-50 shrink-0"
+        title={value === null ? "Show this password" : "Hide this password"}
+        aria-label={value === null ? "Show this password" : "Hide this password"}
+      >
+        {busy ? <Loader2 className="size-3.5 animate-spin" /> : value === null ? <Eye className="size-3.5" /> : <EyeOff className="size-3.5" />}
+      </button>
+      {value !== null && (
+        <span className="inline-flex items-center gap-1.5 min-w-0">
+          <code className="rounded bg-secondary px-1.5 py-0.5 text-xs whitespace-pre break-all select-all">&ldquo;{value}&rdquo;</code>
+          <span className="text-2xs text-muted-foreground shrink-0">{value.length} characters</span>
+          {edgeSpace && <span className="text-2xs text-rose-600 shrink-0">has a space at the start or end</span>}
+        </span>
+      )}
+    </span>
   );
 }
