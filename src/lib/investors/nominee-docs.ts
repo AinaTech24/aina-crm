@@ -17,7 +17,9 @@ export async function registerNomineePanDocs(
   tenantId: string,
   investorId: string,
   nominees: Nominee[] | undefined,
-  uploadedByUserId: string
+  uploadedByUserId: string,
+  /** A firm whose nominee form asks for an Identity Number and one document, not a PAN. */
+  identityNumber = false
 ): Promise<void> {
   const withDocs = (nominees ?? []).filter((n) => n.panDocKey || n.aadhaarDocKey);
   if (!withDocs.length) return;
@@ -37,7 +39,15 @@ export async function registerNomineePanDocs(
   for (const n of withDocs) {
     const who = n.name?.trim() || "nominee";
     const files = [
-      { key: n.panDocKey, kind: "PAN", detail: n.pan ? `Nominee PAN: ${n.pan}` : "Nominee PAN document", mime: n.panDocMime, size: n.panDocSize },
+      {
+        key: n.panDocKey,
+        kind: identityNumber ? "document" : "PAN",
+        detail: identityNumber
+          ? n.pan ? `Nominee identity number: ${n.pan}` : "Nominee document"
+          : n.pan ? `Nominee PAN: ${n.pan}` : "Nominee PAN document",
+        mime: n.panDocMime,
+        size: n.panDocSize,
+      },
       {
         key: n.aadhaarDocKey,
         kind: "Aadhaar",

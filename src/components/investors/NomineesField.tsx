@@ -14,6 +14,8 @@ import type { Nominee } from "@/lib/investors/nominee";
 import { DateField } from "@/components/ui/DateField";
 import { SelectField } from "@/components/ui/SelectField";
 import { NOMINEE_RELATIONS, withCurrent } from "@/lib/investors/client-types";
+import { useFirmFlag } from "@/components/common/FirmFlags";
+import { NOMINEE_IDENTITY_FLAG, nomineeWords } from "@/lib/investors/nominee-identity";
 
 export function NomineesField({
   value,
@@ -24,6 +26,9 @@ export function NomineesField({
 }) {
   const [uploading, setUploading] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  // A firm on the Identity Number layout: one number, one document, no Aadhaar.
+  const identity = useFirmFlag(NOMINEE_IDENTITY_FLAG);
+  const words = nomineeWords(identity);
 
   function update(i: number, patch: Partial<Nominee>) {
     onChange(value.map((n, idx) => (idx === i ? { ...n, ...patch } : n)));
@@ -96,10 +101,10 @@ export function NomineesField({
               placeholder="+919XXXXXXXXX"
             />
             <Inp
-              label="PAN no"
+              label={words.idLabel}
               value={n.pan ?? ""}
               onChange={(v) => update(i, { pan: v.toUpperCase() })}
-              placeholder="ABCDE1234F"
+              placeholder={words.idPlaceholder}
             />
             <Inp label="Date of birth" type="date" value={n.dob ?? ""} onChange={(v) => update(i, { dob: v })} />
             <label className="block">
@@ -111,30 +116,34 @@ export function NomineesField({
             </label>
 
             <DocUpload
-              label="PAN document"
-              button="Upload PAN"
+              label={words.docLabel}
+              button={words.docButton}
               name={n.panDocKey ? n.panDocName ?? "Uploaded" : null}
               uploading={uploading === `pan:${i}`}
               onFile={(f) => void uploadDoc(i, f, "pan")}
               onRemove={() => update(i, { panDocKey: undefined, panDocName: undefined, panDocMime: undefined, panDocSize: undefined })}
             />
 
-            <Inp
-              label="Aadhaar no"
-              value={n.aadhaarLast4 ?? ""}
-              onChange={(v) => update(i, { aadhaarLast4: v.replace(/\D/g, "").slice(0, 4) })}
-              placeholder="last 4 digits only"
-            />
-            <DocUpload
-              label="Aadhaar document"
-              button="Upload Aadhaar"
-              name={n.aadhaarDocKey ? n.aadhaarDocName ?? "Uploaded" : null}
-              uploading={uploading === `aadhaar:${i}`}
-              onFile={(f) => void uploadDoc(i, f, "aadhaar")}
-              onRemove={() =>
-                update(i, { aadhaarDocKey: undefined, aadhaarDocName: undefined, aadhaarDocMime: undefined, aadhaarDocSize: undefined })
-              }
-            />
+            {!identity && (
+              <>
+                <Inp
+                  label="Aadhaar no"
+                  value={n.aadhaarLast4 ?? ""}
+                  onChange={(v) => update(i, { aadhaarLast4: v.replace(/\D/g, "").slice(0, 4) })}
+                  placeholder="last 4 digits only"
+                />
+                <DocUpload
+                  label="Aadhaar document"
+                  button="Upload Aadhaar"
+                  name={n.aadhaarDocKey ? n.aadhaarDocName ?? "Uploaded" : null}
+                  uploading={uploading === `aadhaar:${i}`}
+                  onFile={(f) => void uploadDoc(i, f, "aadhaar")}
+                  onRemove={() =>
+                    update(i, { aadhaarDocKey: undefined, aadhaarDocName: undefined, aadhaarDocMime: undefined, aadhaarDocSize: undefined })
+                  }
+                />
+              </>
+            )}
           </div>
         </div>
       ))}

@@ -89,6 +89,8 @@ import ProductTour from "@/components/layout/ProductTour";
 import { MobileNav } from "@/components/layout/MobileNav";
 import { ProfileMenu } from "@/components/layout/ProfileMenu";
 import { ToastProvider } from "@/components/ui/Toast";
+import { FirmFlagsProvider } from "@/components/common/FirmFlags";
+import { NOMINEE_IDENTITY_FLAG } from "@/lib/investors/nominee-identity";
 import { ConfirmProvider } from "@/components/ui/ConfirmProvider";
 import { buildTenantThemeCss } from "@/lib/branding/theme";
 import { overdueTaskSql } from "@/lib/metrics/tasks";
@@ -755,6 +757,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
   return (
     <ToastProvider>
     <ConfirmProvider>
+    <FirmFlagsProvider flags={{ [NOMINEE_IDENTITY_FLAG]: license.featureFlags?.[NOMINEE_IDENTITY_FLAG] === true }}>
       {/* Per-tenant theme override — re-declares the brand CSS variables on
           :root. Rendered after globals.css in document order, so it wins. */}
       {themeCss && (
@@ -877,6 +880,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
           quick-create and notifications so a new user isn't overwhelmed. */}
       {!license.isRestricted && <ProductTour />}
     </ShellBox>
+    </FirmFlagsProvider>
     </ConfirmProvider>
     </ToastProvider>
   );

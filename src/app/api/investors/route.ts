@@ -16,7 +16,8 @@ import { z } from "zod";
 import { withTenant } from "@/db/client";
 import { requireSession } from "@/lib/auth/session";
 import { require as requireCap, requireAny, can } from "@/lib/auth/rbac";
-import { assertActiveLicense, assertModuleEnabled, assertInvestorQuota } from "@/lib/auth/license";
+import { assertActiveLicense, assertModuleEnabled, assertInvestorQuota, loadTenantLicense } from "@/lib/auth/license";
+import { NOMINEE_IDENTITY_FLAG } from "@/lib/investors/nominee-identity";
 import { recordAudit, clientMetaFromHeaders } from "@/lib/audit";
 import { buildInvestorConditions } from "@/lib/investors/list-filters";
 import { investorScopeCondition, investorScopeSql } from "@/lib/investors/access";
@@ -221,6 +222,7 @@ export async function POST(req: NextRequest) {
     requireAny(session.roles, ["investor.edit.all", "investor.edit.assigned"], session.permissions);
     const canAssignAnyRm = can(session.roles, "investor.edit.all", session.permissions);
     await assertActiveLicense(session.tenantId, session.roles);
+    const identityNominees = (await loadTenantLicense(session.tenantId, session.roles)).featureFlags?.[NOMINEE_IDENTITY_FLAG] === true;
     // Plan client-count gate — enforce the maxInvestors the package advertises.
     await assertInvestorQuota(session.tenantId, session.roles, 1);
 
@@ -407,7 +409,7 @@ export async function POST(req: NextRequest) {
       }
 
       // Register each nominee's PAN file as a client document.
-      if (canNominate(body.investorCategory)) await registerNomineePanDocs(tx, session.tenantId, id, body.nominees, session.userId);
+      if (canNominate(body.investorCategory)) await registerNomineePanDocs(tx, session.tenantId, id, body.nominees, session.userId, identityNominees);
 
       // Risk profile chosen on the form → create a risk_profile_responses record
       // + cache it on the investor row (no-op if not provided).
