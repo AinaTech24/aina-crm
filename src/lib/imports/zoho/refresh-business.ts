@@ -157,6 +157,26 @@ export async function refreshZohoEntries(tx: Tx, tenantId: string, items: Refres
       continue;
     }
 
+    // Only the entry changed (RM, client, date, notes) — its lines stay as they are, with
+    // their Scheme Master links and RTA outcomes (an associate re-mapped, 2026-11-30).
+    if (oldFingerprint(old) === plannedFingerprint(e.lines)) {
+      try {
+        await tx.transaction(async (sp) => {
+          await sp.execute(sql`
+            UPDATE business_entries
+               SET business_date = ${e.businessDate}::date, notes = ${e.notes}, platform = ${e.platform},
+                   investor_id = ${investorId}::uuid, client_name = ${(e.clientName || ex.client_name).slice(0, 200)},
+                   rm_id = ${rmId}::uuid, updated_at = now()
+             WHERE tenant_id = ${tenantId}::uuid AND id = ${ex.id}::uuid
+          `);
+        });
+        result.refreshed++;
+      } catch (err) {
+        keep(e.mft, `Could not be refreshed: ${String((err as Error)?.message ?? err).slice(0, 120)}`);
+      }
+      continue;
+    }
+
     // Rebuild the lines, keeping each one's Scheme Master link.
     const used = new Set<string>();
     const pick = (l: PlannedLine) => {

@@ -42,6 +42,7 @@ export async function POST(req: NextRequest) {
         dryRun: form.get("dryRun") === "1",
         unmatchedOwnersToMe: form.get("unmatchedToMe") === "1",
         refreshExisting: form.get("refreshExisting") === "1",
+        associateAsRm: form.get("associateAsRm") === "1",
       }
     );
     return NextResponse.json({ ...result, sheets: found.names });

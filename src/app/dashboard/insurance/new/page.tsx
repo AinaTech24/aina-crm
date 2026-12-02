@@ -14,6 +14,10 @@ import { PageHeaderCard } from "@/components/layout/PageHeaderCard";
  *
  * The form is TYPE-AWARE: the fields shown adapt to the selected policy type's
  * category (life / health / motor / general), like the Sanchay tracker.
+ *
+ * It is a Life Insurance form or a General Insurance form, by that type
+ * (lib/insurance/segment.ts): the type list holds one side only, and the switch
+ * at the top moves between them. ?segment= opens it on a side.
  */
 
 import { useMemo, useState, useEffect, useRef, Suspense } from "react";
@@ -36,6 +40,9 @@ import { InvestorLookup } from "@/components/common/InvestorLookup";
 import { PolicyFamilyPanel } from "@/components/insurance/PolicyFamilyPanel";
 import { ageFromDob } from "@/lib/insurance/family-panel";
 import { expiryFromTerm } from "@/lib/insurance/term";
+import {
+  DEFAULT_TYPE, parseSegment, registerHref, SEGMENT_LABEL, SEGMENTS, segmentOfType, withSegment, type Segment,
+} from "@/lib/insurance/segment";
 import type { FamilyMemberLite } from "@/lib/families/lookup";
 import { SelectField } from "@/components/ui/SelectField";
 import {
@@ -162,6 +169,7 @@ function NewInsuranceForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const editId = searchParams.get("edit");
+  const opened = parseSegment(searchParams.get("segment"));
 
   const [investor, setInvestor] = useState<{ id: string; name: string } | null>(null);
   /** The picked client's own details, for the life assured / insured "Self" row. */
@@ -171,7 +179,7 @@ function NewInsuranceForm() {
     policyNumber: "",
     insurer: "",
     planName: "",
-    policyType: "term",
+    policyType: DEFAULT_TYPE[opened ?? "life"],
     livesCovered: 1,
     sumAssured: "",
     premiumAmount: "", // what is paid each time, at the chosen frequency (the annual figure is worked out)
@@ -218,6 +226,19 @@ function NewInsuranceForm() {
     lowConf: string[];
   } | null>(null);
 
+  const side = segmentOfType(form.policyType);
+  const sideRef = useRef<Segment>(side);
+  sideRef.current = side;
+  /** Someone (the link, the saved policy, the person or a document) has chosen
+   *  the side; a document of the other side then asks before switching. */
+  const sideChosen = useRef(Boolean(opened || editId));
+  /** The type an uploaded document read as, when it belongs to the other side. */
+  const [otherSideType, setOtherSideType] = useState<string | null>(null);
+  function pickType(policyType: string) {
+    sideChosen.current = true;
+    setOtherSideType(null);
+    set("policyType", policyType);
+  }
   const category: InsuranceCategory = CATEGORY_BY_TYPE[form.policyType] ?? "general";
   const isLife = category === "life";
   const isHealth = category === "health";
@@ -417,12 +438,16 @@ function NewInsuranceForm() {
   /** Map an AI extraction onto the form — only overwrites fields the model
    *  actually found, so a partial scan never blanks what the RM already typed. */
   function applyDraft(x: InsuranceExtraction) {
+    // A document of the other side never moves the form on its own.
+    const other = x.policyType && sideChosen.current && segmentOfType(x.policyType) !== sideRef.current ? x.policyType : null;
+    setOtherSideType(other);
+    if (x.policyType) sideChosen.current = true;
     setForm((s) => ({
       ...s,
       policyNumber: x.policyNumber ?? s.policyNumber,
       insurer: x.insurer ?? s.insurer,
       planName: x.planName ?? s.planName,
-      policyType: x.policyType ?? s.policyType,
+      policyType: other ? s.policyType : x.policyType ?? s.policyType,
       livesCovered: x.livesCovered ?? s.livesCovered,
       sumAssured: x.sumAssured != null ? String(x.sumAssured) : s.sumAssured,
       // The form holds what is paid each time. The reader returns the figure as
@@ -504,7 +529,7 @@ function NewInsuranceForm() {
       const filled = Object.values(topFields).filter((v) => v != null && v !== "").length;
       const lowConf = Object.entries(x.fieldConfidence || {})
         .filter(([, v]) => typeof v === "number" && v < 0.6)
-        .map(([k]) => FIELD_LABELS[k] ?? k);
+        .map(([k]) => (k === "maturityDate" && sideRef.current === "life" ? "Maturity date" : FIELD_LABELS[k] ?? k));
       setExtractMsg({ filled, warnings: x.warnings || [], lowConf });
       if (filled === 0 && (x.warnings?.length ?? 0) === 0) {
         setErr("Couldn't read policy fields from that file — try a clearer scan or enter manually.");
@@ -604,7 +629,7 @@ function NewInsuranceForm() {
         setErr(j.error ?? `Save failed (${res.status})`);
         return;
       }
-      router.push(`/dashboard/insurance/${editId || j.id}`);
+      router.push(withSegment(`/dashboard/insurance/${editId || j.id}`, side));
     } catch (e: any) {
       setErr(e.message || "Save failed.");
     } finally {
@@ -615,13 +640,28 @@ function NewInsuranceForm() {
   return (
     <div className="space-y-4 max-w-5xl">
       <Link
-        href={editId ? `/dashboard/insurance/${editId}` : "/dashboard/insurance"}
+        href={editId ? withSegment(`/dashboard/insurance/${editId}`, opened) : registerHref(opened ? side : null)}
         className="text-sm text-muted-foreground hover:underline hover:text-foreground flex items-center gap-1 transition-colors"
       >
         <ChevronLeft className="size-4" /> Back to {editId ? "policy details" : "policies"}
       </Link>
 
-      <PageHeaderCard title={<><Shield className="size-6 text-muted-foreground" /> {editId ? "Edit insurance policy" : "Add insurance policy"}</>} />
+      <PageHeaderCard title={<><Shield className="size-6 text-muted-foreground" /> {editId ? "Edit" : "Add"} {side} insurance policy</>} />
+
+      {/* Life or General: the type list and the sections follow this. */}
+      <div className="inline-flex rounded-lg border bg-secondary/40 p-0.5 gap-0.5 text-sm" role="group" aria-label="Life or General Insurance">
+        {SEGMENTS.map((x) => (
+          <button
+            key={x}
+            type="button"
+            aria-pressed={side === x}
+            onClick={() => { if (side !== x) pickType(DEFAULT_TYPE[x]); }}
+            className={`px-3 py-1.5 rounded-md font-medium ${side === x ? "bg-card shadow-sm" : "text-muted-foreground"}`}
+          >
+            {SEGMENT_LABEL[x]}
+          </button>
+        ))}
+      </div>
 
       {/* 0. Document auto-fill — upload a policy PDF/image → native read + OCR
           fills the fields for review. Available for both new AND edit (it only
@@ -670,6 +710,19 @@ function NewInsuranceForm() {
               </>
             )}
           </div>
+
+          {otherSideType && segmentOfType(otherSideType) !== side && (
+            <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-warning/50 bg-warning/5 px-3 py-2 text-xs">
+              <AlertTriangle className="size-3.5 shrink-0 text-amber-700" />
+              <span>
+                This document reads as a {POLICY_TYPES.find(([k]) => k === otherSideType)?.[1] ?? otherSideType} policy,
+                which belongs to {SEGMENT_LABEL[segmentOfType(otherSideType)]}.
+              </span>
+              <button type="button" onClick={() => pickType(otherSideType)} className="btn-secondary ml-auto text-xs px-2.5 py-1">
+                Switch to {SEGMENT_LABEL[segmentOfType(otherSideType)]}
+              </button>
+            </div>
+          )}
 
           {extractMsg && (
             <div className="mt-3 rounded-lg border border-brand-cyan/30 bg-brand-cyan-light/20 px-3 py-2 text-xs space-y-1">
@@ -734,8 +787,8 @@ function NewInsuranceForm() {
             value={form.policyNumber}
             setValue={(v) => set("policyNumber", v)}
           />
-          <Select label="Policy type *" value={form.policyType} setValue={(v) => set("policyType", v)}>
-            {POLICY_TYPES.map(([k, l]) => (
+          <Select label="Policy type *" value={form.policyType} setValue={pickType}>
+            {POLICY_TYPES.filter(([k]) => segmentOfType(k) === side).map(([k, l]) => (
               <option key={k} value={k}>
                 {l}
               </option>
@@ -828,7 +881,7 @@ function NewInsuranceForm() {
           )}
           <DateField label="Policy issue date" value={d("policyIssueDate")} setValue={(v) => setD("policyIssueDate", v)} />
           <div className="flex flex-col">
-            <DateField label="Expiry date" value={form.maturityDate} setValue={(v) => set("maturityDate", v)} />
+            <DateField label={side === "life" ? "Maturity date" : "Expiry date"} value={form.maturityDate} setValue={(v) => set("maturityDate", v)} />
             <button
               type="button"
               onClick={autoMaturity}
@@ -1107,6 +1160,7 @@ function NewInsuranceForm() {
         <ExtraBlockSection
           block={extraBlockFor(form.policyType)!}
           d={d}
+          raw={(k) => details[k]}
           setD={setD}
           rowsOf={rowsOf}
           livesCovered={String(form.livesCovered)}
@@ -1261,7 +1315,7 @@ function NewInsuranceForm() {
       </Section>
 
       {extraFields && (
-        <ExtraBlockSection block={PAYMENT_BLOCK} d={d} setD={setD} rowsOf={rowsOf} livesCovered="" setLivesCovered={() => {}} />
+        <ExtraBlockSection block={PAYMENT_BLOCK} d={d} raw={(k) => details[k]} setD={setD} rowsOf={rowsOf} livesCovered="" setLivesCovered={() => {}} />
       )}
 
       {/* Receipt, payment & tax */}
@@ -1295,7 +1349,7 @@ function NewInsuranceForm() {
               To save: pick the client{!form.insurer ? ", the insurer" : ""}{!form.planName ? " and the plan name" : ""}.
             </span>
           )}
-          <Link href={editId ? `/dashboard/insurance/${editId}` : "/dashboard/insurance"} className="btn-secondary">
+          <Link href={editId ? withSegment(`/dashboard/insurance/${editId}`, opened) : registerHref(opened ? side : null)} className="btn-secondary">
             Cancel
           </Link>
           <button
@@ -1317,6 +1371,7 @@ function NewInsuranceForm() {
 function ExtraBlockSection({
   block,
   d,
+  raw,
   setD,
   rowsOf,
   livesCovered,
@@ -1324,6 +1379,8 @@ function ExtraBlockSection({
 }: {
   block: ExtraBlock;
   d: (k: string) => string;
+  /** The stored value as it is (a "multi" field keeps an array). */
+  raw: (k: string) => unknown;
   setD: (k: string, v: any) => void;
   rowsOf: (k: string) => Record<string, any>[];
   livesCovered: string;
@@ -1337,7 +1394,9 @@ function ExtraBlockSection({
             const value = f.formKey === "livesCovered" ? livesCovered : d(f.key);
             const setValue = f.formKey === "livesCovered" ? setLivesCovered : (v: string) => setD(f.key, v);
             const cell =
-              f.type === "date" ? (
+              f.type === "multi" ? (
+                <MultiPick label={f.label} options={f.options ?? []} value={raw(f.key)} setValue={(v) => setD(f.key, v.length ? v : undefined)} />
+              ) : f.type === "date" ? (
                 <DateField label={f.label} value={value} setValue={setValue} />
               ) : f.type === "select" ? (
                 <Select label={f.label} value={value} setValue={setValue}>
@@ -1367,6 +1426,29 @@ function ExtraBlockSection({
         </div>
       ))}
     </Section>
+  );
+}
+
+/** Several of a short list (motor add-ons), stored as an array; a value outside the list is kept. */
+function MultiPick({ label, options, value, setValue }: { label: string; options: [string, string][]; value: unknown; setValue: (v: string[]) => void }) {
+  const chosen = Array.isArray(value) ? value.map(String) : typeof value === "string" && value ? value.split(/\s*,\s*/) : [];
+  const all: [string, string][] = [...options, ...chosen.filter((c) => !options.some(([k]) => k === c)).map((c): [string, string] => [c, c])];
+  return (
+    <div>
+      <div className="text-xs font-medium mb-1">{label}</div>
+      <div className="flex flex-wrap gap-1.5">
+        {all.map(([k, l]) => (
+          <label key={k} className="flex cursor-pointer items-center gap-1.5 rounded-full border border-border px-2.5 py-1 text-xs">
+            <input
+              type="checkbox"
+              checked={chosen.includes(k)}
+              onChange={() => setValue(chosen.includes(k) ? chosen.filter((c) => c !== k) : [...chosen, k])}
+            />
+            {l}
+          </label>
+        ))}
+      </div>
+    </div>
   );
 }
 

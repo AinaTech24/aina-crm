@@ -957,6 +957,35 @@ and stores `annualFrom(amount, frequency)`; editing shows it back per payment
 "Annual premium" and read back as 2,500 an installment. The policy page and the
 register show the per-payment figure under the annual one.
 
+## Life Insurance and General Insurance (2026-11-30)
+
+The Insurance module is split in two, for **every firm** (the owner's decision;
+it was first asked for one firm). `lib/insurance/segment.ts` (pure) and its SQL
+twin `segment-sql.ts` are the only definition — never list the life types again.
+
+- **A side is not a column**: it follows `policy_type`. Life = term, ulip,
+  endowment, money_back, life_other. General = every other value, health,
+  critical illness and unknown types included, so the two add up to the register.
+  It is NOT the Personal / Commercial Lines split of `book.ts` (dashboards).
+- **Sidebar**: Life Insurance (`/dashboard/insurance/life`) and General
+  Insurance (`/dashboard/insurance/general`) replace the one Insurance item (and
+  "Insurance Policies" in the `insuranceFolder`). Both keep the access key
+  `/dashboard/insurance` — no grant, package list or Module Control changed.
+  `replaces` + `expandReplaced` (`lib/nav/insurance-items.ts`) swap them into a
+  saved sidebar or pin where Insurance was.
+- **Shared pages take `?segment=`**: renewals, claims (and scorecard), protection
+  gap (life gap / health gap), commission, import, the claim form, exports. No
+  segment = both. `/dashboard/insurance` stays the combined register, which the
+  dashboards' drill-downs open, so their counts still match. A new insurance link
+  inside a side keeps it with `withSegment`.
+- **Claims** follow the linked policy; a claim with no linked policy is General.
+  **Commission entries** follow the policy they name (link, else policy number),
+  else `meta.segment` (the page they were recorded from), else General.
+- **The policy form** shows one side's types, with a switch at the top; Life
+  says "Maturity date", General "Expiry date". A document of the other side asks
+  before switching.
+- Dashboards, reports and the client page are unchanged (both sides).
+
 ## Policy upload → auto-fill (2026-11-05)
 
 `POST /api/insurance/extract` reads a policy PDF / photo (`lib/insurance/extract/`:
@@ -1169,6 +1198,17 @@ clients and leads; this CRM is its processor. Step 1 of the plan (2026-10-31):
   2FA is refused while the firm requires it.
 - **Still to build** (the plan): DPAs between AinaTech and each firm
   (paperwork, step 5).
+
+## Leave — cancelling (2026-12-01)
+
+`lib/leave/cancel.ts` (`leaveCancelCheck`, pure) is the one rule for the list
+and `PATCH /api/leave-applications/[id]`. A pending request: the person on leave
+or an owner / branch head, any time. An **approved** leave: the person on leave
+up to and including the day it starts (India date); once started, only an owner
+or branch head — days taken must not return to the balance or change the month's
+pay on the employee's own click. Cancelling releases the dates and balance (both
+count approved rows only) and notifies the other side (`leave.cancelled`). The
+list has a Cancelled tab.
 
 ## Payroll (phases 1 and 2)
 
@@ -2038,6 +2078,9 @@ the public site's links. The static `/kb/*.jpg` files stay unauthenticated. Its 
   "find it in the menu" shot per module). A shipped guide is updated by a later migration only while nobody has edited
   it (`updated_at = created_at`). To add or change a shipped guide: edit its data file, add the JPEG, regenerate with
   `scripts/gen-kb-guides-migration.ts` into a NEW migration number (migrations are append-only) — or just edit it in the admin.
+  Name the changed slugs (`… gen-kb-guides-migration.ts guide-a guide-b`) to ship only those, as UPDATEs of unedited
+  guides that create nothing (migration 0306, the insurance guides — their screenshots still show the single
+  Insurance menu from before the Life / General split).
   `tests/kb-help-centre.test.ts` checks every shot is placed, its file exists and internal links resolve.
 - The sidebar ("Articles in this folder", "You may like to read") comes from
   `loadArticleContext` in `lib/kb/help.ts`; the landing header and footer link

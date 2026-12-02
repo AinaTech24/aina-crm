@@ -10,6 +10,7 @@ import { RmSelector } from "@/components/common/RmSelector";
 import { SelectField } from "@/components/ui/SelectField";
 import { DateField } from "@/components/ui/DateField";
 import { CLAIM_EXTRA_FIELDS, INSURANCE_EXTRA_FIELDS_FLAG } from "@/lib/insurance/extra-fields";
+import { parseSegment, segmentOfType, withSegment } from "@/lib/insurance/segment";
 
 const CLAIM_STATUSES: [string, string][] = [
   ["empty", "Empty"], ["claim_intimated", "Claim Intimated"], ["file_awaited", "File Awaited"], ["file_received", "File Received"],
@@ -31,7 +32,10 @@ export default function NewClaimPage() {
 
 function ClaimForm() {
   const router = useRouter();
-  const editId = useSearchParams().get("edit");
+  const searchParams = useSearchParams();
+  const editId = searchParams.get("edit");
+  /** Opened from Life or General Insurance: the picker offers that side's policies. */
+  const segment = parseSegment(searchParams.get("segment"));
   const [investor, setInvestor] = useState<{ id: string; name: string } | null>(null);
   const [policies, setPolicies] = useState<any[]>([]);
   const [rmId, setRmId] = useState<string | null>(null);
@@ -49,6 +53,18 @@ function ClaimForm() {
   const [extraOn, setExtraOn] = useState(false);
   const [extra, setExtra] = useState<Record<string, string>>({});
   const setX = (k: string, v: string) => setExtra((s) => ({ ...s, [k]: v }));
+  /** Team names for the "who did it" fields (intimated by, hospital visit by…). */
+  const [team, setTeam] = useState<string[]>([]);
+  useEffect(() => {
+    if (!extraOn) return;
+    fetch("/api/employees")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        const rows = Array.isArray(j?.rows) ? (j.rows as Array<{ name?: string; status?: string }>) : [];
+        setTeam([...new Set(rows.filter((x) => x.name && x.status !== "inactive").map((x) => String(x.name)))].sort());
+      })
+      .catch(() => {});
+  }, [extraOn]);
 
   useEffect(() => {
     fetch("/api/me").then((r) => (r.ok ? r.json() : null)).then((j) => setExtraOn(j?.license?.featureFlags?.[INSURANCE_EXTRA_FIELDS_FLAG] === true)).catch(() => { });
@@ -79,6 +95,13 @@ function ClaimForm() {
       if (d.rmId) setRmId(d.rmId);
     });
   }, [editId]);
+
+  // The policy already on the claim stays listed, whichever side it is on.
+  const pickable = policies.filter((p) => !segment || segmentOfType(p.policyType) === segment || p.id === form.policyId);
+  /** The side this claim will be listed under: its policy's, else General. (A
+   *  linked policy too old to be in the picker keeps the side the form is on.) */
+  const linked = policies.find((p) => p.id === form.policyId);
+  const savedSide = linked ? segmentOfType(linked.policyType) : form.policyId && segment ? segment : "general";
 
   function pickPolicy(policyId: string) {
     const p = policies.find((x) => x.id === policyId);
@@ -127,7 +150,7 @@ function ClaimForm() {
       });
       const j = await res.json();
       if (!res.ok) { setErr(j.error ?? "Save failed"); return; }
-      router.push("/dashboard/insurance-claims");
+      router.push(withSegment("/dashboard/insurance-claims", segment ? savedSide : null));
     } catch (e: any) {
       setErr(e.message ?? "Save failed");
     } finally {
@@ -137,8 +160,8 @@ function ClaimForm() {
 
   return (
     <div className="space-y-4 max-w-5xl">
-      <Link href="/dashboard/insurance-claims" className="text-sm text-muted-foreground hover:text-foreground flex items-center gap-1"><ChevronLeft className="size-4" /> Back to claims</Link>
-      <PageHeaderCard title={<><FileText className="size-6 text-muted-foreground" /> {editId ? "Edit claim" : "New claim"}</>} />
+      <Link href={withSegment("/dashboard/insurance-claims", segment)} className="text-sm text-muted-foreground hover:text-foreground flex items-center gap-1"><ChevronLeft className="size-4" /> Back to claims</Link>
+      <PageHeaderCard title={<><FileText className="size-6 text-muted-foreground" /> {editId ? "Edit claim" : segment ? `New ${segment} insurance claim` : "New claim"}</>} />
 
       <Section title="Overview">
         <div className="grid grid-cols-2 gap-3">
@@ -151,8 +174,11 @@ function ClaimForm() {
           <Field label="Insurance policy">
             <SelectField value={form.policyId} onChange={(e) => pickPolicy(e.target.value)}>
               <option value="">pick a policy</option>
-              {policies.map((p) => <option key={p.id} value={p.id}>{[p.planName, p.policyNumber, p.insurer].filter(Boolean).join(" · ")}</option>)}
+              {pickable.map((p) => <option key={p.id} value={p.id}>{[p.planName, p.policyNumber, p.insurer].filter(Boolean).join(" · ")}</option>)}
             </SelectField>
+            {segment === "life" && !form.policyId && (
+              <div className="mt-1 text-2xs text-muted-foreground">Pick the policy: a claim without one is listed under General Insurance.</div>
+            )}
           </Field>
           <Field label="Policy number"><input value={form.policyNumber} onChange={(e) => set("policyNumber", e.target.value)} className="input-base" /></Field>
           <Field label="Insurance company"><input value={form.insurer} onChange={(e) => set("insurer", e.target.value)} placeholder="HDFC Ergo, Star Health…" className="input-base" /></Field>
@@ -191,6 +217,16 @@ function ClaimForm() {
                 <Field label={f.label}>
                   {f.type === "date" ? (
                     <DateField value={extra[f.key] ?? ""} onChange={(e) => setX(f.key, e.target.value)} />
+                  ) : f.type === "select" ? (
+                    <SelectField value={extra[f.key] ?? ""} onChange={(e) => setX(f.key, e.target.value)}>
+                      <option value="">Select</option>
+                      {f.options?.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+                      {extra[f.key] && !f.options?.some(([k]) => k === extra[f.key]) && <option value={extra[f.key]}>{extra[f.key]}</option>}
+                    </SelectField>
+                  ) : f.type === "team" ? (
+                    <>
+                      <input value={extra[f.key] ?? ""} onChange={(e) => setX(f.key, e.target.value)} list="claim-team" placeholder="Pick or type a name" className="input-base" />
+                    </>
                   ) : (
                     <input type={f.type === "number" ? "number" : "text"} value={extra[f.key] ?? ""} onChange={(e) => setX(f.key, e.target.value)} className="input-base" />
                   )}
@@ -199,13 +235,18 @@ function ClaimForm() {
             ))}
           </div>
         )}
+        {extraOn && (
+          <datalist id="claim-team">
+            {team.map((n) => <option key={n} value={n} />)}
+          </datalist>
+        )}
         <Field label="Comments">
           <textarea value={form.comments} onChange={(e) => set("comments", e.target.value)} rows={2} placeholder="Status notes, follow-up, settlement remarks…" className="input-base" />
         </Field>
 
         {err && <div className="rounded-lg border border-destructive/30 bg-destructive/5 text-destructive text-sm px-3 py-2">{err}</div>}
         <div className="flex justify-end gap-2 pt-2 border-t border-border">
-          <Link href="/dashboard/insurance-claims" className="btn-secondary">Cancel</Link>
+          <Link href={withSegment("/dashboard/insurance-claims", segment)} className="btn-secondary">Cancel</Link>
           <button type="button" onClick={save} disabled={busy || !form.proposerName} className="btn-primary">
             {busy ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />}{busy ? "Saving…" : editId ? "Update claim" : "Save claim"}
           </button>

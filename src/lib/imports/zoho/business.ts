@@ -43,6 +43,8 @@ export type PlannedEntry = {
   mft: string;
   product: Product;
   ownerText: string;
+  /** Zoho's "Associate Name" — the sub-broker who brought the business, if any. */
+  associate: string;
   clientZohoId: string;
   clientName: string;
   businessDate: string | null;
@@ -277,6 +279,7 @@ export function planBusiness(parents: Record<string, unknown>[], sipRows: Record
         mft,
         product,
         ownerText: g("MF Transaction Owner"),
+        associate: g("Associate Name"),
         clientZohoId: zohoId(p["Client Name.id"]),
         clientName: g("Client Name"),
         businessDate,
