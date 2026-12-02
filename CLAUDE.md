@@ -874,6 +874,15 @@ Reports → "Bottlenecks — Where Work Waits" (`/dashboard/reports/bottlenecks`
 
 ## Meetings — attendees and action items
 
+**Statuses a person can pick** (2026-12-02, `lib/review-meetings/status-choices.ts`): the meeting's Status box and
+the list's "Set status" offer Scheduled · Completed · Cancelled, and so does New meeting's Initial status. A meeting
+created Completed or Cancelled is a RECORD, like an import (`isRecordOnlyStatus`, `POST /api/review-meetings`): no reminder
+task, no `review_meeting.scheduled` event (so no client confirmation workflow), no lead-journey advance, no joint-meeting
+notice and no double-booking check.
+Confirmed, In progress, Rescheduled and No-show are not offered but stay valid values — older meetings, imports,
+the board, the list's filters and the client / lead timeline control still carry them, and a meeting that has one
+keeps showing it in its Status box (`withCurrentStatus`).
+
 `review_meetings` (the Meetings module). Two rules since 2026-10-01:
 
 - **Attendees are looked up**, not typed: team members, clients and leads from

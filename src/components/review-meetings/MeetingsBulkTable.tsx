@@ -14,12 +14,12 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Calendar, ChevronDown, CalendarX } from "lucide-react";
 import { formatDate, formatRelative } from "@/lib/utils";
-import { REVIEW_MEETING_STATUSES } from "@/db/schema/review_meetings";
 import { BulkTable, type BulkColumn, type BulkAction } from "@/components/common/BulkTable";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Pager } from "@/components/common/Pager";
 import { useToast } from "@/components/ui/Toast";
 import { DeleteMeetingButton } from "./DeleteMeetingButton";
+import { MEETING_STATUS_CHOICES, statusOptions } from "@/lib/review-meetings/status-choices";
 
 const TYPE_LABEL: Record<string, string> = {
   portfolio_review: "Portfolio Review", goal_review: "Goal Review", new_investment_discussion: "New Investment",
@@ -134,8 +134,7 @@ function CancelMeetingButton({ id, disabled }: { id: string; disabled?: boolean 
 
 function actionsFor(rmOptions: { value: string; label: string }[]): BulkAction[] {
   return [
-    // "Rescheduled" needs a new date, which a bulk action cannot ask for.
-    { kind: "status", label: "Set status", options: REVIEW_MEETING_STATUSES.filter((s) => s !== "rescheduled").map((s) => [s, s.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase())] as [string, string]) },
+    { kind: "status", label: "Set status", options: statusOptions(MEETING_STATUS_CHOICES) },
     ...(rmOptions.length ? [{ kind: "assign", label: "Reassign RM", options: rmOptions } as BulkAction] : []),
   ];
 }

@@ -7,6 +7,7 @@ import { RmSelector } from "@/components/common/RmSelector";
 import { TeamMultiSelect } from "@/components/common/TeamMultiSelect";
 import { SelectField } from "@/components/ui/SelectField";
 import { DateField } from "@/components/ui/DateField";
+import { MEETING_INITIAL_STATUS_CHOICES, statusOptions } from "@/lib/review-meetings/status-choices";
 
 /** 15-minute time slots across the day, labelled in 12-hour form. */
 const TIME_SLOTS: Array<{ value: string; label: string }> = (() => {
@@ -326,8 +327,9 @@ export function ScheduleMeetingForm({
         </Field>
         <Field label="Initial status">
           <SelectField value={form.status} onChange={(e) => set("status", e.target.value)} className="w-full">
-            <option value="scheduled">Scheduled</option>
-            <option value="confirmed">Confirmed</option>
+            {statusOptions(MEETING_INITIAL_STATUS_CHOICES).map(([k, l]) => (
+              <option key={k} value={k}>{l}</option>
+            ))}
           </SelectField>
         </Field>
 

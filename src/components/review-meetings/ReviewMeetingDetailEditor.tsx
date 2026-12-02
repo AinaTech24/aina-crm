@@ -30,6 +30,7 @@ import type { MeetingAttendee } from "@/lib/review-meetings/attendee-kinds";
 import { SelectField } from "@/components/ui/SelectField";
 import { DateField } from "@/components/ui/DateField";
 import { AttendeePicker } from "./AttendeePicker";
+import { MEETING_STATUS_CHOICES, withCurrentStatus } from "@/lib/review-meetings/status-choices";
 
 /** 15-minute time slots across the day, labelled in 12-hour form. */
 const TIME_SLOTS: Array<{ value: string; label: string }> = (() => {
@@ -45,16 +46,6 @@ const TIME_SLOTS: Array<{ value: string; label: string }> = (() => {
   }
   return out;
 })();
-
-const STATUSES = [
-  ["scheduled", "Scheduled"],
-  ["confirmed", "Confirmed"],
-  ["in_progress", "In progress"],
-  ["completed", "Completed"],
-  ["rescheduled", "Rescheduled"],
-  ["cancelled", "Cancelled"],
-  ["no_show", "No-show"],
-] as const;
 
 const STATUS_TONE: Record<string, string> = {
   scheduled: "bg-blue-50 text-blue-700",
@@ -270,7 +261,7 @@ export function ReviewMeetingDetailEditor({
         <div className="flex items-center gap-2">
           <label htmlFor={`${uid}-status`} className="text-xs font-semibold text-muted-foreground">Status</label>
           <SelectField id={`${uid}-status`} value={status} onChange={(e) => setStatus(e.target.value)} size="sm" className="w-40">
-            {STATUSES.map(([k, l]) => (
+            {withCurrentStatus(MEETING_STATUS_CHOICES, meeting.status).map(([k, l]) => (
               <option key={k} value={k}>{l}</option>
             ))}
           </SelectField>

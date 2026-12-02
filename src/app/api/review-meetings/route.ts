@@ -22,6 +22,7 @@ import { recordAudit, clientMetaFromHeaders } from "@/lib/audit";
 import { createNotification } from "@/lib/notifications/create";
 import { autoAdvance, resolveLeadIdForInvestor } from "@/lib/blueprints/auto-advance";
 import { findRmConflicts } from "@/lib/review-meetings/conflicts";
+import { isRecordOnlyStatus } from "@/lib/review-meetings/status-choices";
 import { formatDate } from "@/lib/format";
 import { mobileOwnerScope } from "@/lib/mobile/access";
 import { attendeeIs, attendeeIsAnyUser } from "@/lib/review-meetings/attendees";
@@ -63,8 +64,9 @@ const Body = z
     meetingMode: z.enum(REVIEW_MEETING_MODES),
     locationOrLink: z.string().optional(),
     discussionPoints: z.string().optional(),
-    /** Initial status — defaults to scheduled. */
-    status: z.enum(["scheduled", "confirmed"]).default("scheduled"),
+    /** Initial status — defaults to scheduled. Completed / cancelled record a meeting
+     *  that is already over: see isRecordOnlyStatus. */
+    status: z.enum(["scheduled", "confirmed", "completed", "cancelled"]).default("scheduled"),
     /** Override the RM double-booking guard (user clicked "Schedule anyway"). */
     force: z.boolean().default(false),
   })
@@ -171,6 +173,8 @@ export async function POST(req: NextRequest) {
     }
     const body = parse.data;
     const clientMeta = clientMetaFromHeaders(req.headers);
+    // Already completed or cancelled: a record, not a booking (no reminder, event, advance or clash check).
+    const recordOnly = isRecordOnlyStatus(body.status);
 
     const result = await withTenant(session.tenantId, async (tx) => {
       // A meeting may only be booked with a client / lead the caller can see.
@@ -226,7 +230,7 @@ export async function POST(req: NextRequest) {
       // Bail BEFORE any write if this RM already has an overlapping meeting,
       // unless the user explicitly chose "Schedule anyway". Returning here
       // leaves the transaction untouched (no partial reminder/meeting rows).
-      if (!body.force) {
+      if (!body.force && !recordOnly) {
         const conflicts = await findRmConflicts(
           tx,
           session.tenantId,
@@ -238,22 +242,24 @@ export async function POST(req: NextRequest) {
       }
 
       // ─── Automation 1 — reminder task (1 day before) ───────────────
-      const reminderTaskId = uuid();
+      const reminderTaskId = recordOnly ? null : uuid();
       const reminderAt = new Date(meetingDate.getTime() - 24 * 60 * 60 * 1000);
-      await tx.insert(tasks).values({
-        id: reminderTaskId,
-        tenantId: session.tenantId,
-        branchId: session.branchId ?? null,
-        assigneeId: rmId,
-        subjectType,
-        subjectId,
-        type: "review_meeting_reminder",
-        title: `Reminder: ${labelForType(body.meetingType)} with ${subjectName} tomorrow`,
-        description: `Mode: ${labelForMode(body.meetingMode)}${body.locationOrLink ? " · " + body.locationOrLink : ""}.${body.discussionPoints ? " Agenda: " + body.discussionPoints : ""}`,
-        priority: "normal",
-        status: "open",
-        dueAt: reminderAt,
-      } as any);
+      if (reminderTaskId) {
+        await tx.insert(tasks).values({
+          id: reminderTaskId,
+          tenantId: session.tenantId,
+          branchId: session.branchId ?? null,
+          assigneeId: rmId,
+          subjectType,
+          subjectId,
+          type: "review_meeting_reminder",
+          title: `Reminder: ${labelForType(body.meetingType)} with ${subjectName} tomorrow`,
+          description: `Mode: ${labelForMode(body.meetingMode)}${body.locationOrLink ? " · " + body.locationOrLink : ""}.${body.discussionPoints ? " Agenda: " + body.discussionPoints : ""}`,
+          priority: "normal",
+          status: "open",
+          dueAt: reminderAt,
+        } as any);
+      }
 
       await tx.insert(reviewMeetings).values({
         id,
@@ -282,7 +288,7 @@ export async function POST(req: NextRequest) {
       // message. `reminderAt` (meeting − 1 day, already computed above for the
       // RM reminder task) lets a recipe wait_until_date and fire a day-before
       // reminder. Meeting linkage stays in `after`.
-      await tx.insert(eventsOutbox).values({
+      if (!recordOnly) await tx.insert(eventsOutbox).values({
         tenantId: session.tenantId,
         kind: "review_meeting.scheduled",
         entityType: subjectType,
@@ -317,7 +323,7 @@ export async function POST(req: NextRequest) {
       });
 
       // Tell each colleague they are on it (the RM scheduled it or owns it).
-      for (const a of coAttendees) {
+      for (const a of recordOnly ? [] : coAttendees) {
         if (a.refId === session.userId) continue;
         await createNotification(tx, {
           tenantId: session.tenantId,
@@ -333,7 +339,7 @@ export async function POST(req: NextRequest) {
       // If this meeting was scheduled against a lead, push the lead's
       // blueprint to `appointment_scheduled` so the user doesn't have to
       // hop to the lead detail page and click Advance.
-      if (body.leadId) {
+      if (body.leadId && !recordOnly) {
         await autoAdvance(tx, session.tenantId, body.leadId, "meeting.scheduled.lead", {
           remarks: `Auto: ${labelForType(body.meetingType)} scheduled for ${formatDate(meetingDate)}.`,
         });
