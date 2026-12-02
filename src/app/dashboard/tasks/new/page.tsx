@@ -1078,7 +1078,7 @@ export default function NewTaskPage() {
                 pickedId={form.relatedLeadId}
                 pickedLabel={form.relatedLeadName}
                 searchFn={async (q) => {
-                  const r = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
+                  const r = await fetch(`/api/search?q=${encodeURIComponent(q)}&modules=leads&limit=20`);
                   const j = await r.json();
                   return (j.leads ?? []).map((l: any) => ({
                     id: l.id,

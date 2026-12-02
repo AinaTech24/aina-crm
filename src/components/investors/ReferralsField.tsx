@@ -162,7 +162,7 @@ function NameLookup({
     const ctl = new AbortController();
     const t = setTimeout(async () => {
       try {
-        const r = await fetch(`/api/search?q=${encodeURIComponent(q)}&modules=investors,leads`, { signal: ctl.signal });
+        const r = await fetch(`/api/search?q=${encodeURIComponent(q)}&modules=investors,leads&limit=15`, { signal: ctl.signal });
         if (!r.ok) throw new Error(String(r.status));
         const j = await r.json();
         const out: Hit[] = [];
