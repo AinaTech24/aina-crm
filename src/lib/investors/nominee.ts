@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { NOMINEE_ID_TYPES } from "./nominee-identity";
 
 /**
  * A single nominee on a client (investor) record. Stored in the
@@ -13,6 +14,8 @@ export const NomineeSchema = z.object({
   dob: z.string().max(20).optional(),
   mobile: z.string().max(20).optional(),
   pan: z.string().max(15).optional(),
+  /** Which ID the number above is, for a firm on the Identity Number layout. "" = not chosen. */
+  idType: z.enum(["", ...NOMINEE_ID_TYPES]).optional(),
   sharePct: z.number().min(0).max(100).optional(),
   /** Storage key of the uploaded PAN document (registered into client documents). */
   panDocKey: z.string().max(500).optional(),

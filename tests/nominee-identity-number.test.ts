@@ -24,3 +24,14 @@ describe("nominee identity layout", () => {
     expect(sql).toContain(`"${NOMINEE_IDENTITY_FLAG}": true`);
   });
 });
+
+describe("nominee identity type", () => {
+  it("offers the five kinds and accepts only those", async () => {
+    const { NOMINEE_ID_TYPES } = await import("@/lib/investors/nominee-identity");
+    const { NomineeSchema } = await import("@/lib/investors/nominee");
+    expect([...NOMINEE_ID_TYPES]).toEqual(["Aadhaar Card", "PAN Card", "Passport", "Voter ID", "Driving License"]);
+    expect(NomineeSchema.safeParse({ name: "A", idType: "Passport" }).success).toBe(true);
+    expect(NomineeSchema.safeParse({ name: "A", idType: "" }).success).toBe(true);
+    expect(NomineeSchema.safeParse({ name: "A", idType: "Library Card" }).success).toBe(false);
+  });
+});

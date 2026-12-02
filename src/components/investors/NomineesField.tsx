@@ -15,7 +15,7 @@ import { DateField } from "@/components/ui/DateField";
 import { SelectField } from "@/components/ui/SelectField";
 import { NOMINEE_RELATIONS, withCurrent } from "@/lib/investors/client-types";
 import { useFirmFlag } from "@/components/common/FirmFlags";
-import { NOMINEE_IDENTITY_FLAG, nomineeWords } from "@/lib/investors/nominee-identity";
+import { NOMINEE_IDENTITY_FLAG, NOMINEE_ID_TYPES, nomineeWords } from "@/lib/investors/nominee-identity";
 
 export function NomineesField({
   value,
@@ -100,6 +100,15 @@ export function NomineesField({
               onChange={(v) => update(i, { mobile: v })}
               placeholder="+919XXXXXXXXX"
             />
+            {identity && (
+              <label className="block">
+                <div className="text-xs font-medium mb-1">Identity Type</div>
+                <SelectField value={n.idType ?? ""} onChange={(e) => update(i, { idType: e.target.value as Nominee["idType"] })} className="w-full" placeholder="Select">
+                  <option value="">Select</option>
+                  {withCurrent([...NOMINEE_ID_TYPES], n.idType).map((t) => <option key={t} value={t}>{t}</option>)}
+                </SelectField>
+              </label>
+            )}
             <Inp
               label={words.idLabel}
               value={n.pan ?? ""}

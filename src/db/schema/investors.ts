@@ -187,6 +187,8 @@ export const investors = pgTable(
           dob?: string;
           mobile?: string;
           pan?: string;
+          /** Which ID the number in `pan` is (firms on the Identity Number layout). */
+          idType?: string;
           sharePct?: number;
           panDocKey?: string;
           panDocName?: string;

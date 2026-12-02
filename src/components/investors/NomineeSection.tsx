@@ -126,6 +126,7 @@ export function NomineeSection({
               <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs">
                 <NomKV label="Relation" value={n.relation} cap />
                 <NomKV label="Date of birth" value={n.dob ? formatDate(n.dob) : undefined} />
+                {identity && <NomKV label="Identity Type" value={n.idType} />}
                 <NomKV label={identity ? words.idLabel : "PAN"} value={n.pan} mono />
                 <NomKV label="Mobile" value={n.mobile} mono />
                 {!identity && <NomKV label="Aadhaar" value={n.aadhaarLast4 ? `XXXX XXXX ${n.aadhaarLast4}` : undefined} mono />}

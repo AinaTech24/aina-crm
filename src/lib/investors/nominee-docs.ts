@@ -43,7 +43,7 @@ export async function registerNomineePanDocs(
         key: n.panDocKey,
         kind: identityNumber ? "document" : "PAN",
         detail: identityNumber
-          ? n.pan ? `Nominee identity number: ${n.pan}` : "Nominee document"
+          ? n.pan ? `Nominee ${n.idType ? `${n.idType} number` : "identity number"}: ${n.pan}` : "Nominee document"
           : n.pan ? `Nominee PAN: ${n.pan}` : "Nominee PAN document",
         mime: n.panDocMime,
         size: n.panDocSize,
