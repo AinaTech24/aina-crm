@@ -1733,6 +1733,35 @@ terminate date); the CAMS `TO_DATE` fallback is gone. **Migration 0304** reopens
 that evidence (never one the registrar's words ended, never a deceased client's) and recomputes the cache;
 `tests/reopen-sips-closed-by-end-date.test.ts` runs the file. Do not put an end-date-only close back.
 
+**A password that "should work" does not open the file** (2026-12-02, Attitude Financial): the importer opens `AES-256 AE-1` archives
+(what KFintech sends) with the right password — pinned by building AE-1 and AE-2 archives and opening them, including non-ASCII and
+symbol passwords — and says "wrong password" only when the 2-byte check fails, which is exact. So a refused file was locked with a
+password the CRM does not hold (a registrar sets one per request). The refused-files banner on RTA File Imports now says how to prove it:
+download the file and open it in 7-Zip with your password. The imports list also shows a SIP register's own account of the rows it left
+out (`errors` row 0, first two entries only) so "516 left out" explains itself without opening the file.
+
+**Upload many files at once, and passwords that are never lost** (2026-12-02, Attitude Financial — 86 refused files):
+
+- **Upload many files** (RTA File Imports → button; `components/rta/BulkUploadDialog.tsx`): drop any number of files (≤ 100); each is recognised by its
+  NAME with `classifyMailback` — the same recogniser the mailbox uses, run in the browser — and a file it cannot place asks for its registrar and
+  report type instead of being guessed. One password box, one per line (≤ 10), tried on every ZIP together with the saved and retired ones; with
+  "Remember" ticked whichever typed password actually opens a file is kept (`typedPasswords` on the upload route and the worker job, `rememberTypedPassword`).
+  Files are presigned-PUT a few ahead but POSTed to `/api/rta-imports/upload` **strictly in order**, and the order is `lib/rta/bulk-order.ts`: masters
+  and holdings first (registers need their folios), then AUM / transactions / SIP register, and **oldest first within a kind** so the newest snapshot is
+  processed last and wins. Progress is one `GET /api/rta-imports` every 5 s. Every guard of the single-file route still applies.
+- A report code may carry one variant letter (`R9C`, `R2C`) when the REGISTRAR is read from a file name (`sourceFromFileName`): `…232184868R9C.csv`
+  had a kind and no registrar.
+- **Removing a password RETIRES it** (`camsRetired` / `kfintechRetired` in the encrypted `tenant_integrations` config, `lib/rta/mailback-config.ts`): out
+  of the list, still tried — last — by `passwordsToTry` on every path (mailbox, upload, re-import, rescan), because a registrar's old schedule keeps
+  sending with the password it was made with. A replace that drops one, or a full list pushing out its OLDEST, retires it too; a retired password
+  saved again leaves the retired list. The only way one is erased is Settings → RTA Mailback → "Forget retired passwords" (`clearRetiredPasswords`).
+  The list holds 25 (`MAX_PASSWORD_ENTRIES`) and a full list keeps the NEWEST: it used to cut the password just typed off the end, silently.
+  Passwords removed BEFORE this shipped are gone — the store never kept them.
+- **Try a list of passwords on all refused files** (banner on RTA File Imports → `TryPasswordsDialog`, `POST /api/rta-imports/try-passwords`): a person-started
+  rescan (`runRejectedRescanJob` with `extraPasswords`, ahead of the background queue, up to 1,000 files newest-first) tries typed + saved + retired
+  passwords on every refused file; each file that opens is re-queued; `keep` saves each typed password that opened something; the requester gets a bell
+  notification (`rta.try_passwords`) with counts and never a password; the audit row holds the count only.
+
 **A short line is not a lost line** (same day): `parseSipBook` used to drop, silently, any line with fewer cells than the header's
 widest column — and the import still read "completed". A live SIP has empty cease-date / target / remarks cells, which a CSV
 exporter that trims trailing empties cuts off, so live rows could vanish while cancelled ones (full length) stayed. Such a line is
@@ -1797,7 +1826,11 @@ A firm asking for 14 reports (CAMS WBR9 / 4 / 49 / 2 / 22 / 2C / 9C, KFintech MF
 saw only some on RTA File Imports. An attachment whose NAME carried no report code was dropped as "unrecognised" even when
 the mail's subject named it, and that was visible only to AINA support (`rta_inbound_messages`). Now: a mail with ONE importable
 attachment is also classified from its subject / body (`classifyMailbackFromText`, as download links already were); the skip
-reason names the code it saw ("it says MFSD207"); and RTA File Imports lists "Received by mail but not imported (last 14 days)".
+reason names the code it saw ("it says MFSD207"); and the mail log is on its own page, **Files received by mail**
+(`/dashboard/rta-imports/received`, 2026-12-02, `lib/rta/received-mail.ts`): EVERY attachment or link the poller looked at, imported or
+not (imported · already imported · report not recognised · could not be fetched · a mail with no file), filtered by registrar,
+status and 7 / 14 / 30 / 90 days, 50 a page, with a short "how a file reaches the CRM" guide. The imports page keeps only a button
+with the count of files not imported in the last 14 days — the long card was taken off it. A forwarding-confirmation mail is left out.
 MFSD207 and MFSD210 are NOT read — their layout is unknown here; add them to `detectKind` once a sample is seen. The page's
 recent list shows 100 imports, not 30. A refused ZIP from an OLD registrar schedule needs that schedule's password saved too
 (several are allowed), or the old schedule cancelled.

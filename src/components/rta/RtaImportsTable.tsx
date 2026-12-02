@@ -15,6 +15,7 @@ import { RTA_FILE_TYPE_BY_KIND } from "@/lib/rta/file-types";
 import { formatRelative, formatDate } from "@/lib/utils";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { confirmDialog, promptDialog } from "@/components/ui/ConfirmProvider";
+import { TryPasswordsDialog } from "@/components/rta/TryPasswordsDialog";
 
 type Row = {
   id: string;
@@ -31,6 +32,8 @@ type Row = {
   created_at: string;
   uploaded_by_name: string | null;
   remarks: string | null;
+  /** A SIP register's own account of the rows it left out, or filed under a client the book does not count. */
+  note?: string | null;
   /** The source file is still stored (a completed import's is kept 14 days). */
   has_file?: boolean;
 };
@@ -92,6 +95,7 @@ export function RtaImportsTable({ recent, trashed }: { recent: Row[]; trashed: R
   const [purgeIds, setPurgeIds] = useState<string[] | null>(null); // non-null = confirm open
   const [reimporting, setReimporting] = useState<string | null>(null);
   const [reimportMsg, setReimportMsg] = useState<string | null>(null);
+  const [tryOpen, setTryOpen] = useState(false);
 
   /**
    * A file no saved password opens: the person who made the request knows its
@@ -252,6 +256,11 @@ export function RtaImportsTable({ recent, trashed }: { recent: Row[]; trashed: R
               every request avoids this.
             </div>
             <div>
+              Not sure it is really a different password? Click the download icon on one of these rows and open that file on your computer
+              (7-Zip or WinZip) with the password you use. If it refuses there too, the file really was locked with another password — the
+              CRM cannot open what your own computer cannot. If it opens there, tell us which row: that would be a fault on our side.
+            </div>
+            <div>
               If other files from the same registrar are importing, the saved password is right for those — these were requested with a
               different one. Type that password once below: it opens every waiting file that uses it, and is kept for the next ones.
             </div>
@@ -265,9 +274,14 @@ export function RtaImportsTable({ recent, trashed }: { recent: Row[]; trashed: R
               className="btn-secondary text-xs mt-1"
             >
               <KeyRound className="size-3.5" /> Enter the password for these files
+            </button>{" "}
+            <button type="button" onClick={() => setTryOpen(true)} className="btn-secondary text-xs mt-1">
+              <KeyRound className="size-3.5" /> Try a list of passwords on all of them
             </button>
           </div>
         )}
+
+        <TryPasswordsDialog open={tryOpen} onClose={() => setTryOpen(false)} refused={recent.filter((r) => r.status === "rejected").length} />
 
         {reimportMsg && (
           <div className="text-2xs text-muted-foreground border rounded-md px-2.5 py-1.5 bg-secondary/40">
@@ -357,6 +371,9 @@ export function RtaImportsTable({ recent, trashed }: { recent: Row[]; trashed: R
                       <StatusBadge status={r.status} />
                       {r.remarks && (r.status === "failed" || r.status === "partial" || r.status === "rejected") && (
                         <div className="text-2xs text-rose-600 mt-0.5 max-w-[24rem] line-clamp-3 whitespace-normal" title={r.remarks}>{r.remarks}</div>
+                      )}
+                      {r.note && (r.status === "completed" || r.status === "partial") && (
+                        <div className="text-2xs text-muted-foreground mt-0.5 max-w-[24rem] line-clamp-3 whitespace-normal" title={r.note}>{r.note}</div>
                       )}
                       {diag[r.id] && (
                         <pre className="mt-1 max-w-[34rem] whitespace-pre-wrap rounded-md border border-border bg-secondary/50 p-2 text-2xs text-foreground font-sans">{diag[r.id]}</pre>
