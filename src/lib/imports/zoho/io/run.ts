@@ -29,6 +29,7 @@ import type { ZohoRecord } from "../modules";
 import { IO_CUSTOM_FIELDS, ioContactRow, mapIoContact } from "./contacts";
 import { nameMatchKey } from "@/lib/rta/client-match";
 import { groupWmRows, mapWmPolicy, policyKey, wmStatus, type WmRow } from "./wealthmaker";
+import { importClaimSheet, type SheetClaim } from "./claim-sheet";
 import { ioLeadRecord, ioMeetingRow, ioUsers, mapIoAssignment, mapIoClaim, mapIoNote, mapIoPolicy, mapIoTask } from "./modules";
 
 export const IO_MODULES = [
@@ -37,6 +38,8 @@ export const IO_MODULES = [
   "IO_WM_Insurance",
   // No records: the Zoho import's expired policies the client renewed → matured (2026-11-25).
   "IO_Policy_Renewals",
+  // The firm's own claims register (Excel, two sheets) → update or create claims (claim-sheet.ts, 2026-12-02).
+  "IO_Claim_Sheet",
 ] as const;
 export type IoModule = (typeof IO_MODULES)[number];
 
@@ -82,6 +85,40 @@ export async function importIoModule(actor: ImportActor, module: IoModule, recor
     case "IO_WM_Insurance":
     case "IO_Policy_Renewals":
       return runOwn(actor, module, records, opts);
+    case "IO_Claim_Sheet":
+      return runClaimSheet(actor, records as unknown as SheetClaim[], opts);
+  }
+}
+
+/** The claims register (claim-sheet.ts): one transaction, rolled back on a dry run. */
+async function runClaimSheet(actor: ImportActor, rows: SheetClaim[], opts: Opts): Promise<IoResult> {
+  const now = opts.now ?? new Date();
+  const run = async (tx: Tx): Promise<IoResult> => {
+    const r = await importClaimSheet(tx, actor.tenantId, rows, now);
+    const result: IoResult = {
+      dryRun: opts.dryRun, module: "IO_Claim_Sheet", totalRows: rows.length, created: r.created, updated: r.updated, already: 0,
+      skippedByReason: [],
+      breakdown: [
+        { label: "New claims linked to the client by policy no.", count: r.linkedByPolicy },
+        { label: "New claims linked to the client by name", count: r.linkedByName },
+        { label: "New claims with no client found", count: r.noClient },
+        ...Object.entries(r.byStatus).map(([s, c]) => ({ label: `Status: ${s.replace(/_/g, " ")}`, count: c })),
+      ],
+      notes: [],
+    };
+    if (opts.dryRun) throw new Rollback(result);
+    await recordAudit(tx, {
+      tenantId: actor.tenantId, actorUserId: actor.userId, action: "insurance_claims.register_import",
+      entityType: "insurance_claim", entityId: actor.tenantId,
+      after: { rows: rows.length, created: r.created, updated: r.updated, linkedByPolicy: r.linkedByPolicy, linkedByName: r.linkedByName, noClient: r.noClient },
+    });
+    return result;
+  };
+  try {
+    return await withTenant(actor.tenantId, run, { userId: actor.userId, branchId: actor.branchId ?? undefined, roles: actor.roles });
+  } catch (err) {
+    if (err instanceof Rollback) return err.result;
+    throw err;
   }
 }
 
