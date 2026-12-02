@@ -31,6 +31,8 @@ type Row = {
   created_at: string;
   uploaded_by_name: string | null;
   remarks: string | null;
+  /** A SIP register's own account of the rows it left out, or filed under a client the book does not count. */
+  note?: string | null;
   /** The source file is still stored (a completed import's is kept 14 days). */
   has_file?: boolean;
 };
@@ -252,6 +254,11 @@ export function RtaImportsTable({ recent, trashed }: { recent: Row[]; trashed: R
               every request avoids this.
             </div>
             <div>
+              Not sure it is really a different password? Click the download icon on one of these rows and open that file on your computer
+              (7-Zip or WinZip) with the password you use. If it refuses there too, the file really was locked with another password — the
+              CRM cannot open what your own computer cannot. If it opens there, tell us which row: that would be a fault on our side.
+            </div>
+            <div>
               If other files from the same registrar are importing, the saved password is right for those — these were requested with a
               different one. Type that password once below: it opens every waiting file that uses it, and is kept for the next ones.
             </div>
@@ -357,6 +364,9 @@ export function RtaImportsTable({ recent, trashed }: { recent: Row[]; trashed: R
                       <StatusBadge status={r.status} />
                       {r.remarks && (r.status === "failed" || r.status === "partial" || r.status === "rejected") && (
                         <div className="text-2xs text-rose-600 mt-0.5 max-w-[24rem] line-clamp-3 whitespace-normal" title={r.remarks}>{r.remarks}</div>
+                      )}
+                      {r.note && (r.status === "completed" || r.status === "partial") && (
+                        <div className="text-2xs text-muted-foreground mt-0.5 max-w-[24rem] line-clamp-3 whitespace-normal" title={r.note}>{r.note}</div>
                       )}
                       {diag[r.id] && (
                         <pre className="mt-1 max-w-[34rem] whitespace-pre-wrap rounded-md border border-border bg-secondary/50 p-2 text-2xs text-foreground font-sans">{diag[r.id]}</pre>

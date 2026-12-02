@@ -49,6 +49,12 @@ export default async function RtaImportsPage() {
         rfi.id, rfi.source, rfi.kind, rfi.period_start, rfi.period_end,
         rfi.file_name, rfi.status, rfi.rows_total, rfi.rows_imported,
         rfi.rows_skipped, rfi.rows_failed, rfi.created_at, rfi.parsed_at, rfi.remarks, (rfi.file_key IS NOT NULL AND rfi.file_key <> '') AS has_file,
+        -- A SIP register explains its left-out rows in the first one or two entries of errors (row 0). Only those two are read, so a long errors list costs nothing.
+        CASE WHEN rfi.kind = 'monthly_sip_book' THEN
+          NULLIF(CONCAT_WS(' ',
+            CASE WHEN rfi.errors->0->>'row' = '0' THEN rfi.errors->0->>'reason' END,
+            CASE WHEN rfi.errors->1->>'row' = '0' THEN rfi.errors->1->>'reason' END), '')
+        END AS note,
         u.name AS uploaded_by_name
       FROM rta_file_imports rfi
       LEFT JOIN users u ON u.id = rfi.uploaded_by
