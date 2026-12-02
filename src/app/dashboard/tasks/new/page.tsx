@@ -154,6 +154,33 @@ export default function NewTaskPage() {
   }, []);
   const routeOn = redemptionRoute && requestKey === "redemption";
 
+  // Opened from a client's page ("Add task" in its More menu): that client is
+  // already picked, and saving returns there. Their name comes from the
+  // family-members route, which applies the viewer's own access.
+  const [backToClient, setBackToClient] = useState("");
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    const id = q.get("investorId") ?? "";
+    if (!/^[0-9a-f-]{36}$/i.test(id)) return;
+    if (q.get("from") === "client") setBackToClient(id);
+    let gone = false;
+    (async () => {
+      try {
+        const r = await fetch(`/api/investors/${id}/family-members`);
+        if (!r.ok || gone) return;
+        const j = await r.json();
+        const me = Array.isArray(j.members) ? j.members.find((m: { isSelf?: boolean }) => m.isSelf) : null;
+        if (me?.name && !gone) pickClient(id, me.name);
+      } catch {
+        /* the picker still works by hand */
+      }
+    })();
+    return () => {
+      gone = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // ── Task templates ──
   const [templates, setTemplates] = useState<TaskTemplate[]>([]);
   // Known once the fetch settles, so "no templates yet" never flashes first.
@@ -613,7 +640,7 @@ export default function NewTaskPage() {
           notify.success(`${up.uploaded.length} ${up.uploaded.length === 1 ? "file" : "files"} attached.`, "Task created");
         }
       }
-      router.push(`/dashboard/tasks`);
+      router.push(backToClient ? `/dashboard/investors/${backToClient}` : `/dashboard/tasks`);
     } finally {
       setBusy(false);
     }
@@ -655,10 +682,10 @@ export default function NewTaskPage() {
       }}
     >
       <Link
-        href="/dashboard/tasks"
+        href={backToClient ? `/dashboard/investors/${backToClient}` : "/dashboard/tasks"}
         className="text-sm text-muted-foreground hover:underline hover:text-foreground flex items-center gap-1"
       >
-        <ChevronLeft className="size-4" /> Back to tasks
+        <ChevronLeft className="size-4" /> {backToClient ? "Back to client" : "Back to tasks"}
       </Link>
 
       <PageHeaderCard title={<><ListChecks className="size-6 text-muted-foreground" /> New task</>} />
@@ -1162,7 +1189,7 @@ export default function NewTaskPage() {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-2xs text-muted-foreground hidden sm:inline">Ctrl + Enter to save</span>
         <div className="flex gap-2 ml-auto">
-          <Link href="/dashboard/tasks" className="btn-secondary">
+          <Link href={backToClient ? `/dashboard/investors/${backToClient}` : "/dashboard/tasks"} className="btn-secondary">
             Cancel
           </Link>
           <button

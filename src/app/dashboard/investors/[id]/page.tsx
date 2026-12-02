@@ -7,7 +7,7 @@ import { attendeeIs } from "@/lib/review-meetings/attendees";
 import { Suspense } from "react";
 import {
   Phone, Mail, MessageCircle, MapPin, AlertTriangle, User2, ShieldCheck, ArrowRight, Wallet,
-  Download, FileText, Receipt, CalendarPlus, TrendingUp, PieChart, Percent, Sparkles,
+  Download, FileText, Receipt, CalendarPlus, ListPlus, TrendingUp, PieChart, Percent, Sparkles,
 } from "lucide-react";
 import { DownloadButton } from "@/components/common/SecureLinkButtons";
 import { withTenant } from "@/db/client";
@@ -49,6 +49,7 @@ import { OnboardingWizardButton } from "@/components/investors/OnboardingWizard"
 import { SendTemplateButtons } from "@/components/comms/SendTemplateButtons";
 import { NomineeSection } from "@/components/investors/NomineeSection";
 import { ReferralSection } from "@/components/investors/ReferralSection";
+import { ClientSipList } from "@/components/investors/ClientSipList";
 import { CustomFieldsCard } from "@/components/common/CustomFieldsCard";
 import { RiskProfilePdfButtons } from "@/components/risk-profile/RiskProfileName";
 import { SendRiskProfileLinkButton } from "@/components/risk-profile/SendRiskProfileLinkButton";
@@ -543,6 +544,9 @@ export default async function InvestorDetailPage({ params }: { params: Promise<{
               <Link href={`/dashboard/review-meetings/new?investorId=${inv.id}`} className={MENU_ITEM}>
                 <CalendarPlus className={MENU_ICON} /> Schedule review meeting
               </Link>
+              <Link href={`/dashboard/tasks/new?investorId=${inv.id}&from=client`} className={MENU_ITEM}>
+                <ListPlus className={MENU_ICON} /> Add task
+              </Link>
               <CheckInButton subject={{ type: "investor", id: inv.id, name: inv.name, phone: inv.phone }} triggerClassName={MENU_ITEM} />
               <RecordBusinessImpact investorId={inv.id} triggerClassName={MENU_ITEM} />
               <RecordMenuSeparator />
@@ -759,20 +763,17 @@ export default async function InvestorDetailPage({ params }: { params: Promise<{
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             {data.sips.length > 0 && (
               <Section id="rel-sips" title="SIPs" count={data.sips.filter((s) => s.status === "active").length} countLabel="active">
-                <ul className="divide-y">
-                  {data.sips.map((s) => (
-                    <li key={s.id} className="py-2.5 flex items-center justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="font-medium text-sm truncate">{s.schemeName ?? s.schemeCode}</div>
-                        <div className="text-xs text-muted-foreground capitalize">{s.frequency} · day {s.sipDate}</div>
-                      </div>
-                      <div className="text-right shrink-0">
-                        <div className="font-medium tabular-nums">{formatINR(Number(s.amount))}</div>
-                        <Badge tone={s.status === "active" ? "success" : "neutral"}>{s.status}</Badge>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
+                <ClientSipList
+                  sips={data.sips.map((s) => ({
+                    id: s.id,
+                    schemeName: s.schemeName,
+                    schemeCode: s.schemeCode,
+                    frequency: s.frequency,
+                    sipDate: s.sipDate,
+                    amount: s.amount,
+                    status: s.status,
+                  }))}
+                />
               </Section>
             )}
 
