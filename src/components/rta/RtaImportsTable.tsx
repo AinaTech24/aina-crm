@@ -15,6 +15,7 @@ import { RTA_FILE_TYPE_BY_KIND } from "@/lib/rta/file-types";
 import { formatRelative, formatDate } from "@/lib/utils";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { confirmDialog, promptDialog } from "@/components/ui/ConfirmProvider";
+import { TryPasswordsDialog } from "@/components/rta/TryPasswordsDialog";
 
 type Row = {
   id: string;
@@ -94,6 +95,7 @@ export function RtaImportsTable({ recent, trashed }: { recent: Row[]; trashed: R
   const [purgeIds, setPurgeIds] = useState<string[] | null>(null); // non-null = confirm open
   const [reimporting, setReimporting] = useState<string | null>(null);
   const [reimportMsg, setReimportMsg] = useState<string | null>(null);
+  const [tryOpen, setTryOpen] = useState(false);
 
   /**
    * A file no saved password opens: the person who made the request knows its
@@ -272,9 +274,14 @@ export function RtaImportsTable({ recent, trashed }: { recent: Row[]; trashed: R
               className="btn-secondary text-xs mt-1"
             >
               <KeyRound className="size-3.5" /> Enter the password for these files
+            </button>{" "}
+            <button type="button" onClick={() => setTryOpen(true)} className="btn-secondary text-xs mt-1">
+              <KeyRound className="size-3.5" /> Try a list of passwords on all of them
             </button>
           </div>
         )}
+
+        <TryPasswordsDialog open={tryOpen} onClose={() => setTryOpen(false)} refused={recent.filter((r) => r.status === "rejected").length} />
 
         {reimportMsg && (
           <div className="text-2xs text-muted-foreground border rounded-md px-2.5 py-1.5 bg-secondary/40">

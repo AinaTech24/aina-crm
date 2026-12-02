@@ -23,7 +23,7 @@ import {
   daysLate,
   cadenceLabel,
 } from "@/lib/rta/file-types";
-import { RtaUploadButton, RtaMailboxSyncButton, RtaUploadStep } from "./client";
+import { RtaUploadButton, RtaBulkUploadButton, RtaMailboxSyncButton, RtaUploadStep } from "./client";
 import { RtaImportsTable } from "@/components/rta/RtaImportsTable";
 import { buttonClass } from "@/components/ui/button-class";
 import { rtaQueueDepth } from "@/lib/rta/queue-status";
@@ -187,6 +187,7 @@ export default async function RtaImportsPage() {
             )}
           </Link>
           <RtaMailboxSyncButton />
+          <RtaBulkUploadButton />
           <RtaUploadButton />
         </div></>} />
 
