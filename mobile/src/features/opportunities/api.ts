@@ -52,7 +52,23 @@ export interface OpportunityView {
   canSync: boolean;
   meeting: { id: string; at: string; status: string; mode: string | null } | null;
   stepTasks: Array<{ stage: string; title: string; assigneeName: string | null; dueAt: string | null }>;
+  /** The insurance journey it was opened on (general & health, or life), else null.
+   *  Optional: an older CRM server does not send it. */
+  journey?: InsuranceJourney | null;
+  /** Insurance journeys: the step "Move back" returns to. */
+  previous?: { key: string; name: string } | null;
+  /** What earlier steps recorded (quotes, the chosen quote, the policy …), by stage key. */
+  stepDetails?: Record<string, Record<string, unknown>>;
+  /** Insurance: income and cover needed, recorded before a quote is shared (the proposal step's gate). */
+  needsAnalysis?: NeedsAnalysis | null;
 }
+
+export interface NeedsAnalysis {
+  annualIncome?: number | null; dependants?: number | null; existingCover?: number | null;
+  coverNeeded?: number | null; liabilities?: number | null; notes?: string | null;
+}
+
+export type InsuranceJourney = "ins_general" | "ins_life";
 
 export interface BoardRow {
   id: string;
@@ -66,6 +82,8 @@ export interface BoardRow {
   stageKey: string;
   stageName: string;
   column: string;
+  stageEnteredAt?: string | null;
+  investmentMode?: "sip" | "lumpsum" | null;
   delayed: boolean;
   followUpAt: string | null;
   createdAt: string;
@@ -100,14 +118,23 @@ export const OPPORTUNITY_LOST_REASONS = [
   "Not eligible (medical / underwriting)", "Other",
 ];
 
-/** The board's columns (web lib/opportunities/board-columns). */
-export const BOARD_COLUMNS = [
+/**
+ * The board's columns, in the web's order (lib/opportunities/board-columns):
+ * the five people steps, one "Processing" column for the product branch,
+ * Later, then Won / Lost. `insurance` marks the insurance journeys' own columns
+ * (flag "insuranceJourneys"): the server never says whether a firm has the
+ * flag, so the board shows them only when an opportunity stands in one.
+ */
+export const BOARD_COLUMNS: Array<{ key: string; label: string; insurance?: boolean }> = [
   { key: "identified", label: "Need identified" },
+  { key: "ins_docs", label: "Documents", insurance: true },
   { key: "discussion", label: "Discussion" },
   { key: "suitability", label: "Suitability" },
+  { key: "ins_quote", label: "Quotation", insurance: true },
   { key: "proposal", label: "Proposal shared" },
   { key: "accepted", label: "Client accepted" },
   { key: "processing", label: "Processing" },
+  { key: "ins_closing", label: "Policy issued — closing", insurance: true },
   { key: "later", label: "Later" },
   { key: "won", label: "Won" },
   { key: "lost", label: "Lost" },

@@ -16,6 +16,7 @@ import { isPastDue } from "../../lib/due";
 import { taskStatusBadge } from "../../lib/status";
 import { TASK_PRIORITY_TONE, slaInfo, checklistProgress, type Task } from "../../features/tasks/api";
 import { toneColors } from "../../theme";
+import { collaboratorsOf } from "../../features/tasks/collaborators";
 
 const TYPE_ICON: Record<string, React.ComponentProps<typeof Feather>["name"]> = {
   follow_up: "corner-up-right", review_meeting: "calendar", collect_document: "file",
@@ -71,7 +72,7 @@ export function TaskCard({ task, onPress, compact }: { task: Task; onPress: () =
         </View>
         <View style={{ alignItems: "flex-end", gap: 2 }}>
           {task.dueAt ? (<><Text variant="caption" tone="faint">Due</Text><Text variant="label" tone={overdue ? "danger" : "muted"}>{fmtDate(task.dueAt)}</Text></>) : null}
-          {task.assignee ? <Text variant="caption" tone="faint" numberOfLines={1}>{task.assignee}</Text> : null}
+          {task.assignee ? <Text variant="caption" tone="faint" numberOfLines={1}>{task.assignee}{collaboratorsOf(task).length ? ` +${collaboratorsOf(task).length}` : ""}</Text> : null}
         </View>
       </View>
     </Card>

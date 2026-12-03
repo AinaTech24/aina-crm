@@ -150,6 +150,8 @@ export const canCancelMeeting = (m: Pick<Meeting, "rm_id"> | null | undefined, m
   manageAll || (!!m && !!myId && m.rm_id === myId);
 
 // ── Enums (mirror src/db/schema/review_meetings.ts) ──
+/** Every value a meeting can carry (filters, the board's columns). What a
+ *  person may PICK is narrower — status-choices.ts (CRM 2026-12-02). */
 export const MEETING_STATUSES = ["scheduled", "confirmed", "in_progress", "completed", "rescheduled", "cancelled", "no_show"];
 
 export const MEETING_MODES = ["office", "client_place", "online", "phone"];

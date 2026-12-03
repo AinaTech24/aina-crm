@@ -9,6 +9,10 @@
  *    preview changes nothing). The server's gates answer 412 and the screen
  *    says what to do: the risk profile link, the suitability note (asked for
  *    and saved, then the preview again), or the owner's override.
+ *  - The risk profile gate is read AHEAD of a send (shared/risk-gate, from
+ *    the client's snapshot): a mutual fund proposal whose client has no
+ *    confirmed profile from the last 12 months says so above the send
+ *    buttons, with "Send risk profile link" right there. A minor needs none.
  *  - Once sent its content is frozen — Revise makes a new version.
  *  - "Client accepted" asks first: the lead becomes Won and onboarding starts.
  *  - Then what the client did (timeline), versions, cover letter, Suitability
@@ -41,6 +45,7 @@ import {
   type SendChannel, type SendPreview,
 } from "../../../../src/features/proposals/api";
 import { draftSuitabilityNote } from "../../../../src/features/proposals/shared/suitability-note";
+import { riskGateMessage } from "../../../../src/features/proposals/shared/risk-gate";
 import type { ClientProfile } from "../../../../src/features/proposals/shared/risk-alignment";
 import { downloadProposalPdf } from "../../../../src/features/proposals/pdf";
 import { Banner, CardHeader, proposalStyles } from "../../../../src/features/proposals/ui";
@@ -109,6 +114,9 @@ export default function ProposalPage() {
     items: p.products ?? [],
   });
   const riskSubject = s && !s.riskExempt ? { type: s.kind, id: s.subjectId } : p.investorId ? { type: "investor" as const, id: p.investorId } : p.leadId ? { type: "lead" as const, id: p.leadId } : null;
+  // What the send route would refuse, said before the RM taps Send (not once
+  // the refusal itself is on screen — that banner carries the same link).
+  const riskBlock = (sendable || (canWrite && draft)) && gate?.field !== "riskProfile" ? riskGateMessage(p.products, s) : null;
 
   /** A refused preview or send: say what stands in the way, and how to clear it. */
   const onGate = (e: any, channel: SendChannel) => {
@@ -241,6 +249,18 @@ export default function ProposalPage() {
                 icon={<Feather name="git-branch" size={14} color={p.status === "changes_requested" ? palette.white : palette.ink} />} onPress={doRevise} />
             ) : null}
           </View>
+          {riskBlock ? (
+            <View style={{ marginTop: spacing.md }}>
+              <Banner tone="warning">
+                <Text variant="caption" style={{ fontWeight: fontWeight.semibold, color: palette.ink }}>Risk profile needed before sending</Text>
+                <Text variant="caption" style={{ color: palette.ink }}>{riskBlock}</Text>
+                {riskSubject ? (
+                  <Button label="Send risk profile link" size="sm" variant="secondary" icon={<Feather name="link" size={14} color={palette.ink} />}
+                    onPress={() => setRiskFormOpen(true)} style={{ alignSelf: "flex-start", marginTop: spacing.xs }} />
+                ) : null}
+              </Banner>
+            </View>
+          ) : null}
           {sendable || (canWrite && (draft || AWAITING_CLIENT.has(p.status))) ? (
             <View style={styles.divider}>
               {sendable ? (

@@ -98,3 +98,24 @@ export async function registerForPush(sessionToken: string): Promise<string | nu
     return null;
   }
 }
+
+/** The last figure put on the app icon this launch — skips repeat native calls. */
+let lastBadge: number | null = null;
+
+/**
+ * The app-icon badge = the unread notifications count (0 clears it). Best-effort:
+ * no-op on web and in Expo Go; Android shows it only on launchers that support
+ * badges, and iOS only once the user allowed notifications.
+ */
+export async function setAppBadgeCount(count: number): Promise<void> {
+  if (Platform.OS === "web" || isExpoGo) return;
+  const n = Math.max(0, Math.floor(Number.isFinite(count) ? count : 0));
+  if (n === lastBadge) return;
+  try {
+    const Notifications = require("expo-notifications");
+    await Notifications.setBadgeCountAsync(n);
+    lastBadge = n;
+  } catch {
+    /* module unavailable or badge not permitted — nothing to show */
+  }
+}

@@ -1,8 +1,8 @@
 /**
- * Engagement tab — family snapshot, the related lists (holdings / SIPs / goals /
- * tasks / service requests), the consent matrix, and the communications log
- * (emails + WhatsApp). Documents upload, gifts budget and the onboarding
- * blueprint bar are web-only interactive extras (not yet on mobile).
+ * Engagement tab — family snapshot, the related lists (holdings / SIPs by
+ * status / goals / service requests), the consent matrix, and the
+ * communications log (emails + WhatsApp). Open tasks and upcoming meetings
+ * live on the Overview tab (ClientWork).
  */
 
 import React from "react";
@@ -10,11 +10,12 @@ import { View, Pressable, Alert, StyleSheet } from "react-native";
 import { Text } from "../../../components/ui/Text";
 import { Feather } from "@expo/vector-icons";
 import { palette, radius, spacing, fontWeight } from "../../../theme/tokens";
-import { inr, fmtDate, titleCase, timeAgo } from "../../../lib/format";
+import { inr, titleCase, timeAgo } from "../../../lib/format";
 import { Section, FieldRow, Badge, Empty } from "./primitives";
 import { DocumentsSection } from "./DocumentsSection";
 import { GiftsSection } from "./GiftsSection";
 import { BlueprintBar } from "./BlueprintBar";
+import { ClientSips } from "./ClientSips";
 import { useSetConsent } from "../api";
 import { toast } from "../../../lib/toast";
 import { useRouter } from "expo-router";
@@ -24,11 +25,7 @@ const SCOPES = ["transactional", "marketing"] as const;
 
 export function EngagementTab({ d, id }: { d: any; id: string }) {
   const folios: any[] = d.folios ?? [];
-  // Live SIPs first (the record holds stopped and ended ones too).
-  const sips: any[] = [...(d.sips ?? [])].sort((a: any, b: any) => Number(b.status === "active") - Number(a.status === "active"));
-  const liveSips = sips.filter((s) => s.status === "active").length;
   const goals: any[] = d.goals ?? [];
-  const openTasks: any[] = (d.tasks ?? []).filter((t: any) => t.status !== "completed");
   const srs: any[] = d.serviceRequests ?? [];
   const comms: any[] = d.communications ?? [];
 
@@ -117,18 +114,8 @@ export function EngagementTab({ d, id }: { d: any; id: string }) {
         ))}
       </Section>
 
-      {/* SIPs */}
-      <Section title="SIPs" icon="repeat" right={<Text variant="caption" tone="faint">{liveSips} live{sips.length > liveSips ? ` · ${sips.length} in all` : ""}</Text>}>
-        {sips.length === 0 ? <Empty text="No SIPs." /> : sips.slice(0, 12).map((s, i) => (
-          <View key={s.id ?? i} style={styles.row}>
-            <View style={{ flex: 1 }}>
-              <Text variant="caption" style={{ fontWeight: fontWeight.medium }} numberOfLines={1}>{s.schemeName ?? s.schemeCode ?? "SIP"}</Text>
-              <Text variant="caption" tone="faint">{titleCase(s.frequency)} · {titleCase(s.status)}</Text>
-            </View>
-            <Text variant="caption" style={{ fontWeight: fontWeight.semibold }}>{inr(s.amount)}</Text>
-          </View>
-        ))}
-      </Section>
+      {/* SIPs — by status, with counts (opens on Active) */}
+      <ClientSips sips={d.sips ?? []} />
 
       {/* Goals */}
       <Section title="Goals" icon="target" right={<Text variant="caption" tone="brand" onPress={() => router.push(`/m/goals/new?investorId=${id}&name=${encodeURIComponent(d.investor?.name ?? "")}` as any)}>Add goal</Text>}>
@@ -144,17 +131,6 @@ export function EngagementTab({ d, id }: { d: any; id: string }) {
             </Pressable>
           );
         })}
-      </Section>
-
-      {/* Open tasks */}
-      <Section title="Open tasks" icon="check-square" right={<Text variant="caption" tone="faint">{openTasks.length}</Text>}>
-        {openTasks.length === 0 ? <Empty text="No open tasks." /> : openTasks.slice(0, 10).map((t, i) => (
-          <View key={t.id ?? i} style={styles.row}>
-            <Feather name="circle" size={12} color={palette.faint} />
-            <Text variant="caption" style={{ flex: 1 }} numberOfLines={1}>{t.title}</Text>
-            <Text variant="caption" tone="faint">{t.dueAt ? fmtDate(t.dueAt) : titleCase(t.priority)}</Text>
-          </View>
-        ))}
       </Section>
 
       {/* Service requests */}

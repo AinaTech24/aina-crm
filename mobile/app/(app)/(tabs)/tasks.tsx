@@ -38,6 +38,7 @@ import { CollapsingHeader, useCollapsingHeader } from "../../../src/features/lis
 import { UndoToastHost } from "../../../src/features/lists/UndoToastHost";
 import { statusMessage, statusUndo } from "../../../src/features/lists/taskUndo";
 import { isPastDue } from "../../../src/lib/due";
+import { collaboratorsOf } from "../../../src/features/tasks/collaborators";
 
 type TaskView = "" | "to_me" | "by_me" | "approve";
 /** The board shows at most this many (the web's Kanban cap). */
@@ -160,7 +161,7 @@ export default function TasksTab() {
                 <Text variant="caption" style={{ fontWeight: fontWeight.semibold }} numberOfLines={2}>{t.title}</Text>
                 {t.investorName || t.leadName ? <Text variant="caption" tone="muted" numberOfLines={1}>{t.investorName ?? t.leadName}</Text> : null}
                 <Text variant="caption" style={{ color: isPastDue(t.dueAt) && t.status !== "completed" ? palette.danger : palette.muted }} numberOfLines={1}>
-                  {[t.dueAt ? `Due ${fmtDate(t.dueAt)}` : null, t.priority ? titleCase(t.priority) : null, t.assignee].filter(Boolean).join(" · ")}
+                  {[t.dueAt ? `Due ${fmtDate(t.dueAt)}` : null, t.priority ? titleCase(t.priority) : null, withWorkers(t)].filter(Boolean).join(" · ")}
                 </Text>
               </View>
             )}
@@ -194,6 +195,12 @@ export default function TasksTab() {
       <TaskFilters visible={sheetOpen} onClose={() => setSheetOpen(false)} value={filters} onApply={setFilters} rmOptions={rmOptions} />
     </View>
   );
+}
+
+/** "Ravi +2" — the assignee and how many collaborators work on it with them (CRM 0301). */
+function withWorkers(t: Task): string | null {
+  const n = collaboratorsOf(t).filter((id) => id !== t.assigneeId).length;
+  return t.assignee ? `${t.assignee}${n ? ` +${n}` : ""}` : n ? `+${n}` : null;
 }
 
 /** A count the server did not send is unknown ("—"), not zero. */

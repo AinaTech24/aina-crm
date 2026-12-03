@@ -4,7 +4,7 @@
  * convert-to-client, edit (via the form engine's PATCH), delete.
  */
 
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import { queuedPost } from "../../lib/offlineQueue";
 import type { Tone } from "../../theme";
@@ -61,29 +61,68 @@ export interface LeadFilters {
   new_week?: string;
 }
 
-export function useLeads(filters: LeadFilters) {
+/** The query string GET /api/leads reads, from the screen's filters. */
+function leadParams(filters: LeadFilters) {
+  return {
+    q: filters.q || undefined,
+    stage: filters.stage || undefined,
+    source: filters.source || undefined,
+    owner: filters.owner || undefined,
+    created_from: filters.created_from || undefined,
+    created_to: filters.created_to || undefined,
+    sort: filters.sort || undefined,
+    dir: filters.dir || undefined,
+    mine: filters.mine || undefined,
+    unassigned: filters.unassigned || undefined,
+    hot: filters.hot || undefined,
+    stuck: filters.stuck || undefined,
+    followup_today: filters.followup_today || undefined,
+    followup_overdue: filters.followup_overdue || undefined,
+    new_week: filters.new_week || undefined,
+  };
+}
+
+interface LeadPage { leads: Lead[]; total: number; page?: number; limit?: number }
+
+/** The most one request may ask for (the server's cap): the board loads this many. */
+export const LEAD_BOARD_CAP = 400;
+export const LEAD_PAGE_SIZE = 50;
+
+/** One capped read — the Board view (a column board cannot page). */
+export function useLeads(filters: LeadFilters, opts: { enabled?: boolean } = {}) {
   return useQuery({
-    queryKey: ["leads", filters],
-    queryFn: () =>
-      api.get<{ leads: Lead[]; total: number }>("/api/leads", {
-        q: filters.q || undefined,
-        stage: filters.stage || undefined,
-        source: filters.source || undefined,
-        owner: filters.owner || undefined,
-        created_from: filters.created_from || undefined,
-        created_to: filters.created_to || undefined,
-        sort: filters.sort || undefined,
-        dir: filters.dir || undefined,
-        mine: filters.mine || undefined,
-        unassigned: filters.unassigned || undefined,
-        hot: filters.hot || undefined,
-        stuck: filters.stuck || undefined,
-        followup_today: filters.followup_today || undefined,
-        followup_overdue: filters.followup_overdue || undefined,
-        new_week: filters.new_week || undefined,
-        limit: 400,
-      }),
+    queryKey: ["leads", "board", filters],
+    enabled: opts.enabled ?? true,
+    queryFn: () => api.get<LeadPage>("/api/leads", { ...leadParams(filters), limit: LEAD_BOARD_CAP }),
   });
+}
+
+/** The List view: page after page, as the list scrolls (GET /api/leads ?page&limit). */
+export function useLeadsPaged(filters: LeadFilters, opts: { enabled?: boolean } = {}) {
+  return useInfiniteQuery({
+    queryKey: ["leads", "list", filters],
+    enabled: opts.enabled ?? true,
+    initialPageParam: 1,
+    queryFn: ({ pageParam }) => api.get<LeadPage>("/api/leads", { ...leadParams(filters), page: pageParam, limit: LEAD_PAGE_SIZE }),
+    getNextPageParam: (last, all, lastParam) => nextLeadPage(last, all, lastParam),
+  });
+}
+
+/** The page after this one, or undefined once every lead the total counts is in (or a page came back empty). */
+export function nextLeadPage(last: LeadPage, all: LeadPage[], lastParam: number): number | undefined {
+  if (!last.leads.length) return undefined;
+  const loaded = all.reduce((n, p) => n + p.leads.length, 0);
+  return loaded < (last.total ?? 0) ? lastParam + 1 : undefined;
+}
+
+/** The pages as one list. A lead can shift between pages while they load (the
+ *  order is by score), so a repeat is dropped rather than drawn twice. */
+export function flattenLeads(data?: { pages: LeadPage[] }): { leads: Lead[]; total: number } {
+  if (!data?.pages.length) return { leads: [], total: 0 };
+  const seen = new Set<string>();
+  const leads: Lead[] = [];
+  for (const p of data.pages) for (const l of p.leads) if (!seen.has(l.id)) { seen.add(l.id); leads.push(l); }
+  return { leads, total: data.pages[data.pages.length - 1]?.total ?? data.pages[0].total ?? 0 };
 }
 
 export function useLead(id?: string) {

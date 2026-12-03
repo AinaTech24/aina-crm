@@ -12,11 +12,16 @@
  * A new action item starts with the meeting's RM as its owner (web addItem).
  * Cancel and "entered by mistake" are the owner's (the meeting's RM) or a
  * manage.all user's — an attendee may edit the meeting but not call it off.
+ *
+ * Status offers Scheduled · Completed · Cancelled (CRM 2026-12-02); an older
+ * meeting keeps showing its own status (Confirmed, No-show…). "Add to
+ * calendar" opens the event in Google / Outlook, or shares the CRM's .ics so
+ * the phone's calendar app can add it. Dates and times are India time.
  */
 
 import { renderReviewAgendaTemplate } from "../../../../src/features/meetings/agenda";
 import React, { useEffect, useRef, useState } from "react";
-import { View, ScrollView, Pressable, StyleSheet, KeyboardAvoidingView } from "react-native";
+import { View, ScrollView, Pressable, StyleSheet, KeyboardAvoidingView, Linking } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { Feather } from "@expo/vector-icons";
@@ -31,17 +36,23 @@ import { TextField } from "../../../../src/components/ui/TextField";
 import { SelectField } from "../../../../src/components/ui/SelectField";
 import { DateField } from "../../../../src/components/form/DateField";
 import { LoadingState, ErrorState } from "../../../../src/components/states";
+import { BottomSheet } from "../../../../src/components/ui/BottomSheet";
 import { confirmDelete } from "../../../../src/lib/confirm";
 import {
   useMeeting, useUpdateMeeting, useCancelMeeting, useMeetingTeam, canCancelMeeting,
-  MEETING_STATUSES, MEETING_MODES, ATTENDEE_ROLES, ATTENDEE_KIND_LABEL,
+  MEETING_MODES, ATTENDEE_ROLES, ATTENDEE_KIND_LABEL,
   type MeetingActionItem, type MeetingAttendee,
 } from "../../../../src/features/meetings/api";
 import { AttendeePicker } from "../../../../src/features/meetings/AttendeePicker";
 import { api, ApiError } from "../../../../src/api/client";
 import { useMe, hasCap } from "../../../../src/api/me";
 import { meetingStatusBadge } from "../../../../src/lib/status";
-import { titleCase, inr } from "../../../../src/lib/format";
+import { titleCase, inr, parseDate, IST } from "../../../../src/lib/format";
+import { MEETING_STATUS_CHOICES, MEETING_STATUS_LABEL, withCurrentStatus } from "../../../../src/features/meetings/status-choices";
+import { meetingCalendarLinks } from "../../../../src/features/meetings/calendar-links";
+import { dueFromIso, istToIso, splitDue } from "../../../../src/components/form/due";
+import { downloadAndShare } from "../../../../src/lib/download";
+import { toast } from "../../../../src/lib/toast";
 import { palette, spacing, radius, fontWeight } from "../../../../src/theme/tokens";
 
 /** An uploaded file has no URL — it is kept by its fileId. */
@@ -58,17 +69,16 @@ const TIME_SLOTS = (() => {
   return out;
 })();
 
-function splitLocal(v: any): { day: string; time: string } {
-  if (!v) return { day: "", time: "11:00" };
-  const d = new Date(v);
-  if (isNaN(d.getTime())) return { day: "", time: "11:00" };
-  const p = (n: number) => String(n).padStart(2, "0");
-  return { day: `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`, time: `${p(d.getHours())}:${p(d.getMinutes())}` };
+/** A stored meeting time → its India day and time (whatever zone the phone is in). */
+function splitIst(v: any): { day: string; time: string } {
+  const d = parseDate(v);
+  if (!d) return { day: "", time: "11:00" };
+  const { day, time } = splitDue(dueFromIso(d.toISOString()));
+  return { day, time: time || "11:00" };
 }
 function fmtWhen(iso?: string | null): string {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  return isNaN(d.getTime()) ? "—" : d.toLocaleString("en-IN", { dateStyle: "full", timeStyle: "short" });
+  const d = parseDate(iso);
+  return d ? d.toLocaleString("en-IN", { dateStyle: "full", timeStyle: "short", timeZone: IST }) : "—";
 }
 
 export default function MeetingDetail() {
@@ -105,10 +115,12 @@ export default function MeetingDetail() {
   const [nextReview, setNextReview] = useState("");
   const [ok, setOk] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [calOpen, setCalOpen] = useState(false);
+  const [icsBusy, setIcsBusy] = useState(false);
 
   useEffect(() => {
     if (!m || hydratedId === m.id) return;
-    const dt = splitLocal(m.meeting_date);
+    const dt = splitIst(m.meeting_date);
     setStatus(m.status ?? "scheduled");
     setSubject(m.subject ?? "");
     setMeetingDay(dt.day); setMeetingTime(dt.time); setOrigDay(dt.day); setOrigTime(dt.time);
@@ -154,7 +166,8 @@ export default function MeetingDetail() {
       nextReviewDate: nextReview || undefined,
       meetingMode: meetingMode || undefined,
       locationOrLink: location || undefined,
-      ...(dateMoved ? { meetingDate: new Date(`${meetingDay}T${meetingTime || "11:00"}:00`).toISOString(), rescheduleReason: rescheduleReason || undefined } : {}),
+      // The slot is India time, whatever zone the phone is set to.
+      ...(dateMoved ? { meetingDate: istToIso(`${meetingDay}T${meetingTime || "11:00"}`), rescheduleReason: rescheduleReason || undefined } : {}),
     };
     try {
       const res = await update.mutateAsync(payload);
@@ -207,6 +220,23 @@ export default function MeetingDetail() {
   );
 
   const busy = update.isPending;
+  // The saved meeting (an unsaved edit is not on the calendar yet) — web meetingCalendarLinks.
+  const cal = meetingCalendarLinks({
+    id: m.id,
+    start: parseDate(m.meeting_date) ?? "",
+    durationMinutes: Number(m.duration_minutes) || 30,
+    title: m.subject || `Meeting with ${who}`,
+    details: m.discussion_points,
+    location: m.location_or_link,
+  });
+  const openCal = (url: string | null) => { setCalOpen(false); if (url) Linking.openURL(url).catch(() => toast.error("Couldn't open the calendar.")); };
+  const shareIcs = async () => {
+    setIcsBusy(true);
+    try { await downloadAndShare(`/api/review-meetings/${m.id}/calendar.ics`, `meeting-${m.id.slice(0, 8)}.ics`, "text/calendar"); setCalOpen(false); }
+    catch (e: any) { toast.error(e?.message ?? "Couldn't get the calendar file."); }
+    finally { setIcsBusy(false); }
+  };
+  const statusChoices = withCurrentStatus(MEETING_STATUS_CHOICES, m.status).map(([value, label]) => ({ value, label }));
 
   return (
     <View style={styles.screen}>
@@ -220,9 +250,12 @@ export default function MeetingDetail() {
             <Text variant="caption" tone="muted" style={{ marginTop: 2 }}>{who} · {subjectKind}</Text>
             <Text variant="caption" tone="muted" style={{ marginTop: 2 }}>{fmtWhen(m.meeting_date)} · {titleCase(m.meeting_mode)}{m.rm_name ? ` · RM: ${m.rm_name}` : ""}</Text>
             <View style={{ flexDirection: "row", gap: spacing.sm, marginTop: spacing.md, flexWrap: "wrap" }}>
-              <StatusPill label={st.label} tone={st.tone} />
+              <StatusPill label={MEETING_STATUS_LABEL[status] ?? st.label} tone={st.tone} />
               {Number(m.reschedule_count ?? 0) > 0 ? <StatusPill label={`rescheduled ${m.reschedule_count}×`} tone="warning" dot={false} /> : null}
             </View>
+            {cal.valid && m.status !== "cancelled" ? (
+              <Button label="Add to calendar" size="sm" variant="secondary" icon={<Feather name="calendar" size={14} color={palette.ink} />} onPress={() => setCalOpen(true)} style={{ marginTop: spacing.md, alignSelf: "flex-start" }} />
+            ) : null}
           </Card>
 
           {/* Prep brief */}
@@ -254,7 +287,7 @@ export default function MeetingDetail() {
 
           {/* Status + actions */}
           <Card style={{ marginTop: spacing.lg }}>
-            <SelectField label="Status" value={status} options={MEETING_STATUSES.map((s) => ({ value: s, label: titleCase(s) }))} onChange={setStatus} />
+            <SelectField label="Status" value={status} options={statusChoices} onChange={setStatus} />
             <View style={{ flexDirection: "row", gap: spacing.md }}>
               {status !== "completed" ? (
                 <View style={{ flex: 1 }}><Button label="Mark completed" variant="secondary" loading={busy} onPress={() => save("completed")} icon={<Feather name="check-circle" size={15} color={palette.success} />} full /></View>
@@ -372,6 +405,11 @@ export default function MeetingDetail() {
         </Animated.View>
       </ScrollView>
       </KeyboardAvoidingView>
+      <BottomSheet visible={calOpen} onClose={() => setCalOpen(false)} title="Add to calendar">
+        <Button label="Google Calendar" variant="secondary" full onPress={() => openCal(cal.google)} style={{ marginBottom: spacing.sm }} />
+        <Button label="Outlook" variant="secondary" full onPress={() => openCal(cal.outlook)} style={{ marginBottom: spacing.sm }} />
+        <Button label="Calendar file (.ics)" variant="secondary" full loading={icsBusy} icon={<Feather name="share" size={15} color={palette.ink} />} onPress={shareIcs} />
+      </BottomSheet>
       <AttendeePicker visible={pickerOpen} onClose={() => setPickerOpen(false)} taken={attendees}
         onPick={(a) => { setAttendees((p) => [...p, a]); setPickerOpen(false); }} />
     </View>

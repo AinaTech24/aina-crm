@@ -23,6 +23,10 @@ describe("verbatim copies of CRM rule files", () => {
   const pairs: Array<[string, string]> = [
     [`${__dirname}/../request-types.ts`, `${ROOT}/src/lib/tasks/request-types.ts`],
     [`${__dirname}/../../meetings/agenda.ts`, `${ROOT}/src/lib/review-meetings/agenda.ts`],
+    [`${__dirname}/../../meetings/status-choices.ts`, `${ROOT}/src/lib/review-meetings/status-choices.ts`],
+    [`${__dirname}/../../meetings/calendar-links.ts`, `${ROOT}/src/lib/review-meetings/calendar-links.ts`],
+    [`${__dirname}/../collaborators.ts`, `${ROOT}/src/lib/tasks/collaborators.ts`],
+    [`${__dirname}/../request-lines.ts`, `${ROOT}/src/lib/tasks/request-lines.ts`],
   ];
   for (const [copy, source] of pairs) {
     const src = read(source);

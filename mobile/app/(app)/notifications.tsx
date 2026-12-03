@@ -1,7 +1,8 @@
 /**
  * Notification inbox — what the firm's engine has been trying to tell this RM
- * (birthdays today, SLA breaches, workflow alerts). Unread first with a dot;
- * tapping opens the linked record and marks it read.
+ * (birthdays today, SLA breaches, workflow alerts), grouped by India day
+ * (Today · Yesterday · date). Unread carry a dot; tapping opens the linked
+ * record and marks it read.
  */
 
 import React from "react";
@@ -14,8 +15,9 @@ import { Text } from "../../src/components/ui/Text";
 import { Skeleton } from "../../src/components/ui/Skeleton";
 import { ScreenHeader } from "../../src/components/ui/ScreenHeader";
 import { useNotifications, useMarkRead, isUnread, unreadCount, type AppNotification } from "../../src/features/notifications/api";
+import { groupByDay } from "../../src/features/notifications/group";
 import { toMobileRoute } from "../../src/features/command-center/api";
-import { timeAgo } from "../../src/lib/format";
+import { timeAgo, fmtTime } from "../../src/lib/format";
 import { spacing, palette, radius, fontWeight } from "../../src/theme/tokens";
 import { toneColors } from "../../src/theme";
 
@@ -25,6 +27,7 @@ export default function Notifications() {
   const markRead = useMarkRead();
 
   const rows = data?.notifications ?? [];
+  const groups = React.useMemo(() => groupByDay(rows), [rows]);
   const unread = unreadCount(data);
 
   const open = (n: AppNotification) => {
@@ -56,19 +59,25 @@ export default function Notifications() {
             <Text variant="body" tone="muted">Nothing to catch up on.</Text>
           </View>
         ) : (
-          <Card flat style={{ padding: 0, overflow: "hidden" }}>
-            {rows.map((n, i) => (
-              <Pressable key={n.id ?? i} accessibilityRole="button" style={[styles.row, i < rows.length - 1 && styles.divider, isUnread(n) && styles.unreadRow]} onPress={() => open(n)}>
-                <View style={[styles.dot, { backgroundColor: isUnread(n) ? palette.brand : "transparent" }]} />
-                <View style={{ flex: 1 }}>
-                  <Text variant="body" numberOfLines={2} style={{ fontWeight: (isUnread(n) ? fontWeight.semibold : fontWeight.regular) }}>{n.title ?? "Notification"}</Text>
-                  {n.body ? <Text variant="caption" tone="muted" numberOfLines={2} style={{ marginTop: 2 }}>{n.body}</Text> : null}
-                  <Text variant="caption" tone="faint" style={{ marginTop: 4 }}>{timeAgo(n.createdAt)}</Text>
-                </View>
-                {n.linkUrl && toMobileRoute(n.linkUrl) ? <Feather name="chevron-right" size={16} color={palette.faint} /> : null}
-              </Pressable>
-            ))}
-          </Card>
+          groups.map((g) => (
+            <View key={g.key || "undated"} style={{ marginBottom: spacing.lg }}>
+              <Text variant="caption" tone="faint" style={styles.dayTitle} accessibilityRole="header">{g.label.toUpperCase()}</Text>
+              <Card flat style={{ padding: 0, overflow: "hidden" }}>
+                {g.items.map((n, i) => (
+                  <Pressable key={n.id ?? i} accessibilityRole="button" style={[styles.row, i < g.items.length - 1 && styles.divider, isUnread(n) && styles.unreadRow]} onPress={() => open(n)}>
+                    <View style={[styles.dot, { backgroundColor: isUnread(n) ? palette.brand : "transparent" }]} />
+                    <View style={{ flex: 1 }}>
+                      <Text variant="body" numberOfLines={2} style={{ fontWeight: (isUnread(n) ? fontWeight.semibold : fontWeight.regular) }}>{n.title ?? "Notification"}</Text>
+                      {n.body ? <Text variant="caption" tone="muted" numberOfLines={2} style={{ marginTop: 2 }}>{n.body}</Text> : null}
+                      {/* The day is the header: today shows how long ago, older days the time. */}
+                      <Text variant="caption" tone="faint" style={{ marginTop: 4 }}>{g.label === "Today" ? timeAgo(n.createdAt) : fmtTime(n.createdAt)}</Text>
+                    </View>
+                    {n.linkUrl && toMobileRoute(n.linkUrl) ? <Feather name="chevron-right" size={16} color={palette.faint} /> : null}
+                  </Pressable>
+                ))}
+              </Card>
+            </View>
+          ))
         )}
       </Screen>
     </View>
@@ -76,6 +85,7 @@ export default function Notifications() {
 }
 
 const styles = StyleSheet.create({
+  dayTitle: { letterSpacing: 0.6, marginBottom: spacing.sm },
   row: { flexDirection: "row", alignItems: "flex-start", gap: spacing.md, paddingVertical: spacing.md, paddingHorizontal: spacing.lg },
   unreadRow: { backgroundColor: palette.brandLight },
   divider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: palette.line },

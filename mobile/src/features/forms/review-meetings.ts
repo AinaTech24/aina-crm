@@ -21,6 +21,8 @@
 import type { FormSpec } from "./types";
 import { istToIso } from "../../components/form/due";
 import { clientNameById, leadNameById, presetName } from "./pickers";
+import { MEETING_INITIAL_STATUS_CHOICES, statusOptions } from "../meetings/status-choices";
+import { jitsiLink, isJitsiLink } from "../meetings/video-link";
 
 // 15-minute time slots across the day, labelled 12-hour (mirrors TIME_SLOTS).
 const TIME_SLOTS: Array<{ value: string; label: string }> = (() => {
@@ -81,12 +83,27 @@ export const reviewMeetingForm: FormSpec = {
       rmId: "",
       coAttendeeIds: [],
       status: "scheduled",
+      _videoLink: false,
+      _videoLinkUrl: "",
     };
   },
 
   // Only the chosen subject's picker shows (web: Client / Lead / Family tabs);
-  // a family meeting is always a review.
-  derive: (v) => (v.subjectKind === "family" && v.category !== "review" ? { category: "review" } : null),
+  // a family meeting is always a review. "Generate video link" puts a Jitsi
+  // room in Location / link and sets the mode to Online; switched off, the
+  // generated link goes again (a link typed over it stays).
+  derive: (v) => {
+    const out: Record<string, any> = {};
+    if (v.subjectKind === "family" && v.category !== "review") out.category = "review";
+    if (v._videoLink && !v._videoLinkUrl) {
+      const link = jitsiLink();
+      Object.assign(out, { _videoLinkUrl: link, locationOrLink: link, meetingMode: "online" });
+    } else if (!v._videoLink && v._videoLinkUrl) {
+      out._videoLinkUrl = "";
+      if (v.locationOrLink === v._videoLinkUrl && isJitsiLink(v.locationOrLink)) out.locationOrLink = "";
+    }
+    return Object.keys(out).length ? out : null;
+  },
 
   validate: (v) => {
     const e: Record<string, string> = {};
@@ -186,13 +203,12 @@ export const reviewMeetingForm: FormSpec = {
         { key: "meetingTime", label: "Time", type: "select", options: TIME_SLOTS },
         { key: "durationMinutes", label: "Duration (minutes)", type: "number" },
         {
+          // Scheduled, or a meeting already over: Completed / Cancelled is a
+          // record — no reminder, client confirmation or clash check (CRM 2026-12-02).
           key: "status",
           label: "Initial status",
           type: "select",
-          options: [
-            { value: "scheduled", label: "Scheduled" },
-            { value: "confirmed", label: "Confirmed" },
-          ],
+          options: statusOptions(MEETING_INITIAL_STATUS_CHOICES).map(([value, label]) => ({ value, label })),
         },
         {
           key: "rmId",
@@ -216,6 +232,8 @@ export const reviewMeetingForm: FormSpec = {
           lookupFilter: (u, form) => u.id !== form.rmId,
           help: "Up to 10.",
         },
+        // The web's "Generate link": a ready Jitsi room, and the mode becomes Online.
+        { key: "_videoLink", label: "Generate video link", type: "switch" },
         { key: "locationOrLink", label: "Location / link" },
         { key: "discussionPoints", label: "Discussion points (agenda)", type: "textarea" },
       ],

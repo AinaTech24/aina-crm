@@ -22,7 +22,8 @@ export const CACHE_MAX_AGE_MS = 24 * 60 * 60_000;
 /** Query families that must never be restored from disk. */
 const NEVER_PERSIST = new Set<string>([
   "search",       // typed-ahead results — stale and large
-  "notifications" // must reflect the server, not a snapshot
+  "notifications", // must reflect the server, not a snapshot
+  "my-pay"        // salary, loans, tax: never written to the phone's disk
 ]);
 
 export const createQueryPersister = (owner: string) => createAsyncStoragePersister({

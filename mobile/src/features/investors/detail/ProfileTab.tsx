@@ -11,6 +11,9 @@
 
 import React from "react";
 import { View, StyleSheet } from "react-native";
+import { useRouter } from "expo-router";
+import { useMe } from "../../../api/me";
+import { NOMINEE_IDENTITY_FLAG } from "../client-form";
 import { Text } from "../../../components/ui/Text";
 import { palette, radius, spacing, fontWeight } from "../../../theme/tokens";
 import { inr, fmtDate, titleCase } from "../../../lib/format";
@@ -39,6 +42,9 @@ export function ProfileTab({ d }: { d: any }) {
   const personal = hasPersonalDetails(type);
   const adult = hasAdultDetails(type);
   const keep = (rows: [string, any, boolean?][]) => rows.filter((r) => r[2] !== false).map(([l, v]) => [l, v] as [string, any]);
+  const router = useRouter();
+  // A firm on the nominee Identity Number layout (web NomineeSection): Identity Type + Number, no Aadhaar.
+  const identity = useMe().data?.license?.featureFlags?.[NOMINEE_IDENTITY_FLAG] === true;
 
   return (
     <View>
@@ -51,8 +57,13 @@ export function ProfileTab({ d }: { d: any }) {
             <FieldRow label="Relation" value={titleCase(n.relation)} />
             {n.dob ? <FieldRow label="DOB" value={fmtDate(n.dob)} /> : null}
             {n.mobile ? <FieldRow label="Mobile" value={n.mobile} /> : null}
-            {n.pan ? <FieldRow label="PAN" value={n.pan} /> : null}
+            {identity && n.idType ? <FieldRow label="Identity Type" value={n.idType} /> : null}
+            {n.pan ? <FieldRow label={identity ? "Identity Number" : "PAN"} value={n.pan} /> : null}
+            {!identity && n.aadhaarLast4 ? <FieldRow label="Aadhaar" value={`XXXX XXXX ${n.aadhaarLast4}`} /> : null}
             {n.sharePct != null ? <FieldRow label="Share %" value={`${n.sharePct}%`} /> : null}
+            {n.panDocKey || (!identity && n.aadhaarDocKey) ? (
+              <FieldRow label="On file" value={identity ? "Document" : [n.panDocKey ? "PAN document" : null, n.aadhaarDocKey ? "Aadhaar document" : null].filter(Boolean).join(", ")} />
+            ) : null}
           </View>
         ))}
       </Section>
@@ -65,6 +76,12 @@ export function ProfileTab({ d }: { d: any }) {
         {referrals.length === 0 ? <Empty text="No referrals recorded." /> : referrals.map((r, idx) => (
           <View key={idx} style={idx > 0 ? styles.sep : undefined}>
             <FieldRow label="Name" value={r.name} />
+            {r.refId && (r.kind === "client" || r.kind === "lead") ? (
+              <View style={styles.refLink}>
+                <Text variant="secondary" style={{ flex: 1 }}>{r.kind === "client" ? "Client in CRM" : "Lead in CRM"}</Text>
+                <Text variant="secondary" tone="brand" onPress={() => router.push((r.kind === "client" ? `/m/investors/${r.refId}` : `/m/leads/${r.refId}`) as any)} accessibilityRole="link">Open</Text>
+              </View>
+            ) : null}
             <FieldRow label="Relation" value={titleCase(r.relation)} />
             {r.mobile ? <FieldRow label="Mobile" value={r.mobile} /> : null}
             {r.email ? <FieldRow label="Email" value={r.email} /> : null}
@@ -266,6 +283,7 @@ function TypeCard({ type, td, dob }: { type?: string; td: any; dob?: string | nu
 }
 
 const styles = StyleSheet.create({
+  refLink: { flexDirection: "row", alignItems: "center", gap: spacing.md, paddingVertical: spacing.sm, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: palette.lineSoft },
   missingWrap: { flexDirection: "row", flexWrap: "wrap", gap: spacing.xs },
   missingChip: { borderRadius: radius.pill, paddingHorizontal: spacing.sm, paddingVertical: 2, backgroundColor: palette.warning + "14" },
   sep: { marginTop: spacing.sm, paddingTop: spacing.sm, borderTopWidth: 1, borderTopColor: palette.line },

@@ -62,11 +62,11 @@ const TASK_STATUS: Record<string, Badge> = {
 const MEETING_STATUS: Record<string, Badge> = {
   scheduled: { label: "Scheduled", tone: "info" },
   confirmed: { label: "Confirmed", tone: "brand" },
-  in_progress: { label: "In Progress", tone: "brand" },
+  in_progress: { label: "In progress", tone: "brand" },
   completed: { label: "Completed", tone: "success" },
   rescheduled: { label: "Rescheduled", tone: "warning" },
   cancelled: { label: "Cancelled", tone: "neutral" },
-  no_show: { label: "No Show", tone: "danger" },
+  no_show: { label: "No-show", tone: "danger" },
 };
 
 const ENTRY_STATUS: Record<string, Badge> = {

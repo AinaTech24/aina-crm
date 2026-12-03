@@ -9,8 +9,8 @@
  *   exited / closed → Reactivate (PATCH status active) and open the record
  *   anyone else     → Open the client
  *
- * A client in the Trash is not searchable; the 409 on Save still says so.
- * It only informs — the form still submits.
+ * A client in the Trash is not searchable; the 409 on Save offers Restore
+ * (ExistingClientNotice, the form's on409). It only informs — the form still submits.
  */
 
 import React, { useState } from "react";

@@ -1,6 +1,7 @@
 /**
  * Overview tab — client health score, the risk/nominee/KYC/review summary grid,
- * and the review-cadence editor (PATCHes reviewFrequency).
+ * the client's open tasks (one-tap complete) and upcoming meetings, and the
+ * review-cadence editor (PATCHes reviewFrequency).
  */
 
 import React, { useEffect, useState } from "react";
@@ -15,6 +16,7 @@ import { useSetReviewCadence } from "../api";
 import { canNominate, clientTypeLabel } from "../client-types";
 import { ClientOpportunities } from "../../opportunities/ClientOpportunities";
 import { RecordNotes } from "../../notes/RecordNotes";
+import { ClientWork } from "./ClientWork";
 
 const healthTone = (n: number) => (n >= 70 ? palette.success : n >= 40 ? palette.warning : palette.danger);
 const BAND_LABEL: Record<string, string> = { green: "Healthy", amber: "Watch", red: "At risk" };
@@ -77,6 +79,8 @@ export function OverviewTab({ d, id, startOpportunity }: { d: any; id: string; s
           <SummaryCard label="Last review" value={inv.lastReviewAt ? timeAgo(inv.lastReviewAt) : "Never"} sub={inv.nextReviewAt ? `Next ${fmtDate(inv.nextReviewAt)}` : "No next set"} />
         </View>
       </Section>
+
+      <ClientWork d={d} id={id} />
 
       <ClientOpportunities investorId={id} startWith={startOpportunity} />
 

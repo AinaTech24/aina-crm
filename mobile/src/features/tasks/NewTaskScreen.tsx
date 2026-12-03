@@ -23,6 +23,13 @@
  * over what the screen was opened with or a template sets. Opened from a
  * client / lead (?relatedInvestorId= / ?relatedLeadId=, + ?name=) the record
  * is already picked, by name.
+ *
+ * Collaborators (CRM 0301): teammates who work on it with the assignee, up to
+ * ten, never the assignee. Two firm flags, as on the web: `taskRequestTable`
+ * (ddb7893c) turns the request into a TABLE — several requests on one task,
+ * each for the client or a family member (request-lines.ts / line-values.ts);
+ * `taskAttachmentsMulti` (341dc3db) lets files be picked here, uploaded once
+ * the task exists.
  */
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
@@ -50,12 +57,18 @@ import { toast } from "../../lib/toast";
 import { useSearch } from "../search/api";
 import { useTeam } from "../team/api";
 import { useMeetings } from "../meetings/api";
-import { useSchemeSearch, type SchemeHit } from "../proposals/api";
 import {
   REQUEST_TYPE_BY_KEY, REDEMPTION_ROUTE_CHECKLISTS, FREQUENCIES, CATEGORY_LABEL, INSURANCE_TASKS_FLAG,
   requestTypesFor, rowFieldLabel, fieldLabel, categoryOfType,
   type TaskCategory, type RequestType,
 } from "./request-types";
+import { TASK_REQUEST_TABLE_FLAG, channelOfLines, checklistForLines, taskTypeForLines, titleForLines, totalOfLines } from "./request-lines";
+import { emptyLine, keepLinesForCategory, reassignToMembers, tableLines, type FamilyMember, type LineValues } from "./line-values";
+import { RequestLinesEditor } from "./RequestLinesEditor";
+import { Pick, SchemePicker } from "./pickers";
+import { CollaboratorPicker } from "./CollaboratorPicker";
+import { cleanCollaborators } from "./collaborators";
+import { TASK_ATTACHMENTS_FLAG, addPickedFiles, fileSize, pickTaskFiles, uploadSummary, uploadTaskFiles, type PickSource, type PickedFile } from "./attachments";
 import { palette, radius, spacing, fontWeight } from "../../theme/tokens";
 import { reminderIso } from "../../lib/due";
 
@@ -106,6 +119,10 @@ export function NewTaskScreen({ params }: { params: Record<string, string | unde
   const redemptionRoute = me?.license?.featureFlags?.redemptionOnlineOffline === true;
   /** The firm's `insuranceTasks` flag: the Insurance category. */
   const insuranceTasks = me?.license?.featureFlags?.[INSURANCE_TASKS_FLAG] === true;
+  /** The firm's `taskRequestTable` flag: requests are rows — several per task, any family member. */
+  const tableOn = me?.license?.featureFlags?.[TASK_REQUEST_TABLE_FLAG] === true;
+  /** The firm's `taskAttachmentsMulti` flag: attach files while creating. */
+  const filesOn = me?.license?.featureFlags?.[TASK_ATTACHMENTS_FLAG] === true;
 
   const [templateId, setTemplateId] = useState("");
   // Opened from a client's / lead's page with its name (?name=): picked at once, no lookup.
@@ -144,6 +161,10 @@ export function NewTaskScreen({ params }: { params: Record<string, string | unde
   /** The list a request put in — a request change may replace it; a template's or an empty one is filled. */
   const [autoList, setAutoList] = useState(false);
   const [newItem, setNewItem] = useState("");
+  const [collaboratorIds, setCollaboratorIds] = useState<string[]>([]);
+  const [lines, setLines] = useState<LineValues[]>([]);
+  const [files, setFiles] = useState<PickedFile[]>([]);
+  const [filesOpen, setFilesOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   // Two taps land before `busy` re-renders the button: one task, not two.
   const saving = useRef(false);
@@ -155,24 +176,62 @@ export function NewTaskScreen({ params }: { params: Record<string, string | unde
     loadTaskPrefs().then(setPrefs, () => setPrefs(null));
   }, []);
 
-  const req: RequestType | undefined = category !== "general" && requestKey ? REQUEST_TYPE_BY_KEY[requestKey] : undefined;
+  /** The request table is on for this task (the flag, and a request type picked). */
+  const tableMode = tableOn && category !== "general";
+  const req: RequestType | undefined = !tableMode && category !== "general" && requestKey ? REQUEST_TYPE_BY_KEY[requestKey] : undefined;
+
+  // The table's Member choices: the client and the family members the viewer can open.
+  const membersQ = useQuery({
+    queryKey: ["family-members", client?.id],
+    enabled: tableOn && !!client?.id,
+    queryFn: () => api.get<{ members?: FamilyMember[] }>(`/api/investors/${client!.id}/family-members`).then((r) => r.members ?? []),
+    staleTime: 5 * 60_000,
+  });
+  const members: FamilyMember[] = useMemo(() => {
+    if (!client) return [];
+    const list = Array.isArray(membersQ.data) ? membersQ.data : [];
+    return list.length ? list : [{ id: client.id, name: client.name, role: "", isSelf: true }];
+  }, [client, membersQ.data]);
+  const membersSig = members.map((m) => m.id).join(",");
+  // Rows for someone no longer in the list (another client picked) move to the client.
+  useEffect(() => { if (client) setLines((ls) => reassignToMembers(ls, members, client.id)); }, [membersSig, client?.id]);
+  // Table mode starts with one empty row.
+  useEffect(() => { if (tableMode && lines.length === 0) setLines([emptyLine(client?.id ?? "")]); }, [tableMode]);
+  const lineSig = lines.map((l) => `${l.investorId}:${l.requestKey}:${l.mode}`).join("|");
+  const pickedLines = useMemo(() => lines.filter((l) => l.requestKey).map((l) => ({ investorId: l.investorId, requestKey: l.requestKey, mode: l.mode || undefined })), [lineSig]);
   const routeOn = redemptionRoute && requestKey === "redemption";
   const hasF = (f: string) => !!req?.fields.includes(f as any);
   const hasR = (f: string) => !!req?.rowFields.includes(f as any);
 
   // The title a request suggests — "Redemption — Rajesh Patel" / "Online KYC — Rajesh Patel" — until the RM types one.
   const autoTitle = useMemo(() => {
+    if (tableMode) return titleForLines(pickedLines, client?.name ?? "");
     if (!req) return "";
     const label = req.key === "kyc_renewal" && kycMode ? KYC_MODES.find((m) => m.key === kycMode)?.label ?? req.label : req.label;
     return client ? `${label} — ${client.name}` : label;
-  }, [req, kycMode, client]);
+  }, [req, kycMode, client, tableMode, pickedLines]);
   // An untouched title follows the request — and empties when it goes (General).
   useEffect(() => { if (!titleTouched) setTitle(autoTitle); }, [autoTitle, titleTouched]);
 
   const seedChecklist = (texts: string[]) => { setChecklist(texts.map((text) => ({ id: newId(), text }))); setAutoList(true); };
 
+  // Table mode: the sub-tasks follow the rows' requests — until someone edits the list or a template brings its own.
+  useEffect(() => {
+    if (!tableMode || !(checklist.length === 0 || autoList)) return;
+    const items = checklistForLines(pickedLines, { redemptionRoute });
+    setChecklist(items.map((text) => ({ id: newId(), text })));
+    setAutoList(items.length > 0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lineSig, tableMode, redemptionRoute]);
+
   const changeCategory = (c: TaskCategory) => {
     if (c === category) return;
+    if (tableOn && c !== "general") {
+      // Rows of another type go; who each row is for stays.
+      setCategory(c); setRequestKey("");
+      setLines((ls) => keepLinesForCategory(ls, c, client?.id ?? ""));
+      return;
+    }
     setCategory(c); setRequestKey(""); setMode(""); setKycMode(""); setRows([emptyRow()]);
     if (autoList) { setChecklist([]); setAutoList(false); }
   };
@@ -208,7 +267,12 @@ export function NewTaskScreen({ params }: { params: Record<string, string | unde
     if (templateId) return;
     if (r.priority && !prioTouched.current) setPriority(r.priority);
     if (!r.category || typeTouched.current) return;
-    if (r.category !== "general" && r.requestKey) { setCategory(r.category); changeRequest(r.requestKey); }
+    if (r.category !== "general" && r.requestKey) {
+      setCategory(r.category);
+      // Table mode: the last request used is the first row.
+      if (tableOn) setLines([emptyLine(client?.id ?? "", r.requestKey)]);
+      else changeRequest(r.requestKey);
+    }
     else if (r.kind === "custom" && r.customType) { setKind("custom"); setCustomType(r.customType); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prefs, me, meQ.isFetched]);
@@ -225,7 +289,11 @@ export function NewTaskScreen({ params }: { params: Record<string, string | unde
       return;
     }
     const cat = categoryOfType(t.taskType);
-    if (t.taskType && cat !== "general") { setCategory(cat); setRequestKey(REQUEST_TYPE_BY_KEY[t.taskType] ? t.taskType : ""); }
+    if (t.taskType && cat !== "general" && tableOn) {
+      // Table mode: the template's request becomes the first row.
+      setCategory(cat); setRequestKey("");
+      setLines([emptyLine(client?.id ?? "", REQUEST_TYPE_BY_KEY[t.taskType] ? t.taskType : "")]);
+    } else if (t.taskType && cat !== "general") { setCategory(cat); setRequestKey(REQUEST_TYPE_BY_KEY[t.taskType] ? t.taskType : ""); }
     else if (t.taskType && t.taskType !== "follow_up") { setCategory("general"); setKind("custom"); setCustomType(t.taskType); }
     if (!titleTouched || !title.trim() || (prev && title === prev.name)) { setTitle(t.name); setTitleTouched(true); }
     if (t.description && !description.trim()) { setDescription(t.description); setMoreOpen(true); }
@@ -242,7 +310,9 @@ export function NewTaskScreen({ params }: { params: Record<string, string | unde
     if (saving.current) return;
     if (title.trim().length < 2) return toast.error("Say what needs doing.");
     if (category === "general" && kind === "custom" && !customType.trim()) return toast.error("Name the kind of task.");
-    if (category !== "general") {
+    const table = tableMode ? tableLines(lines, client, members) : null;
+    if (table && "error" in table) return toast.error(table.error);
+    if (category !== "general" && !tableMode) {
       if (!req) return toast.error(`Pick the ${CATEGORY_LABEL[category].toLowerCase()} request.`);
       if (!client) return toast.error("Pick the client this request is for.");
     }
@@ -270,6 +340,9 @@ export function NewTaskScreen({ params }: { params: Record<string, string | unde
       assigneeId: assigneeId || undefined,
       requiresApproval: requiresApproval || undefined,
     };
+    // The assignee is already on the task, however they got into this list.
+    const workers = cleanCollaborators(collaboratorIds, assigneeId || me?.user?.id);
+    if (workers.length) payload.collaboratorIds = workers;
     if (reminder !== "none" && dueAt) payload.remindAt = reminderIso(dueAt, REMIND_MIN[reminder] ?? 0);
     const items = checklist
       .map((c) => ({
@@ -306,6 +379,15 @@ export function NewTaskScreen({ params }: { params: Record<string, string | unde
         } : {}),
       };
     }
+    // The request table: the task's type, total and mode come from its rows.
+    if (table && "lines" in table) {
+      payload.type = taskTypeForLines(table.lines);
+      const total = totalOfLines(table.lines);
+      if (total != null) payload.boValue = total;
+      const channel = channelOfLines(table.lines);
+      if (channel) payload.boChannel = channel;
+      payload.request = { lines: table.lines };
+    }
     if (client) payload.relatedInvestorId = client.id;
     if (lead) payload.relatedLeadId = lead.id;
     if (relatedMeetingId) payload.relatedMeetingId = relatedMeetingId;
@@ -313,11 +395,19 @@ export function NewTaskScreen({ params }: { params: Record<string, string | unde
     saving.current = true;
     setBusy(true);
     try {
-      const j = await api.post<{ id: string; businessEntryId?: string | null; businessNotBooked?: string }>("/api/tasks", payload);
-      if (j.businessEntryId) toast.success("Task created — booked in Business entries as a draft, confirmed when the task is completed.");
+      const j = await api.post<{ id: string; businessEntryId?: string | null; businessEntryIds?: string[]; businessNotBooked?: string }>("/api/tasks", payload);
+      if (Array.isArray(j.businessEntryIds) && j.businessEntryIds.length > 1) toast.success(`Task created — ${j.businessEntryIds.length} Business entries booked as drafts (one per client), confirmed when the task is completed.`);
+      else if (j.businessEntryId) toast.success("Task created — booked in Business entries as a draft, confirmed when the task is completed.");
       else if (j.businessNotBooked === "not_allowed") toast.info("Task created, but your role cannot book Business entries — ask Operations to add it.");
       else toast.success("Task created");
-      void saveTaskPrefs({ type: payload.type, priority });
+      // The files picked here go up now that the task exists.
+      if (filesOn && files.length && typeof j.id === "string") {
+        const sum = uploadSummary(await uploadTaskFiles(j.id, files));
+        sum.ok ? toast.success(sum.message) : toast.error(`${sum.message} Add them from the task's Attachments.`);
+        qc.invalidateQueries({ queryKey: ["task-attachments", j.id] });
+      }
+      // A mixed table is "multi_…" — the first row's request is what to start on next time.
+      void saveTaskPrefs({ type: table && "lines" in table ? table.lines[0].requestKey : payload.type, priority });
       qc.invalidateQueries({ queryKey: ["tasks"] });
       qc.invalidateQueries({ queryKey: ["task-kpis"] });
       router.back();
@@ -330,12 +420,23 @@ export function NewTaskScreen({ params }: { params: Record<string, string | unde
   };
 
   const people = (team.data?.rows ?? []).filter((u) => (u.status ?? "active") === "active").map((u) => ({ value: u.id, label: u.id === me?.user?.id ? `${u.name} (me)` : u.name ?? "—" }));
+  const workerCount = cleanCollaborators(collaboratorIds, assigneeId || me?.user?.id).length;
+
+  const pickFiles = async (source: PickSource) => {
+    let picked: PickedFile[];
+    try { picked = await pickTaskFiles(source, true); }
+    catch (e: any) { toast.error(e?.message ?? "Couldn't open the picker"); return; }
+    if (!picked.length) return;
+    const r = addPickedFiles(files, picked);
+    setFiles(r.files);
+    if (r.skipped.length) toast.info(`Not added: ${r.skipped.join(", ")}`);
+  };
 
   // The folded blocks' one-liners.
   const due = splitDue(dueDate);
   const whenSummary = [
     due.day ? `Due ${dayLabel(due.day)}${due.time ? ` ${timeLabel(due.time)}` : ""}` : "No due date",
-    assigneeId ? people.find((p) => p.value === assigneeId)?.label ?? "Assigned" : "Me",
+    (assigneeId ? people.find((p) => p.value === assigneeId)?.label ?? "Assigned" : "Me") + (workerCount ? ` +${workerCount}` : ""),
     PRIORITIES.find((p) => p.key === priority)?.label ?? priority,
   ].join(" · ");
   const moreSummary = [
@@ -376,7 +477,9 @@ export function NewTaskScreen({ params }: { params: Record<string, string | unde
           />
           <View style={{ height: spacing.md }} />
 
-          {category !== "general" ? (
+          {tableMode ? (
+            <RequestLinesEditor lines={lines} members={members} category={category as Exclude<TaskCategory, "general">} onChange={(ls) => { typeTouched.current = true; setLines(ls); }} />
+          ) : category !== "general" ? (
             <>
               <SelectField label={`${CATEGORY_LABEL[category]} request`} required value={requestKey || null} placeholder="Pick the request" options={requestTypesFor(category).map((r) => ({ value: r.key, label: r.label }))}
                 onChange={(k) => { typeTouched.current = true; changeRequest(k); }} />
@@ -404,6 +507,7 @@ export function NewTaskScreen({ params }: { params: Record<string, string | unde
           <DateField label="Entry date" value={entryDate} onChange={setEntryDate} />
           <DueDateField label="Due" value={dueDate} onChange={setDueDate} extraChips={[{ label: "3 days", days: 3 }, { label: "1 week", days: 7 }]} />
           <SelectField label="Assign to" value={assigneeId} placeholder="Me" options={people} onChange={setAssigneeId} />
+          <CollaboratorPicker label="Collaborators (optional)" value={collaboratorIds} onChange={setCollaboratorIds} people={people} exclude={assigneeId || me?.user?.id} />
           <Text variant="label" tone="muted" style={{ marginBottom: spacing.xs }}>Priority</Text>
           <Segmented options={PRIORITIES} value={priority} onChange={(v) => { prioTouched.current = true; setPriority(v); }} />
         </CollapsibleSection>
@@ -433,6 +537,24 @@ export function NewTaskScreen({ params }: { params: Record<string, string | unde
             onChange={setRelatedMeetingId}
           />
         </CollapsibleSection>
+
+        {filesOn ? (
+          <CollapsibleSection title="Attachments" open={filesOpen} onToggle={() => setFilesOpen((v) => !v)} summary={files.length ? `${files.length} file${files.length === 1 ? "" : "s"}` : "None"}>
+            {files.map((f) => (
+              <View key={`${f.name}|${f.size ?? ""}`} style={styles.item}>
+                <Feather name={f.mime.startsWith("image/") ? "image" : "file"} size={15} color={palette.muted} />
+                <Text variant="body" style={{ flex: 1 }} numberOfLines={1}>{f.name}</Text>
+                {fileSize(f.size) ? <Text variant="caption" tone="muted">{fileSize(f.size)}</Text> : null}
+                <Pressable onPress={() => setFiles((l) => l.filter((x) => x !== f))} hitSlop={8} accessibilityRole="button" accessibilityLabel={`Remove ${f.name}`}><Feather name="x" size={15} color={palette.faint} /></Pressable>
+              </View>
+            ))}
+            <View style={{ flexDirection: "row", gap: spacing.sm, marginTop: spacing.sm }}>
+              <View style={{ flex: 1 }}><Button label="Camera" size="sm" variant="secondary" full icon={<Feather name="camera" size={14} color={palette.ink} />} onPress={() => pickFiles("camera")} /></View>
+              <View style={{ flex: 1 }}><Button label="Photos" size="sm" variant="secondary" full icon={<Feather name="image" size={14} color={palette.ink} />} onPress={() => pickFiles("library")} /></View>
+              <View style={{ flex: 1 }}><Button label="Files" size="sm" variant="secondary" full icon={<Feather name="file" size={14} color={palette.ink} />} onPress={() => pickFiles("files")} /></View>
+            </View>
+          </CollapsibleSection>
+        ) : null}
 
         <CollapsibleSection title="Sub-tasks" open={subOpen} onToggle={() => setSubOpen((v) => !v)} summary={subSummary}>
           {checklist.map((c) => (
@@ -481,21 +603,6 @@ function CategoryPicker({ options, value, onChange }: { options: Array<{ key: Ta
           </Pressable>
         );
       })}
-    </View>
-  );
-}
-
-function Pick({ label, value, onPress, onClear }: { label: string; value?: string | null; onPress: () => void; onClear?: () => void }) {
-  return (
-    <View style={{ marginBottom: spacing.lg }}>
-      <Text variant="label" tone="muted" style={{ marginBottom: spacing.xs }}>{label}</Text>
-      <View style={{ flexDirection: "row", gap: spacing.sm, alignItems: "center" }}>
-        <Pressable onPress={onPress} style={styles.pickBox} accessibilityRole="button">
-          <Feather name="search" size={15} color={palette.faint} />
-          <Text style={{ flex: 1, color: value ? palette.ink : palette.faint }} numberOfLines={1}>{value || "Search…"}</Text>
-        </Pressable>
-        {onClear ? <Pressable onPress={onClear} hitSlop={8} accessibilityLabel="Clear"><Feather name="x" size={18} color={palette.muted} /></Pressable> : null}
-      </View>
     </View>
   );
 }
@@ -558,30 +665,11 @@ function SchemeRow({ index, row, req, onChange, onRemove }: { index: number; row
   );
 }
 
-function SchemePicker({ onClose, onPick }: { onClose: () => void; onPick: (s: SchemeHit) => void }) {
-  const [q, setQ] = useState("");
-  const res = useSchemeSearch(q, null, { regularOnly: false });
-  return (
-    <BottomSheet visible onClose={onClose} title="Pick a scheme">
-      {res.data?.masterEmpty ? <Text variant="caption" style={{ color: palette.warning, marginBottom: spacing.sm }}>The firm's Scheme Master is empty — sync it in the CRM first.</Text> : null}
-      <SearchBar value={q} onChangeText={setQ} placeholder="Search the Scheme Master…" />
-      <ScrollView style={{ maxHeight: 360, marginTop: spacing.sm }} keyboardShouldPersistTaps="handled">
-        {(res.data?.schemes ?? []).map((s) => (
-          <Pressable key={s.schemeCode} style={styles.item} onPress={() => onPick(s)}>
-            <View style={{ flex: 1 }}><Text variant="body" numberOfLines={2}>{s.schemeName}</Text><Text variant="caption" tone="muted" numberOfLines={1}>{[s.amc, s.category].filter(Boolean).join(" · ")}</Text></View>
-          </Pressable>
-        ))}
-      </ScrollView>
-    </BottomSheet>
-  );
-}
-
 const styles = StyleSheet.create({
   subtask: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: palette.lineSoft, marginBottom: spacing.sm },
   chip: { paddingHorizontal: spacing.md, paddingVertical: 6, borderRadius: radius.pill, borderWidth: 1, borderColor: palette.line, backgroundColor: palette.surface },
   chipOn: { backgroundColor: palette.brand, borderColor: palette.brand },
   switchRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, marginBottom: spacing.md, minHeight: 40 },
-  pickBox: { flex: 1, flexDirection: "row", alignItems: "center", gap: spacing.sm, borderWidth: 1, borderColor: palette.line, borderRadius: radius.md, paddingHorizontal: spacing.md, minHeight: 46, backgroundColor: palette.surface },
   item: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingVertical: spacing.sm, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: palette.lineSoft },
   rowBox: { borderWidth: 1, borderColor: palette.line, borderRadius: radius.md, padding: spacing.md, marginBottom: spacing.md, backgroundColor: palette.surface },
   catWrap: { flexDirection: "row", flexWrap: "wrap", gap: 3, backgroundColor: palette.surfaceSunken, borderRadius: radius.md, padding: 3 },

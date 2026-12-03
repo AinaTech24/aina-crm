@@ -1,21 +1,24 @@
 /**
- * Review Meetings — web parity. Stats ribbon (upcoming / this week / completed
- * MTD / overdue), search + a full filter/sort sheet (category / status / mode /
- * type / RM / date range / sort), an upgraded meeting card, and a FAB that opens
- * the schedule form. Tap → detail; long-press → edit / cancel. A List / Kanban
- * switch opens the web's status board (long-press a card to move it; a
- * reschedule needs a new date, so it is never a destination). A move is made
+ * Review Meetings — web parity. Count chips (All / Upcoming / Overdue /
+ * Completed / Cancelled — counted over the rows loaded, so a chip's number is
+ * the rows it shows), search + a full filter/sort sheet (category / status /
+ * mode / type / RM / date range / sort), the meeting card, and a FAB that
+ * opens the schedule form. In the list the header slides away as you scroll
+ * down and back as you scroll up (the Clients / Tasks lists' header). Tap →
+ * detail; long-press → edit / cancel. A List / Kanban switch opens the web's
+ * status board: every status keeps its column (older meetings still carry
+ * Confirmed, No-show…), but a card moves only to Scheduled, Completed or
+ * Cancelled — the statuses a person can pick (CRM 2026-12-02). A move is made
  * at once and the toast offers Undo (the status back) for ~5 s.
  */
 
 import React, { useState, useEffect, useMemo } from "react";
-import { View, ScrollView, Pressable, StyleSheet } from "react-native";
+import { View, Pressable, StyleSheet } from "react-native";
 import { FlashList } from "@shopify/flash-list";
 import { useRouter } from "expo-router";
 import { Feather } from "@expo/vector-icons";
 import { ScreenHeader } from "../../../../src/components/ui/ScreenHeader";
 import { SearchBar } from "../../../../src/components/ui/SearchBar";
-import { Chip } from "../../../../src/components/ui/Chip";
 import { Card } from "../../../../src/components/ui/Card";
 import { Text } from "../../../../src/components/ui/Text";
 import { Button } from "../../../../src/components/ui/Button";
@@ -26,15 +29,18 @@ import { SkeletonList } from "../../../../src/components/ui/Skeleton";
 import { EmptyState, SearchEmptyState, ErrorState } from "../../../../src/components/states";
 import { MeetingFilters, EMPTY_MEETING_FILTERS, countMeetingFilters, type UiMeetingFilters } from "../../../../src/features/meetings/MeetingFilters";
 import { useMeetings, useCancelMeetingById, canCancelMeeting, MEETING_STATUSES, OUTCOME_TONE, type Meeting } from "../../../../src/features/meetings/api";
+import { MEETING_STATUS_CHOICES, MEETING_STATUS_LABEL } from "../../../../src/features/meetings/status-choices";
+import { MEETING_BUCKETS, MEETING_BUCKET_LABEL, inMeetingBucket, isOverdueMeeting, meetingBucketCounts, type MeetingBucket } from "../../../../src/features/meetings/list-buckets";
 import { useMe, hasCap } from "../../../../src/api/me";
 import { useTeam } from "../../../../src/features/team/api";
 import { meetingStatusBadge } from "../../../../src/lib/status";
-import { titleCase } from "../../../../src/lib/format";
+import { titleCase, parseDate, IST } from "../../../../src/lib/format";
 import { confirmDelete } from "../../../../src/lib/confirm";
 import { palette, radius, spacing, fontWeight } from "../../../../src/theme/tokens";
-import { asIcon } from "../../../../src/lib/icons";
 import { KanbanBoard, type KanbanMoveOutcome } from "../../../../src/components/domain/KanbanBoard";
 import { UndoToastHost } from "../../../../src/features/lists/UndoToastHost";
+import { CountChip, CountChipRow } from "../../../../src/features/lists/CountChips";
+import { CollapsingHeader, useCollapsingHeader } from "../../../../src/features/lists/CollapsingHeader";
 import { LayoutSwitch } from "../../../../src/components/ui/LayoutSwitch";
 import { api } from "../../../../src/api/client";
 import { toast } from "../../../../src/lib/toast";
@@ -47,21 +53,21 @@ function useDebounced<T>(value: T, delay = 350): T {
   return v;
 }
 
-/** yyyy-mm-dd HH:mm → "3 Jul, 11:00 AM". */
+/** A meeting's time → "3 Jul · 11:00 am", India time. */
 function fmtMeetingWhen(iso?: string | null): string {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  if (isNaN(d.getTime())) return "—";
-  const date = d.toLocaleDateString("en-IN", { day: "numeric", month: "short" });
-  const time = d.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", hour12: true });
+  const d = parseDate(iso);
+  if (!d) return "—";
+  const date = d.toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: IST });
+  const time = d.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", hour12: true, timeZone: IST });
   return `${date} · ${time}`;
 }
 
-const ACTIVE = new Set(["scheduled", "confirmed", "in_progress"]);
-function isOverdue(m: Meeting): boolean {
-  if (!m.meeting_date || !ACTIVE.has(m.status ?? "")) return false;
-  return new Date(m.meeting_date).getTime() < Date.now();
-}
+const isOverdue = (m: Meeting) => isOverdueMeeting(m);
+const statusLabel = (s?: string | null) => MEETING_STATUS_LABEL[s ?? ""] ?? meetingStatusBadge(s).label;
+/** The statuses a card may be moved to on the board. */
+const DROP_TARGETS = new Set<string>(MEETING_STATUS_CHOICES);
+/** The API returns at most this many rows. */
+const LIST_CAP = 500;
 
 function MeetingCard({ meeting, onPress, onLong }: { meeting: Meeting; onPress: () => void; onLong: () => void }) {
   const st = meetingStatusBadge(meeting.status);
@@ -83,7 +89,7 @@ function MeetingCard({ meeting, onPress, onLong }: { meeting: Meeting; onPress: 
             {overdue ? " · overdue" : ""}
           </Text>
           <View style={{ flexDirection: "row", gap: spacing.sm, flexWrap: "wrap", marginTop: 2 }}>
-            <StatusPill label={st.label} tone={st.tone} size="sm" />
+            <StatusPill label={statusLabel(meeting.status)} tone={st.tone} size="sm" />
             {meeting.outcome ? <StatusPill label={titleCase(meeting.outcome)} tone={OUTCOME_TONE[meeting.outcome] ?? "neutral"} size="sm" dot={false} /> : null}
             {meeting.rm_name ? <Text variant="caption" tone="faint" numberOfLines={1}>RM: {meeting.rm_name}</Text> : null}
           </View>
@@ -93,22 +99,10 @@ function MeetingCard({ meeting, onPress, onLong }: { meeting: Meeting; onPress: 
   );
 }
 
-function StatTile({ icon, tone, label, value }: { icon: string; tone: string; label: string; value: number }) {
-  return (
-    <View style={styles.statTile}>
-      <View style={styles.statHead}>
-        <Feather name={asIcon(icon)} size={13} color={tone} />
-        <Text variant="caption" tone="muted" numberOfLines={1}>{label}</Text>
-      </View>
-      <Text style={{ fontSize: 20, fontWeight: fontWeight.bold }}>{value}</Text>
-    </View>
-  );
-}
-
 export default function MeetingsList({ embedded = false }: { embedded?: boolean }) {
   const router = useRouter();
   const [search, setSearch] = useState("");
-  const [status, setStatus] = useState("");
+  const [bucket, setBucket] = useState<MeetingBucket | "">("");
   const [filters, setFilters] = useState<UiMeetingFilters>({ ...EMPTY_MEETING_FILTERS });
   const [sheetOpen, setSheetOpen] = useState(false);
   const [rowAction, setRowAction] = useState<Meeting | null>(null);
@@ -121,25 +115,27 @@ export default function MeetingsList({ embedded = false }: { embedded?: boolean 
   const { data: me } = useMe();
   const manageAll = hasCap(me?.capabilities, "review_meeting.manage.all");
 
-  // The status chip row is a quick override on top of the sheet's status set.
-  // The board shows every status, so the chips step aside there.
-  const statusCsv = isKanban ? filters.status.join(",") : status ? status : filters.status.join(",");
+  const ch = useCollapsingHeader();
   const apiFilters = useMemo(() => ({
     q: debounced,
     category: filters.category.join(","),
-    status: statusCsv,
+    status: filters.status.join(","),
     mode: filters.mode.join(","),
     type: filters.type.join(","),
     rm: filters.rm.join(","),
     meeting_from: filters.meeting_from,
     meeting_to: filters.meeting_to,
     sort: filters.sort,
-  }), [debounced, filters, statusCsv]);
+  }), [debounced, filters]);
 
-  const { data, isLoading, isError, error, refetch, isRefetching } = useMeetings(apiFilters);
-  const meetings = data?.meetings ?? [];
-  const stats = data?.stats;
-  const activeCount = countMeetingFilters(filters) - filters.status.length; // status shown as chips
+  const { data, isLoading, isError, error, refetch, isRefetching, dataUpdatedAt } = useMeetings(apiFilters);
+  const loaded = useMemo(() => data?.meetings ?? [], [data]);
+  // Counted once per load, so a chip and the rows it shows agree.
+  const counts = useMemo(() => (data ? meetingBucketCounts(loaded) : null), [data, loaded, dataUpdatedAt]);
+  // The chips narrow the list; the board shows every status.
+  const meetings = useMemo(() => (isKanban ? loaded : inMeetingBucket(loaded, bucket)), [loaded, bucket, isKanban, dataUpdatedAt]);
+  const capped = loaded.length >= LIST_CAP;
+  const activeCount = countMeetingFilters(filters);
 
   const open = (id: string) => router.push(`/m/review-meetings/${id}`);
   const refreshMeeting = (id: string) => Promise.all([qc.invalidateQueries({ queryKey: ["meetings"] }), qc.invalidateQueries({ queryKey: ["meeting", id] })]);
@@ -149,7 +145,7 @@ export default function MeetingsList({ embedded = false }: { embedded?: boolean 
       await api.patch(`/api/review-meetings/${m.id}`, { status: to });
       // Undo puts the status back through the same PATCH.
       return {
-        message: `Moved to ${meetingStatusBadge(to).label}`,
+        message: `Moved to ${statusLabel(to)}`,
         undo: from !== to
           ? async () => {
               try { await api.patch(`/api/review-meetings/${m.id}`, { status: from }); }
@@ -174,14 +170,16 @@ export default function MeetingsList({ embedded = false }: { embedded?: boolean 
   };
 
   const header = (
-    <View style={{ gap: spacing.md, paddingBottom: spacing.sm }}>
-      {stats ? (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.strip}>
-          <StatTile icon="clock" tone={palette.info} label="Upcoming" value={stats.upcoming ?? 0} />
-          <StatTile icon="calendar" tone={palette.brand} label="This week" value={stats.this_week ?? 0} />
-          <StatTile icon="check-circle" tone={palette.success} label="Completed MTD" value={stats.completed_mtd ?? 0} />
-          <StatTile icon="alert-triangle" tone={palette.danger} label="Overdue" value={stats.overdue ?? 0} />
-        </ScrollView>
+    <View style={styles.controls}>
+      {/* The board's columns carry the counts there, so the chips show in the list only. */}
+      {!isKanban ? (
+        <CountChipRow>
+          <CountChip label="All" value={counts ? loaded.length : null} selected={bucket === ""} clearable={false} onPress={() => setBucket("")} />
+          {MEETING_BUCKETS.map((b) => (
+            <CountChip key={b} label={MEETING_BUCKET_LABEL[b]} value={counts ? counts[b] : null} tone={b === "overdue" ? "danger" : "default"}
+              selected={bucket === b} onPress={() => setBucket(bucket === b ? "" : b)} />
+          ))}
+        </CountChipRow>
       ) : null}
       <SearchBar value={search} onChangeText={setSearch} placeholder="Search client, lead, RM, notes…" />
       <View style={styles.toolbarRow}>
@@ -189,17 +187,10 @@ export default function MeetingsList({ embedded = false }: { embedded?: boolean 
           <Feather name="sliders" size={15} color={activeCount ? palette.brand : palette.ink} />
           <Text style={{ fontWeight: fontWeight.medium, color: activeCount ? palette.brand : palette.ink }}>Filter & sort{activeCount ? ` · ${activeCount}` : ""}</Text>
         </Pressable>
-        {activeCount > 0 ? <Pressable onPress={() => setFilters({ ...EMPTY_MEETING_FILTERS, status: filters.status })} hitSlop={8}><Text variant="caption" style={{ color: palette.danger }}>Clear</Text></Pressable> : null}
+        {activeCount > 0 ? <Pressable onPress={() => setFilters({ ...EMPTY_MEETING_FILTERS })} hitSlop={8}><Text variant="caption" style={{ color: palette.danger }}>Clear</Text></Pressable> : null}
         <LayoutSwitch value={layout} onChange={setLayout} />
       </View>
-      {!isKanban ? (
-        <View style={styles.chips}>
-          <Chip label="All" selected={status === ""} onPress={() => setStatus("")} />
-          {MEETING_STATUSES.map((s) => (
-            <Chip key={s} label={titleCase(s)} selected={status === s} onPress={() => setStatus(status === s ? "" : s)} />
-          ))}
-        </View>
-      ) : null}
+      {capped ? <Text variant="caption" tone="muted">Showing the first {LIST_CAP} — narrow the filters to see the rest.</Text> : null}
     </View>
   );
 
@@ -219,7 +210,7 @@ export default function MeetingsList({ embedded = false }: { embedded?: boolean 
           <KanbanBoard<Meeting>
             columns={MEETING_STATUSES.map((k) => {
               const b = meetingStatusBadge(k);
-              return { key: k, label: b.label, color: toneColors(b.tone as any).fg, noDrop: k === "rescheduled" };
+              return { key: k, label: statusLabel(k), color: toneColors(b.tone as any).fg, noDrop: !DROP_TARGETS.has(k) };
             })}
             items={meetings}
             columnOf={(m) => m.status ?? "scheduled"}
@@ -240,16 +231,23 @@ export default function MeetingsList({ embedded = false }: { embedded?: boolean 
           />
         </View>
       ) : (
-        <FlashList
-          data={meetings}
-          keyExtractor={(m) => m.id}
-          renderItem={({ item }) => <MeetingCard meeting={item} onPress={() => open(item.id)} onLong={() => setRowAction(item)} />}
-          ListHeaderComponent={header}
-          contentContainerStyle={{ paddingHorizontal: spacing.lg, paddingBottom: 96 }}
-          refreshing={isRefetching}
-          onRefresh={() => refetch()}
-          ListEmptyComponent={debounced || activeCount || status ? <SearchEmptyState query={debounced || "these filters"} /> : <EmptyState icon="calendar" title="No meetings" message="Scheduled client reviews will appear here." />}
-        />
+        // The header floats over the list and slides away on scroll down.
+        <View style={{ flex: 1, overflow: "hidden" }}>
+          <FlashList
+            data={meetings}
+            keyExtractor={(m) => m.id}
+            renderItem={({ item }) => <MeetingCard meeting={item} onPress={() => open(item.id)} onLong={() => setRowAction(item)} />}
+            {...ch.listProps}
+            ListHeaderComponent={ch.spacer}
+            contentContainerStyle={{ paddingHorizontal: spacing.lg, paddingBottom: 96 }}
+            refreshing={isRefetching}
+            onRefresh={() => refetch()}
+            ListEmptyComponent={debounced || activeCount ? <SearchEmptyState query={debounced || "these filters"} />
+              : bucket ? <EmptyState icon="calendar" title={`No ${MEETING_BUCKET_LABEL[bucket].toLowerCase()} meetings`} />
+              : <EmptyState icon="calendar" title="No meetings" message="Scheduled client reviews will appear here." />}
+          />
+          <CollapsingHeader controller={ch} style={{ paddingHorizontal: spacing.lg }}>{header}</CollapsingHeader>
+        </View>
       )}
       <FAB icon="plus" label="Schedule meeting" onPress={() => router.push("/m/review-meetings/new" as any)} />
       <UndoToastHost />
@@ -267,11 +265,8 @@ export default function MeetingsList({ embedded = false }: { embedded?: boolean 
 }
 
 const styles = StyleSheet.create({
-  strip: { gap: spacing.sm, paddingTop: spacing.sm },
-  statTile: { width: 118, backgroundColor: palette.surface, borderWidth: 1, borderColor: palette.line, borderRadius: radius.md, padding: spacing.md, gap: 4 },
-  statHead: { flexDirection: "row", alignItems: "center", gap: 4 },
+  controls: { paddingTop: spacing.sm, paddingBottom: spacing.sm, gap: spacing.sm },
   toolbarRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   filterBtn: { flexDirection: "row", alignItems: "center", gap: spacing.xs, backgroundColor: palette.surface, borderWidth: 1, borderColor: palette.line, borderRadius: radius.md, paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
-  chips: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
   icon: { width: 44, height: 44, borderRadius: radius.pill, backgroundColor: palette.brandLight, alignItems: "center", justifyContent: "center" },
 });

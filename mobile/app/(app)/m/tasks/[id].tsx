@@ -13,6 +13,12 @@
  * creator or a task.edit.all user (PATCH approvalAction). Sub-task changes are
  * written to the cached task first, so two quick taps never send a stale list
  * that undoes the first. Tap a sub-task to give it an owner, a date or a remark.
+ *
+ * Collaborators (CRM 0301) work on the task with the assignee; the assignee,
+ * the creator or a task.edit.all user changes who is on it (others see the
+ * names). A comment's author may edit or delete it. Files: open (shared to
+ * the phone's apps), attach (camera / photos / files — several at once with
+ * the taskAttachmentsMulti flag), and remove your own.
  */
 
 import React, { useState } from "react";
@@ -40,9 +46,16 @@ import { useTeam } from "../../../../src/features/team/api";
 import { useSearch } from "../../../../src/features/search/api";
 import {
   useTask, useUpdateTask, useDeleteTask, useTaskComments, useAddTaskComment, useTaskRelated, useInfoRequest,
+  useEditTaskComment, useDeleteTaskComment, useTaskAttachments, useDeleteTaskAttachment,
   TASK_PRIORITY_TONE, TASK_STATUSES, TASK_PRIORITIES, slaInfo, checklistProgress,
-  type ChecklistItem, type Task, type TaskLink,
+  type ChecklistItem, type Task, type TaskLink, type TaskComment,
 } from "../../../../src/features/tasks/api";
+import { CollaboratorPicker } from "../../../../src/features/tasks/CollaboratorPicker";
+import { collaboratorsOf, cleanCollaborators, worksOnTask } from "../../../../src/features/tasks/collaborators";
+import { canEditComment, keptMentions, wasEdited } from "../../../../src/features/tasks/comment-edit";
+import { TASK_ATTACHMENTS_FLAG, fileSize, pickTaskFiles, uploadSummary, uploadTaskFiles, type PickSource, type TaskAttachment } from "../../../../src/features/tasks/attachments";
+import { modeOptions } from "../../../../src/features/tasks/request-lines";
+import { downloadAndShare } from "../../../../src/lib/download";
 import { titleCase, fmtDate, timeAgo, inr } from "../../../../src/lib/format";
 import { REQUEST_TYPE_BY_KEY, CATEGORY_LABEL, FREQUENCIES, categoryOfType } from "../../../../src/features/tasks/request-types";
 import { taskStatusBadge } from "../../../../src/lib/status";
@@ -91,6 +104,14 @@ export default function TaskDetail() {
   const [comment, setComment] = useState("");
   const [answer, setAnswer] = useState("");
   const [openSop, setOpenSop] = useState<string | null>(null);
+  const editComment = useEditTaskComment(id!);
+  const deleteComment = useDeleteTaskComment(id!);
+  const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
+  const files = useTaskAttachments(id);
+  const deleteFile = useDeleteTaskAttachment(id!);
+  const [attachOpen, setAttachOpen] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [opening, setOpening] = useState<string | null>(null);
 
   if (isLoading) return <View style={styles.screen}><ScreenHeader title="Task" /><LoadingState /></View>;
   if (isError || !task) return <View style={styles.screen}><ScreenHeader title="Task" /><ErrorState message={(error as any)?.message} onRetry={() => refetch()} /></View>;
@@ -156,6 +177,64 @@ export default function TaskDetail() {
   const onDelete = () => confirmDelete({ title: "Delete task?", message: "It moves to Trash — you can restore it later." }, () => del.mutate(id!, { onSuccess: () => router.back() }));
   const allDone = checklist.length > 0 && checklist.every((c) => c.status === "completed" || c.done);
   const people = (team.data?.rows ?? []).filter((u) => (u.status ?? "active") === "active").map((u) => ({ value: u.id, label: u.id === myId ? `${u.name ?? "—"} (me)` : u.name ?? "—" }));
+
+  // ── Collaborators ──
+  const collaborators = collaboratorsOf(task);
+  /** The server's rule: the assignee, the creator or task.edit.all changes who is on it. */
+  const mayChangeWorkers = canEditAll || (!!myId && (myId === task.assigneeId || myId === task.createdById));
+  const setCollaborators = (ids: string[]) => {
+    const next = cleanCollaborators(ids, task.assigneeId);
+    const prev = qc.getQueryData<Task>(["task", id]);
+    qc.setQueryData<Task>(["task", id], (t) => (t ? { ...t, collaboratorIds: next } : t));
+    Haptics.selectionAsync().catch(() => {});
+    update.mutate({ collaboratorIds: next } as any, {
+      onError: (e: any) => { if (prev) qc.setQueryData(["task", id], prev); toast.error(e?.message ?? "Couldn't change who works on it"); },
+    });
+  };
+
+  // ── Comments: edit / delete your own ──
+  const saveEdit = (c: TaskComment) => {
+    const body = editing?.text.trim();
+    if (!editing || !body) return;
+    if (body === c.body) { setEditing(null); return; }
+    const team_ = (team.data?.rows ?? []).map((u) => ({ id: u.id, name: u.name }));
+    editComment.mutate({ commentId: c.id, body: body.slice(0, 5000), mentions: keptMentions(c.mentions, body, team_).slice(0, 30) }, {
+      onSuccess: () => setEditing(null),
+      // The editor stays open, so nothing typed is lost.
+      onError: (e: any) => toast.error(e?.message ?? "Couldn't save the comment"),
+    });
+  };
+  const removeComment = (c: TaskComment) => confirmDelete({ title: "Delete this comment?", confirmLabel: "Delete" }, () =>
+    deleteComment.mutate(c.id, { onError: (e: any) => toast.error(e?.message ?? "Couldn't delete the comment") }));
+
+  // ── Files ──
+  const multiFiles = me?.license?.featureFlags?.[TASK_ATTACHMENTS_FLAG] === true;
+  /** Who the server lets attach: whoever works on it, its creator, or task.edit.all. */
+  const mayAttach = canEditAll || (!!myId && (worksOnTask(task, myId) || myId === task.createdById));
+  const attach = async (source: PickSource) => {
+    setAttachOpen(false);
+    let picked;
+    try { picked = await pickTaskFiles(source, multiFiles); }
+    catch (e: any) { toast.error(e?.message ?? "Couldn't open the picker"); return; }
+    if (!picked.length) return;
+    setUploading(true);
+    try {
+      const r = await uploadTaskFiles(id!, picked);
+      const sum = uploadSummary(r);
+      sum.ok ? toast.success(sum.message) : toast.error(sum.message);
+    } finally {
+      setUploading(false);
+      qc.invalidateQueries({ queryKey: ["task-attachments", id] });
+    }
+  };
+  const openFile = async (a: TaskAttachment) => {
+    setOpening(a.id);
+    try { await downloadAndShare(`/api/tasks/${id}/attachments/${a.id}/download`, a.fileName || "attachment", a.contentType || "application/octet-stream"); }
+    catch (e: any) { toast.error(e?.message ?? "Couldn't open the file"); }
+    finally { setOpening(null); }
+  };
+  const removeFile = (a: TaskAttachment) => confirmDelete({ title: `Remove ${a.fileName}?`, message: "The file is removed from this task.", confirmLabel: "Remove" }, () =>
+    deleteFile.mutate(a.id, { onError: (e: any) => toast.error(e?.message ?? "Couldn't remove the file") }));
 
   return (
     <View style={styles.screen}>
@@ -226,13 +305,29 @@ export default function TaskDetail() {
             {done ? <Field label="Closed date" value={fmtDate(task.completedAt)} last /> : null}
           </Card>
 
+          {mayChangeWorkers || collaborators.length ? (
+            <Card style={{ marginTop: spacing.lg, paddingBottom: 0 }}>
+              <CollaboratorPicker value={collaborators} onChange={setCollaborators} people={people} exclude={task.assigneeId} readOnly={!mayChangeWorkers} nameOf={nameOf} />
+            </Card>
+          ) : null}
+
           {category !== "general" ? (
             <Card style={{ marginTop: spacing.lg }}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm, flexWrap: "wrap" }}>
                 <StatusPill label={CATEGORY_LABEL[category]} tone="neutral" size="sm" dot={false} />
-                <Text variant="body" style={{ fontWeight: fontWeight.semibold, flex: 1 }}>{reqType?.label ?? "Request type not chosen"}</Text>
+                <Text variant="body" style={{ fontWeight: fontWeight.semibold, flex: 1 }}>{reqType?.label ?? ((request?.lines?.length ?? 0) > 0 ? `${request!.lines!.length} request${request!.lines!.length === 1 ? "" : "s"}` : "Request type not chosen")}</Text>
               </View>
               {request?.kycMode ? <Text variant="body" style={{ marginTop: 4 }}>{request.kycMode === "online" ? "Online KYC" : "Physical KYC"}</Text> : null}
+              {/* The request table (flag taskRequestTable): one line per request, each for the client or a family member. */}
+              {(request?.lines ?? []).map((l, i) => (
+                <Text key={`l${i}`} variant="caption" style={{ marginTop: 4 }}>
+                  • {[REQUEST_TYPE_BY_KEY[l.requestKey]?.label ?? titleCase(l.requestKey), l.investorName ? `for ${l.investorName}` : null,
+                    l.fromSchemeName ? `${l.fromSchemeName} →` : null, l.schemeName, l.amount != null ? inr(l.amount) : null,
+                    l.allUnits ? "all units" : l.units != null ? `${l.units} units` : null, l.sipDay ? `day ${l.sipDay}` : null,
+                    l.frequency ? FREQ_LABEL[l.frequency] ?? l.frequency : null, l.folio ? `${REQUEST_TYPE_BY_KEY[l.requestKey]?.category === "insurance" ? "policy" : "folio"} ${l.folio}` : null,
+                    l.mode ? modeOptions(l.requestKey).find(([k]) => k === l.mode)?.[1] ?? titleCase(l.mode) : null, l.note || null].filter(Boolean).join(" · ")}
+                </Text>
+              ))}
               {(request?.rows ?? []).map((r: any, i: number) => (
                 <Text key={i} variant="caption" style={{ marginTop: 4 }}>
                   • {[r.fromSchemeName ? `${r.fromSchemeName} →` : null, r.schemeName, r.amount != null ? inr(r.amount) : null, r.allUnits ? "all units" : r.units != null ? `${r.units} units` : null,
@@ -243,7 +338,7 @@ export default function TaskDetail() {
               {request?.folio && !(request.rows ?? []).length ? <Text variant="caption" style={{ marginTop: 4 }}>{reqType?.labels?.folio ?? "Folio"}: {request.folio}</Text> : null}
               {task.meta?.boValue != null && Number.isFinite(Number(task.meta.boValue)) ? (
                 <Text variant="caption" tone="muted" style={{ marginTop: 4 }}>
-                  {(request?.rows?.length ?? 0) > 1 ? "Total" : (reqType?.labels?.amount ?? "Amount").replace(/\s*\(₹\)$/, "")} {inr(task.meta.boValue)}{task.meta.boChannel ? ` · ${titleCase(task.meta.boChannel)}` : ""}
+                  {(request?.rows?.length ?? 0) > 1 || (request?.lines?.length ?? 0) > 1 ? "Total" : (reqType?.labels?.amount ?? "Amount").replace(/\s*\(₹\)$/, "")} {inr(task.meta.boValue)}{task.meta.boChannel ? ` · ${titleCase(task.meta.boChannel)}` : ""}
                 </Text>
               ) : task.meta?.boChannel ? <Text variant="caption" tone="muted" style={{ marginTop: 4 }}>Mode {titleCase(task.meta.boChannel)}</Text> : null}
               {task.meta?.businessEntryId ? <Text variant="caption" tone="muted">Booked as a Business entry</Text> : null}
@@ -319,13 +414,54 @@ export default function TaskDetail() {
           </Card>
 
           <Card style={{ marginTop: spacing.lg }}>
+            <View style={styles.secHead}>
+              <Feather name="paperclip" size={14} color={palette.muted} />
+              <Text variant="label" tone="muted" style={{ flex: 1 }}>ATTACHMENTS</Text>
+              {mayAttach ? <Text variant="caption" tone="brand" onPress={uploading ? undefined : () => setAttachOpen(true)}>{uploading ? "Uploading…" : "Attach"}</Text> : null}
+            </View>
+            {files.isLoading ? <Text variant="caption" tone="muted">Loading…</Text>
+              : (files.data ?? []).length === 0 ? <Text variant="caption" tone="muted">No files.</Text>
+              : files.data!.map((a) => (
+                <View key={a.id} style={styles.clRow}>
+                  <Feather name={a.contentType?.startsWith("image/") ? "image" : a.contentType?.includes("pdf") ? "file-text" : "file"} size={16} color={palette.brandDark} />
+                  <Pressable style={{ flex: 1 }} onPress={() => openFile(a)} accessibilityRole="button" accessibilityHint="Opens the file">
+                    <Text variant="body" numberOfLines={1}>{a.fileName}</Text>
+                    <Text variant="caption" tone="muted" numberOfLines={1}>{opening === a.id ? "Opening…" : [fileSize(a.sizeBytes), a.uploaderName, fmtDate(a.createdAt)].filter(Boolean).join(" · ")}</Text>
+                  </Pressable>
+                  {canEditAll || (!!myId && a.uploadedBy === myId) ? (
+                    <Pressable accessibilityRole="button" accessibilityLabel={`Remove ${a.fileName}`} hitSlop={8} onPress={() => removeFile(a)}><Feather name="x" size={15} color={palette.faint} /></Pressable>
+                  ) : null}
+                </View>
+              ))}
+          </Card>
+
+          <Card style={{ marginTop: spacing.lg }}>
             <View style={styles.secHead}><Feather name="message-square" size={14} color={palette.muted} /><Text variant="label" tone="muted" style={{ flex: 1 }}>COMMENTS</Text></View>
-            {(comments.data ?? []).map((c) => (
-              <View key={c.id} style={styles.logRow}>
-                <Text variant="caption" tone="faint">{c.authorName ?? "—"} · {timeAgo(c.createdAt)}</Text>
-                <Text variant="caption">{c.body}</Text>
-              </View>
-            ))}
+            {(comments.data ?? []).map((c) => {
+              const mine = canEditComment(c, myId);
+              return (
+                <View key={c.id} style={styles.logRow}>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm }}>
+                    <Text variant="caption" tone="faint" style={{ flex: 1 }} numberOfLines={1}>{c.authorName ?? "—"} · {timeAgo(c.createdAt)}{wasEdited(c) ? " · edited" : ""}</Text>
+                    {mine && editing?.id !== c.id ? (
+                      <>
+                        <Pressable accessibilityRole="button" accessibilityLabel="Edit comment" hitSlop={10} onPress={() => setEditing({ id: c.id, text: c.body })}><Feather name="edit-2" size={14} color={palette.muted} /></Pressable>
+                        <Pressable accessibilityRole="button" accessibilityLabel="Delete comment" hitSlop={10} onPress={() => removeComment(c)}><Feather name="trash-2" size={14} color={palette.muted} /></Pressable>
+                      </>
+                    ) : null}
+                  </View>
+                  {editing?.id === c.id ? (
+                    <>
+                      <TextField label="" value={editing.text} onChangeText={(v) => setEditing({ id: c.id, text: v.slice(0, 5000) })} multiline />
+                      <View style={[styles.row2, { justifyContent: "flex-end" }]}>
+                        <Button label="Cancel" size="sm" variant="ghost" onPress={() => setEditing(null)} />
+                        <Button label="Save" size="sm" loading={editComment.isPending} onPress={() => saveEdit(c)} />
+                      </View>
+                    </>
+                  ) : <Text variant="caption">{c.body}</Text>}
+                </View>
+              );
+            })}
             <View style={styles.addRow}>
               <View style={{ flex: 1 }}><TextField label="" value={comment} onChangeText={setComment} placeholder="Add a comment…" multiline /></View>
               <Button label="Post" size="sm" onPress={postComment} loading={addComment.isPending} />
@@ -368,6 +504,11 @@ export default function TaskDetail() {
         onAsk={(question, askToId) => info.mutate({ action: "ask", question, ...(askToId ? { askToId } : {}) }, { onSuccess: () => { setAskOpen(false); toast.success("Asked — the task waits for the answer"); } })} />
       <RejectApprovalSheet visible={rejectOpen} onClose={() => setRejectOpen(false)} busy={update.isPending}
         onReject={(note) => patch({ approvalAction: "reject", ...(note ? { approvalNote: note } : {}) }, () => { setRejectOpen(false); toast.success("Sent back"); })} />
+      <BottomSheet visible={attachOpen} onClose={() => setAttachOpen(false)} title={multiFiles ? "Attach files" : "Attach a file"}>
+        <Button label="Take photo" variant="secondary" full icon={<Feather name="camera" size={15} color={palette.ink} />} onPress={() => attach("camera")} style={{ marginBottom: spacing.sm }} />
+        <Button label={multiFiles ? "Photos" : "Photo"} variant="secondary" full icon={<Feather name="image" size={15} color={palette.ink} />} onPress={() => attach("library")} style={{ marginBottom: spacing.sm }} />
+        <Button label={multiFiles ? "Files" : "File"} variant="secondary" full icon={<Feather name="file" size={15} color={palette.ink} />} onPress={() => attach("files")} />
+      </BottomSheet>
       <LinkSheet visible={linkOpen} onClose={() => setLinkOpen(false)} onLink={(field, value) => { setLinkOpen(false); patch({ [field]: value }); }} />
       {editItem ? <SubtaskSheet item={editItem} people={people} onClose={() => setEditItem(null)} onSave={saveItem} /> : null}
     </View>

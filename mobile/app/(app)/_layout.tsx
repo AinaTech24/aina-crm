@@ -18,7 +18,8 @@ import { OfflineBanner } from "../../src/components/ui/OfflineBanner";
 import { AppLock } from "../../src/components/AppLock";
 import { LicenseGate } from "../../src/components/LicenseGate";
 import { useRecentlyViewed } from "../../src/state/recentlyViewed";
-import { configurePushHandler, registerForPush } from "../../src/lib/push";
+import { configurePushHandler, registerForPush, setAppBadgeCount } from "../../src/lib/push";
+import { AppBadgeSync } from "../../src/features/notifications/AppBadgeSync";
 import { useOfflineQueue, watchConnectivityAndFlush } from "../../src/lib/offlineQueue";
 import { usePrefs } from "../../src/state/prefs";
 import { palette } from "../../src/theme/tokens";
@@ -86,6 +87,8 @@ export default function AppLayout() {
   // Device preferences (e.g. auto-log calls) must be loaded before the first
   // call returns, or the very first call would use the default instead.
   React.useEffect(() => { usePrefs.getState().hydrate(); }, []);
+  // Signed out: the icon must not keep the last account's unread count.
+  React.useEffect(() => { if (status !== "authed") void setAppBadgeCount(0); }, [status]);
   if (status !== "authed") return <Redirect href="/login" />;
 
   return (
@@ -98,6 +101,8 @@ export default function AppLayout() {
       >
         <Stack.Screen name="(tabs)" />
       </Stack>
+      {/* App-icon badge = unread notifications (cleared when all are read). */}
+      <AppBadgeSync />
       {/* Semi-automatic call logging — prompts to log a call on return to the app. */}
       <CallLogPrompt />
       <OfflineBanner />

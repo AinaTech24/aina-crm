@@ -8,12 +8,17 @@
  * information" (/info-request — asking blocks the task, answering restores it)
  * and the approval loop (PATCH approvalAction; completing a task that needs
  * approval sends it for approval instead).
+ *
+ * Collaborators (CRM 0301): `collaboratorIds` — teammates who work on the task
+ * with the assignee; PATCH sends the whole list. A comment's author may edit
+ * it (PATCH /comments/[id]) or delete it. Files: /attachments (attachments.ts).
  */
 
 import { useQuery, useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import { queuedPatch } from "../../lib/offlineQueue";
 import type { Tone } from "../../theme";
+import type { TaskAttachment } from "./attachments";
 
 export interface Task {
   id: string;
@@ -28,6 +33,8 @@ export interface Task {
   completedAt: string | null;
   assigneeId: string | null;
   assignee?: string | null;
+  /** Teammates who work on it with the assignee (CRM 0301; never the assignee). */
+  collaboratorIds?: string[] | null;
   subjectType: string | null;
   relatedInvestorId: string | null;
   relatedLeadId: string | null;
@@ -50,7 +57,12 @@ export interface Task {
 }
 
 export interface InfoRequest { question: string; askedById: string; askedByName?: string | null; askedToId: string; askedToName?: string | null; askedAt: string; answer?: string | null; answeredAt?: string | null }
-export interface TaskRequest { kycMode?: string; folio?: string; rows?: Array<{ schemeName?: string; fromSchemeName?: string; amount?: number; units?: number; allUnits?: boolean; folio?: string; sipDay?: string; frequency?: string }> }
+export interface TaskRequest {
+  kycMode?: string; folio?: string;
+  rows?: Array<{ schemeName?: string; fromSchemeName?: string; amount?: number; units?: number; allUnits?: boolean; folio?: string; sipDay?: string; frequency?: string }>;
+  /** The request table (flag taskRequestTable): one row per request, each for the client or a family member. */
+  lines?: import("./request-lines").RequestLine[];
+}
 
 export interface ChecklistItem {
   id: string;
@@ -159,7 +171,7 @@ export function useDeleteTask() {
   });
 }
 
-export interface TaskComment { id: string; body: string; authorId: string; authorName: string | null; createdAt: string }
+export interface TaskComment { id: string; body: string; authorId: string; authorName: string | null; createdAt: string; updatedAt?: string | null; mentions?: string[] | null }
 export function useTaskComments(id?: string) {
   return useQuery({ queryKey: ["task-comments", id], enabled: !!id, queryFn: () => api.get<{ comments: TaskComment[] }>(`/api/tasks/${id}/comments`).then((r) => r.comments) });
 }
@@ -168,6 +180,40 @@ export function useAddTaskComment(id: string) {
   return useMutation({
     mutationFn: (body: string) => api.post(`/api/tasks/${id}/comments`, { body }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["task-comments", id] }),
+  });
+}
+
+/** Edit your own comment (the server refuses anyone else's, task.edit.all included). */
+export function useEditTaskComment(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { commentId: string; body: string; mentions?: string[] }) =>
+      api.patch<{ comment: TaskComment }>(`/api/tasks/${id}/comments/${v.commentId}`, { body: v.body, ...(v.mentions ? { mentions: v.mentions } : {}) }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["task-comments", id] }),
+  });
+}
+/** Delete a comment (its author, or task.edit.all) — soft-deleted on the server. */
+export function useDeleteTaskComment(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (commentId: string) => api.del(`/api/tasks/${id}/comments/${commentId}`),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["task-comments", id] }),
+  });
+}
+
+export function useTaskAttachments(id?: string) {
+  return useQuery({
+    queryKey: ["task-attachments", id],
+    enabled: !!id,
+    queryFn: () => api.get<{ attachments: TaskAttachment[] }>(`/api/tasks/${id}/attachments`).then((r) => r.attachments ?? []),
+  });
+}
+/** Remove a file (its uploader, or task.edit.all). */
+export function useDeleteTaskAttachment(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (attId: string) => api.del(`/api/tasks/${id}/attachments/${attId}`),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["task-attachments", id] }),
   });
 }
 

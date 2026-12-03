@@ -22,8 +22,16 @@
  * the client page passes famReview / famMember / famName to the edit form, so
  * a family's review frequency shows read-only and is never sent, and a
  * member's address says it follows the head's.
+ *
+ * Nominees carry an Aadhaar (last 4); a firm with `nomineeIdentityNumber` asks
+ * Identity Type + Identity Number instead of PAN, and no Aadhaar. A referral
+ * can be picked from the CRM's clients or leads (by name or PAN) and keeps the
+ * link. A PAN already in the CRM answers Save with 409 + `existing`: Restore
+ * (Trash), Reactivate (exited) or Open — ../investors/ExistingClientNotice.
+ * Rows' rules: ../investors/client-form.ts.
  */
 
+import React from "react";
 import type { FormSpec, FormValues } from "./types";
 import {
   clientTypeOptions, clientKind, canNominate, singleHoldingOnly, hasPersonalDetails, hasAdultDetails,
@@ -36,6 +44,14 @@ import { pincodeFillFor, pincodeHint, shouldLookUpPincode } from "../investors/p
 import { fmtDate } from "../../lib/format";
 import { clientPickerLine } from "../investors/picker";
 import { PanExistsNotice } from "../investors/PanExistsNotice";
+import {
+  NOMINEE_ID_TYPES, nomineeBody, nomineeRowsError, encodeReferralPick, applyReferralPicks, referralBody, referralRow, existingFrom409,
+} from "../investors/client-form";
+import { nomineeIdentityLayout } from "../investors/firm-flags";
+
+/** Loaded on first use: the notice is UI (buttons, animation) and this spec is read by plain-logic tests. */
+const existingClientNotice = (): typeof import("../investors/ExistingClientNotice").ExistingClientNotice =>
+  require("../investors/ExistingClientNotice").ExistingClientNotice;
 
 const u = (v: string) => (v?.trim() ? v.trim() : undefined);
 const num = (v: string) => {
@@ -112,6 +128,13 @@ export const investorForm: FormSpec = {
   invalidate: ["investors", "investor-kpis"],
   // A PAN already in the CRM is never a second client: offer Reactivate / Open (create only).
   notice: PanExistsNotice,
+  // Save's answer for a PAN already in the CRM: bring that client back (web /dashboard/investors/new).
+  on409: (body) => {
+    const existing = existingFrom409(body);
+    return existing
+      ? React.createElement(existingClientNotice(), { existing, message: String(body?.error ?? "A client with this PAN already exists.") })
+      : null;
+  },
 
   // ?type=minor (etc.) opens the form ready for that client type, as on the web.
   initial: (params) => {
@@ -185,6 +208,8 @@ export const investorForm: FormSpec = {
       kycValidatedAt: "",
       bankAccounts: [],
       _familyId: params.familyId ?? "",
+      // The client being edited (never offered as their own referral).
+      _selfId: "",
     };
   },
 
@@ -229,6 +254,9 @@ export const investorForm: FormSpec = {
     }
     if (v._useState && v._pinState) Object.assign(out, { state: v._pinState, _pinState: "", _useState: false });
     else if (v._useState) out._useState = false;
+    // A referral picked from the CRM fills its row; typing over the name unlinks it.
+    const refs = applyReferralPicks(v.referrals, v._selfId);
+    if (refs) out.referrals = refs;
     return Object.keys(out).length ? out : null;
   },
 
@@ -275,6 +303,8 @@ export const investorForm: FormSpec = {
       const shares = (v.nominees ?? []).filter((n: any) => n?.name?.trim() && n?.sharePct !== "" && n?.sharePct != null).map((n: any) => Number(n.sharePct));
       if (shares.some((x: number) => !(x >= 0 && x <= 100))) e.nominees = "A nominee's share must be between 0% and 100%";
       else if (shares.reduce((a: number, b: number) => a + b, 0) > 100) e.nominees = "The nominees' shares add up to more than 100%";
+      const rowErr = nomineeRowsError(v.nominees, nomineeIdentityLayout());
+      if (rowErr && !e.nominees) e.nominees = rowErr;
     }
     if (v.dateOfDemise && v.dateOfDemise > today()) e.dateOfDemise = "The date of death can't be in the future";
     return Object.keys(e).length ? e : null;
@@ -462,7 +492,11 @@ export const investorForm: FormSpec = {
             { key: "relation", label: "Relation", type: "select", options: (r) => withCurrent(NOMINEE_RELATIONS, r.relation) },
             { key: "dob", label: "Date of birth", type: "date", maxToday: true },
             { key: "mobile", label: "Mobile", type: "tel" },
-            { key: "pan", label: "PAN", autoCapitalize: "characters", transform: upper },
+            // A firm on the Identity Number layout: which ID, then its number — no PAN, no Aadhaar.
+            { key: "idType", label: "Identity Type", type: "select", visibleIf: () => nomineeIdentityLayout(), options: (r) => withCurrent([...NOMINEE_ID_TYPES], r.idType) },
+            { key: "pan", label: "Identity Number", placeholder: "Identity number", autoCapitalize: "characters", transform: upper, visibleIf: () => nomineeIdentityLayout() },
+            { key: "pan", label: "PAN", autoCapitalize: "characters", transform: upper, visibleIf: () => !nomineeIdentityLayout() },
+            { key: "aadhaarLast4", label: "Aadhaar no", placeholder: "last 4 digits only", keyboard: "number-pad" as any, transform: (x) => x.replace(/\D/g, "").slice(0, 4), visibleIf: () => !nomineeIdentityLayout() },
             { key: "sharePct", label: "Share %", type: "number" },
           ],
         },
@@ -479,6 +513,21 @@ export const investorForm: FormSpec = {
           itemTitle: (r, i) => r.name?.trim() || `Referral ${i + 1}`,
           itemFields: [
             { key: "name", label: "Name" },
+            // Picked from the CRM: the row is linked to that client / lead (web ReferralsField).
+            { key: "_linked", label: "In the CRM", type: "readonly", visibleIf: (r) => !!r.kind, format: (_x, r) => (r.kind === "client" ? "Client" : "Lead") },
+            {
+              key: "_client", label: "Find a client", type: "typeahead", visibleIf: (r) => !r.kind,
+              searchEndpoint: "/api/search", searchEnvelope: "investors", searchExtraParams: { modules: "investors", limit: "15" },
+              searchLabel: (c) => c.name, searchSublabel: clientPickerLine, searchValue: (c) => encodeReferralPick("client", c),
+              placeholder: "Search clients by name or PAN",
+            },
+            {
+              key: "_lead", label: "Find a lead", type: "typeahead", visibleIf: (r) => !r.kind,
+              searchEndpoint: "/api/search", searchEnvelope: "leads", searchExtraParams: { modules: "leads", limit: "15" },
+              searchLabel: (l) => l.name, searchValue: (l) => encodeReferralPick("lead", l),
+              searchSublabel: (l) => [l.pan, l.phone, l.stage ? String(l.stage).replace(/_/g, " ") : null].filter(Boolean).join(" · "),
+              placeholder: "Search leads by name or PAN",
+            },
             { key: "relation", label: "Relation", placeholder: "Friend / Family / Colleague" },
             { key: "mobile", label: "Mobile", type: "tel" },
             { key: "email", label: "Email", type: "email" },
@@ -619,23 +668,11 @@ export const investorForm: FormSpec = {
       rmId: form.rmId || undefined,
       // Only an individual nominates; for any other type no list is sent (and
       // the server never deletes nominees already on file).
-      nominees: canNominate(type) && !form.nominationOptOut
-        ? named(form.nominees, (n) => ({
-            name: (n.name ?? "").trim(),
-            relation: u(n.relation),
-            dob: u(n.dob),
-            mobile: u(n.mobile),
-            pan: optPan(n.pan),
-            sharePct: num(n.sharePct),
-          }))
-        : undefined,
-      referrals: named(form.referrals, (r) => ({
-        name: (r.name ?? "").trim(),
-        relation: u(r.relation),
-        mobile: u(r.mobile),
-        email: u(r.email),
-        note: u(r.note),
-      })),
+      // Every field a nominee holds goes back (the list is replaced): an
+      // Aadhaar or a document the form does not show is not lost on an edit.
+      nominees: canNominate(type) && !form.nominationOptOut ? named(form.nominees, nomineeBody) : undefined,
+      // A referral picked from the CRM keeps its kind + refId.
+      referrals: named(form.referrals, referralBody),
       onboardedAt: u(form.onboardedAt),
       anniversaryDate: isAdult ? u(form.anniversaryDate) : undefined,
       lastReviewAt: u(form.lastReviewAt),
@@ -669,7 +706,7 @@ export const investorForm: FormSpec = {
     const td = rec.typeDetails ?? {};
     const type = rec.investorCategory ?? "individual";
     const nominees = rec.nominees?.length
-      ? rec.nominees
+      ? rec.nominees.map((n: any) => ({ ...n, sharePct: n.sharePct != null ? String(n.sharePct) : "", aadhaarLast4: n.aadhaarLast4 ?? "", idType: n.idType ?? "" }))
       : rec.nomineeName
         ? [{ name: rec.nomineeName, relation: rec.nomineeRelation ?? "", dob: dstr(rec.nomineeDob) }]
         : [];
@@ -743,7 +780,7 @@ export const investorForm: FormSpec = {
       secondHolderMaritalStatus: rec.secondHolderMaritalStatus ?? "",
       nominees,
       nominationOptOut: !!td.nominationOptOut,
-      referrals: rec.referrals ?? [],
+      referrals: (rec.referrals ?? []).map(referralRow),
       bankAccounts,
       rmId: rec.rmId ?? "",
       onboardedAt: dstr(rec.onboardedAt),
@@ -771,6 +808,7 @@ export const investorForm: FormSpec = {
       nForeignTin: td.nri?.foreignTin ?? "", nAccountType: td.nri?.accountType ?? "",
       businessName: td.businessName ?? "",
       _familyId: "",
+      _selfId: String(rec.id ?? params?.editId ?? ""),
     };
   },
 

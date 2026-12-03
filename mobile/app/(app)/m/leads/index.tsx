@@ -2,14 +2,19 @@
  * Leads / Pipeline — web parity. List or Board (kanban by the CRM's seven
  * columns, LEAD_PIPELINE: New → Contacted → Meeting Scheduled → Meeting Done →
  * Proposal Sent → Won / Lost). Search + a full filter/sort sheet (stage /
- * source / owner / quick filters / date + score/recency sort). Tap → detail
- * (edit / delete are in its ⋯ menu; the row sheet below opens on long-press
- * once LeadCard passes onLongPress through). In the list, the List / Board
- * switch, search and filters slide away as you scroll down and come back as
- * you scroll up.
+ * source / owner / quick filters / date + score/recency sort).
+ *
+ * The List pages through every lead the filters match (50 at a time, as you
+ * scroll), so the count in the header is the list's own. Each row is two
+ * lines — swipe right to call, left for WhatsApp / follow up; tap opens the
+ * lead, long-press raises Edit / Delete. The switch, search and filters slide
+ * away as you scroll down and come back as you scroll up.
+ *
+ * The Board loads one capped read (the server's 400); past that it says how
+ * many it shows, and filters narrow it.
  */
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useCallback } from "react";
 import { View, ScrollView, Pressable, StyleSheet } from "react-native";
 import { FlashList } from "@shopify/flash-list";
 import { useRouter } from "expo-router";
@@ -24,8 +29,9 @@ import { BottomSheet } from "../../../../src/components/ui/BottomSheet";
 import { SkeletonList } from "../../../../src/components/ui/Skeleton";
 import { EmptyState, SearchEmptyState, ErrorState } from "../../../../src/components/states";
 import { LeadCard } from "../../../../src/components/domain/LeadCard";
+import { SwipeableLeadRow } from "../../../../src/features/leads/SwipeableLeadRow";
 import { LeadFilters, EMPTY_LEAD_FILTERS, countLeadFilters, type UiLeadFilters } from "../../../../src/features/leads/LeadFilters";
-import { useLeads, useDeleteLead, filterLeads, groupByStage, stageFilterValues, type Lead } from "../../../../src/features/leads/api";
+import { useLeads, useLeadsPaged, flattenLeads, useDeleteLead, filterLeads, groupByStage, stageFilterValues, type Lead } from "../../../../src/features/leads/api";
 import { useTeam } from "../../../../src/features/team/api";
 import { CollapsingHeader, useCollapsingHeader } from "../../../../src/features/lists/CollapsingHeader";
 import { confirmDelete } from "../../../../src/lib/confirm";
@@ -55,12 +61,22 @@ export default function LeadsList() {
     ...Object.fromEntries(filters.quick.map((k) => [k, "1"])),
   }), [debounced, filters]);
 
-  const { data, isLoading, isError, error, refetch, isRefetching } = useLeads(apiFilters);
-  const all = data?.leads ?? [];
-  const listLeads = useMemo(() => filterLeads(all, debounced), [all, debounced]);
-  const columns = useMemo(() => groupByStage(all), [all]);
+  const isBoard = view === "board";
+  const paged = useLeadsPaged(apiFilters, { enabled: !isBoard });
+  const board = useLeads(apiFilters, { enabled: isBoard });
+  const q = isBoard ? board : paged;
+  const { leads: listAll, total: listTotal } = flattenLeads(paged.data);
+  const listLeads = useMemo(() => filterLeads(listAll, debounced), [listAll, debounced]);
+  const boardLeads = board.data?.leads ?? [];
+  const boardTotal = board.data?.total ?? boardLeads.length;
+  const columns = useMemo(() => groupByStage(boardLeads), [boardLeads]);
+  const total = isBoard ? boardTotal : listTotal;
   const activeCount = countLeadFilters(filters);
   const ch = useCollapsingHeader();
+
+  const onEndReached = useCallback(() => {
+    if (paged.hasNextPage && !paged.isFetchingNextPage && !paged.isError) paged.fetchNextPage();
+  }, [paged]);
 
   const open = (id: string) => router.push(`/m/leads/${id}`);
   const doDelete = (l: Lead) => {
@@ -86,30 +102,41 @@ export default function LeadsList() {
       <Segmented options={[{ key: "list", label: "List" }, { key: "board", label: "Board" }]} value={view} onChange={setView} />
     </View>
   );
-  const floating = view === "list" && !isLoading && !isError;
+  // Rows already loaded stay on screen when a later page or a refresh fails.
+  const failed = q.isError && !q.data;
+  const floating = !isBoard && !q.isLoading && !failed;
 
   return (
     <View style={{ flex: 1, backgroundColor: palette.surfaceAlt }}>
-      <ScreenHeader title="Leads" subtitle={isLoading ? undefined : `${data?.total ?? all.length} in pipeline`} />
+      <ScreenHeader title="Leads" subtitle={q.isLoading || !q.data ? undefined : `${total} in pipeline`} />
       {floating ? null : switcher}
 
-      {isLoading ? (
+      {q.isLoading ? (
         <><View style={{ paddingHorizontal: spacing.lg }}>{toolbar}</View><SkeletonList count={8} /></>
-      ) : isError ? (
-        <ErrorState message={(error as any)?.message} onRetry={() => refetch()} />
-      ) : view === "list" ? (
+      ) : failed ? (
+        <ErrorState message={(q.error as any)?.message} onRetry={() => q.refetch()} />
+      ) : !isBoard ? (
         // The switch, search and filters float over the list and slide away on scroll down.
         <View style={{ flex: 1, overflow: "hidden" }}>
           <FlashList
             data={listLeads}
             keyExtractor={(l) => l.id}
-            renderItem={({ item }) => <LeadCard lead={item} onPress={() => open(item.id)} />}
+            renderItem={({ item, index }) => (
+              <SwipeableLeadRow lead={item} onPress={() => open(item.id)} onLongPress={() => setRowAction(item)} hintCandidate={index === 0} />
+            )}
             {...ch.listProps}
             ListHeaderComponent={ch.spacer}
             contentContainerStyle={{ paddingHorizontal: spacing.lg, paddingBottom: 96 }}
-            refreshing={isRefetching}
-            onRefresh={() => refetch()}
+            onEndReached={onEndReached}
+            onEndReachedThreshold={0.4}
+            refreshing={paged.isRefetching && !paged.isFetchingNextPage}
+            onRefresh={() => paged.refetch()}
             ListEmptyComponent={debounced || activeCount ? <SearchEmptyState query={debounced || "these filters"} /> : <EmptyState icon="trending-up" title="No leads" message="New leads will appear here." />}
+            ListFooterComponent={
+              paged.isFetchingNextPage ? <SkeletonList count={2} />
+                : paged.isFetchNextPageError ? <Button label="Load more" variant="secondary" size="sm" onPress={() => paged.fetchNextPage()} style={{ alignSelf: "center", marginTop: spacing.sm }} />
+                : null
+            }
           />
           <CollapsingHeader controller={ch}>
             {switcher}
@@ -118,7 +145,14 @@ export default function LeadsList() {
         </View>
       ) : (
         <View style={{ flex: 1 }}>
-          <View style={{ paddingHorizontal: spacing.lg }}>{toolbar}</View>
+          <View style={{ paddingHorizontal: spacing.lg }}>
+            {toolbar}
+            {boardTotal > boardLeads.length ? (
+              <Text variant="caption" tone="muted" style={{ marginBottom: spacing.sm }}>
+                Showing {boardLeads.length} of {boardTotal} — filter to narrow, or use the list.
+              </Text>
+            ) : null}
+          </View>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.board}>
             {columns.map((col) => (
               <View key={col.key} style={styles.column}>
@@ -128,7 +162,7 @@ export default function LeadsList() {
                   <View style={styles.countBadge}><Text variant="caption" tone="muted">{col.leads.length}</Text></View>
                 </View>
                 <ScrollView showsVerticalScrollIndicator={false}>
-                  {col.leads.map((l) => <LeadCard key={l.id} lead={l} compact onPress={() => open(l.id)} />)}
+                  {col.leads.map((l) => <LeadCard key={l.id} lead={l} compact onPress={() => open(l.id)} onLongPress={() => setRowAction(l)} />)}
                 </ScrollView>
               </View>
             ))}

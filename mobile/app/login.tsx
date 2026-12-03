@@ -1,12 +1,13 @@
 /**
- * Native login. Email/password → /api/auth/mobile-login; if 2FA is on, swaps to
- * the code step (/api/auth/mobile-2fa). On success the token goes into the
- * session store and the gate routes into the app.
+ * Native login. Email or username + password → /api/auth/mobile-login (a team
+ * member created with a username and no email signs in with the username, typed
+ * in the same field); if 2FA is on, swaps to the code step (/api/auth/mobile-2fa).
+ * On success the token goes into the session store and the gate routes into the app.
  *
- * The last signed-in email is remembered on-device (keychain), so a returning
- * user only types the password. Fields carry the autofill hints the OS keychain
- * / password manager keys off, and the 2FA field accepts the one-time-code
- * autofill from SMS / authenticator apps.
+ * The last sign-in name is remembered on-device (keychain, under the key it has
+ * always used), so a returning user only types the password. Fields carry the
+ * autofill hints the OS keychain / password manager keys off, and the 2FA field
+ * accepts the one-time-code autofill from SMS / authenticator apps.
  */
 
 import React, { useEffect, useRef, useState } from "react";
@@ -26,13 +27,13 @@ import { palette, radius, spacing, fontSize, fontScale } from "../src/theme/toke
 const LAST_EMAIL_KEY = "last_login_email";
 
 /** The server answers in terse lower-case ("invalid credentials"); say it like a person. */
-function friendly(message: string): string {
+function friendly(message: string, t: (k: string) => string): string {
   const m = message.trim().toLowerCase();
-  if (m === "invalid credentials") return "That email and password don't match.";
+  if (m === "invalid credentials") return t("login.mismatch");
   if (m === "account inactive") return "This account is not active. Ask your firm's admin.";
   if (m === "invalid code") return "That code didn't work. Check it and try again.";
   if (m === "invalid challenge" || m.startsWith("challenge expired")) return "That sign-in took too long. Enter your password again.";
-  if (m === "email + password required") return "Enter your email and password.";
+  if (m === "email + password required") return t("login.missing");
   return message;
 }
 
@@ -79,7 +80,7 @@ export default function Login() {
     setBusy(false);
     if (r.kind === "2fa") { setCode(""); setBackup(false); return setChallenge(r.challenge); }
     // Includes the firm-requires-2FA 403 ("Sign in once on the web to set it up").
-    setError(friendly(r.message));
+    setError(friendly(r.message, t));
   };
 
   const onCode = async () => {
@@ -94,7 +95,7 @@ export default function Login() {
     const message = r.kind === "error" ? r.message : "invalid code";
     // An expired challenge can't be retried — back to the password step.
     if (/challenge/i.test(message)) { setChallenge(null); setCode(""); setPassword(""); }
-    setError(friendly(message));
+    setError(friendly(message, t));
   };
 
   // Reset lives on the web (it emails a link) — hand off to the same backend.
@@ -123,9 +124,12 @@ export default function Login() {
               maxFontSizeMultiplier={fontScale.text}
               autoCapitalize="none"
               autoCorrect={false}
-              keyboardType="email-address"
-              textContentType="emailAddress"
-              autoComplete="email"
+              spellCheck={false}
+              // An email OR a username: the plain keyboard, and the "username"
+              // autofill hint, which password managers fill with either.
+              keyboardType="default"
+              textContentType="username"
+              autoComplete="username"
               returnKeyType="next"
               value={email}
               onChangeText={setEmail}

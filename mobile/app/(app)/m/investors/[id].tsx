@@ -1,9 +1,9 @@
 /**
  * Client 360 detail — web-parity. Pinned hero (avatar + health, PAN, segment/KYC
  * badges, contact + verify pills, AUM/SIP/inflow/XIRR rail), one-tap call /
- * WhatsApp / email, an actions sheet (edit / statement / delete), and the four
- * tabs (Overview / Portfolio / KYC & Profile / Engagement) off GET
- * /api/investors/[id]/full.
+ * WhatsApp / email, an actions sheet (edit / statement / client master PDF /
+ * delete), and the four tabs (Overview / Portfolio / KYC & Profile /
+ * Engagement) off GET /api/investors/[id]/full.
  */
 
 import React, { useState, useEffect } from "react";
@@ -30,6 +30,8 @@ import { EngagementTab } from "../../../../src/features/investors/detail/Engagem
 import { AiBriefSheet } from "../../../../src/features/investors/detail/AiBriefSheet";
 import { QuickCommsSheet } from "../../../../src/features/investors/detail/QuickCommsSheet";
 import { OnboardingWizardSheet } from "../../../../src/features/investors/detail/OnboardingWizardSheet";
+import { ClientMasterSheet } from "../../../../src/features/investors/detail/ClientMasterSheet";
+import { valuationCards, pctText } from "../../../../src/features/investors/valuation-cards";
 import { avatarUri, useAvatarHeaders, useUploadAvatar } from "../../../../src/features/investors/detail/subfeatures";
 import { useInvestorFull, useVerifyContact, useSendStatement, useDeleteInvestor, useSetClientStatus } from "../../../../src/features/investors/api";
 import { confirmDelete } from "../../../../src/lib/confirm";
@@ -78,6 +80,7 @@ export default function InvestorDetail() {
   const [onboardOpen, setOnboardOpen] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
   const [opsOpen, setOpsOpen] = useState(false);
+  const [masterOpen, setMasterOpen] = useState(false);
 
   useEffect(() => {
     const inv = (d as any)?.investor;
@@ -215,7 +218,8 @@ export default function InvestorDetail() {
             <Rail label="AUM" value={inr(i.aum)} />
             <Rail label="Active SIP" value={inr(i.activeSipAmount)} />
             <Rail label="Inflow" value={inr(i.lifetimeInflow)} />
-            <Rail label="XIRR" value={v.xirr != null ? `${Number(v.xirr).toFixed(1)}%` : "—"} />
+            {/* A fraction on the valuation; "≈" over the schemes with a complete history when the book's is unknown. */}
+            <Rail label="XIRR" value={pctText(valuationCards(v).xirr)} />
           </View>
 
           {/* Verify pills */}
@@ -253,7 +257,7 @@ export default function InvestorDetail() {
       </ScrollView>
 
       {/* Actions sheet */}
-      <BottomSheet visible={actions} onClose={() => setActions(false)} title={i.name}>
+      <BottomSheet visible={actions} onClose={() => setActions(false)} title={i.name} scroll>
         <Button label="Edit client" variant="secondary" full icon={<Feather name="edit-2" size={15} color={palette.ink} />} onPress={() => { setActions(false); router.push(editHref() as any); }} style={{ marginBottom: spacing.sm }} />
         {/* Start work for this client: each form opens with the client already picked. */}
         {hasAnyCap(caps, ["task.edit.all", "task.edit.assigned"]) ? <Button label="New task" variant="secondary" full icon={<Feather name="check-square" size={15} color={palette.ink} />} onPress={() => { setActions(false); router.push(`/m/tasks/new?relatedInvestorId=${i.id}&name=${encodeURIComponent(i.name ?? "")}` as any); }} style={{ marginBottom: spacing.sm }} /> : null}
@@ -267,6 +271,7 @@ export default function InvestorDetail() {
         <Button label="Onboarding wizard" variant="secondary" full icon={<Feather name="check-square" size={15} color={palette.ink} />} onPress={() => { setActions(false); setOnboardOpen(true); }} style={{ marginBottom: spacing.sm }} />
         <Button label="Email statement" variant="secondary" full loading={statement.isPending} icon={<Feather name="file-text" size={15} color={palette.ink} />} onPress={() => sendStatement("email")} style={{ marginBottom: spacing.sm }} />
         <Button label="WhatsApp statement" variant="secondary" full loading={statement.isPending} icon={<Feather name="message-circle" size={15} color={palette.ink} />} onPress={() => sendStatement("whatsapp")} style={{ marginBottom: spacing.sm }} />
+        <Button label="Download client master" variant="secondary" full icon={<Feather name="download" size={15} color={palette.ink} />} onPress={() => { setActions(false); setMasterOpen(true); }} style={{ marginBottom: spacing.sm }} />
         {!exited ? <Button label={inactive ? "Mark active" : "Mark inactive"} variant="secondary" full loading={exit.isPending} icon={<Feather name={inactive ? "user-check" : "user-x"} size={15} color={palette.ink} />} onPress={doInactive} style={{ marginBottom: spacing.sm }} /> : null}
         <Button label={exited ? "Reactivate client" : "Mark as exited"} variant="secondary" full loading={exit.isPending} icon={<Feather name={exited ? "rotate-ccw" : "log-out"} size={15} color={palette.ink} />} onPress={doExit} style={{ marginBottom: spacing.sm }} />
         <Button label="Delete client" variant="danger" full loading={del.isPending} icon={<Feather name="trash-2" size={15} color={palette.white} />} onPress={doDelete} />
@@ -277,6 +282,7 @@ export default function InvestorDetail() {
       <OnboardingWizardSheet id={id!} visible={onboardOpen} onClose={() => setOnboardOpen(false)} investor={i} />
       <SendFormSheet visible={formOpen} onClose={() => setFormOpen(false)} subjectType="investor" subjectId={id!} name={i.name} />
       <AssignOpsSheet visible={opsOpen} onClose={() => setOpsOpen(false)} subjectType="investor" subjectId={id!} subjectName={i.name} />
+      <ClientMasterSheet id={id!} name={i.name} visible={masterOpen} onClose={() => setMasterOpen(false)} />
     </View>
   );
 }

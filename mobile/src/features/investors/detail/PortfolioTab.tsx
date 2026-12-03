@@ -12,6 +12,7 @@ import { Section, FieldRow, AllocBar, Badge, Empty } from "./primitives";
 import { ClientFixedDeposits } from "../../fixed-deposits/ClientFixedDeposits";
 import { api } from "../../../api/client";
 import { toast } from "../../../lib/toast";
+import { valuationCards, pctText } from "../valuation-cards";
 
 const churnTone = (b?: string) => (b === "high" ? palette.danger : b === "medium" ? palette.warning : palette.success);
 const num = (v: any) => (v == null ? 0 : Number(v));
@@ -42,6 +43,9 @@ export function PortfolioTab({ d }: { d: any }) {
   const sh = d.sipHealth ?? {};
   const tx = d.recentTransactions ?? [];
   const holdings = v.holdings ?? [];
+  // Invested / Gain / XIRR: partial "≈" totals when a cost is unknown (the CRM's rule).
+  const cards = valuationCards(v);
+  const approxMoney = (c: { amount: number | null; approx: boolean }) => (c.amount == null ? "—" : `${c.approx ? "≈ " : ""}${inr(c.amount)}`);
 
   return (
     <View>
@@ -49,9 +53,9 @@ export function PortfolioTab({ d }: { d: any }) {
       <Section title="Live portfolio value" icon="pie-chart" right={v.asOf ? <Text variant="caption" tone="faint">as of {fmtDate(v.asOf)}</Text> : undefined}>
         <View style={styles.valGrid}>
           <ValCell label="Current value" value={inr(v.currentValue)} />
-          <ValCell label="Invested" value={money(v.investedNet)} />
-          <ValCell label="Gain" value={money(v.gain)} tone={v.gain == null ? undefined : num(v.gain) < 0 ? palette.danger : palette.success} sub={v.absoluteReturn != null ? `${Number(v.absoluteReturn).toFixed(1)}%` : undefined} />
-          <ValCell label="XIRR" value={v.xirr != null ? `${Number(v.xirr).toFixed(1)}%` : "—"} tone={num(v.xirr) < 0 ? palette.danger : palette.success} />
+          <ValCell label="Invested" value={approxMoney(cards.invested)} sub={cards.invested.sub ?? undefined} />
+          <ValCell label="Gain" value={approxMoney(cards.gain)} tone={cards.gain.amount == null || cards.gain.amount === 0 ? undefined : cards.gain.amount < 0 ? palette.danger : palette.success} sub={cards.gain.sub ?? undefined} />
+          <ValCell label="XIRR" value={pctText(cards.xirr)} sub={cards.xirr.sub} />
         </View>
         {holdings.length > 0 ? (
           <View style={{ marginTop: spacing.sm }}>

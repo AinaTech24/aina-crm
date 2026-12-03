@@ -10,6 +10,7 @@ jest.mock("../../../api/client", () => ({
 jest.mock("../../../lib/offlineQueue", () => ({ queuedPost: jest.fn(), queuedPatch: jest.fn() }));
 // The form's PAN notice is UI (buttons, animation); the rules under test are not.
 jest.mock("../PanExistsNotice", () => ({ PanExistsNotice: () => null }));
+jest.mock("../ExistingClientNotice", () => ({ ExistingClientNotice: () => null }));
 
 import { pincodeFill, shouldLookUpPincode, pincodeLookup, clearPincodeCache } from "../pincode";
 import { investorForm } from "../../forms/investors";

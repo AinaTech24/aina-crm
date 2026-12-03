@@ -31,6 +31,10 @@ export const MENU: MenuGroup[] = [
     title: "Overview",
     items: [
       { key: "attendance", label: "Attendance", icon: "clock", route: "/m/attendance" },
+      // Each person's own pay and training — open to everyone, as in the web nav
+      // (My pay is not a grant, CRM a959dec7; the Academy shows only your own progress).
+      { key: "my-pay", label: "My pay", icon: "credit-card", route: "/m/my-pay" },
+      { key: "academy", label: "AINA Academy", icon: "award", route: "/m/academy" },
       // Net sales, SIP health and efforts all require reports.business / reports.manage
       // on the server — an RM used to open this to a page of ₹0 tiles.
       { key: "review", label: "Monthly Review", icon: "clipboard", route: "/m/review", anyCap: ["reports.business", "reports.manage"] },
