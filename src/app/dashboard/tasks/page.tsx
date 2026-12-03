@@ -24,6 +24,8 @@ import { escalatedToSql } from "@/lib/tasks/escalation-ladder";
 import { TASK_TODAY_START } from "@/lib/tasks/due-sql";
 import { worksOnSql } from "@/lib/tasks/collaborators-sql";
 import { collaboratorsOf } from "@/lib/tasks/collaborators";
+import { teamChips, teamStripEnabled, type TeamPerson } from "@/lib/tasks/team-strip";
+import { TeamTaskStrip } from "./TeamTaskStrip";
 
 export const dynamic = "force-dynamic";
 
@@ -107,6 +109,9 @@ export default async function TasksPage({
   // member) sees only what they're assigned to or created — matching the
   // matrix (and the subtitle promise).
   const canViewAll = can(session.roles, "task.view.all", session.permissions);
+  // "By team member" — the Owner / Admin of a firm with the switch; the list only,
+  // since the tabs its counts follow are not on the board.
+  const showTeam = !isKanban && (await teamStripEnabled(session));
 
   const result = await withTenant(session.tenantId, async (tx) => {
     // Tenant predicate is mandatory under the superuser/RLS-bypass model.
@@ -189,8 +194,6 @@ export default async function TasksPage({
     if (priorityFilter.length) conds.push(inArray(tasks.priority, priorityFilter as any));
     if (typeFilter.length) conds.push(inArray(tasks.type, typeFilter as any));
     if (deptFilter.length) conds.push(inArray(tasks.department, deptFilter as any));
-    // assignee — user ids, comma-separated (the dashboard's RM filter).
-    if (assigneeFilter.length) conds.push(inArray(tasks.assigneeId, assigneeFilter as any));
     if (branchFilter.length) {
       conds.push(staffWhere({ tenantId: session.tenantId, branchIds: branchFilter }, sql`${tasks.assigneeId}`));
     }
@@ -218,6 +221,11 @@ export default async function TasksPage({
     // (lib/metrics/work-summary.ts) — a task keyed at 00:30 IST is that day's.
     const dr = dateRangeCond(sp, "created", "(tasks.created_at AT TIME ZONE 'Asia/Kolkata')::date");
     if (dr) conds.push(dr);
+
+    // assignee — user ids, comma-separated (the dashboard's RM filter). Applied
+    // last, so the "By team member" counts can be taken over everything else.
+    const beforeAssignee = [...conds];
+    if (assigneeFilter.length) conds.push(inArray(tasks.assigneeId, assigneeFilter as any));
 
     // The (n) on each tab: what clicking it will list — every other filter the
     // user set, tab, Status and Due aside. One query for all five.
@@ -326,13 +334,32 @@ export default async function TasksPage({
       completed: Number(tabRow?.completed ?? 0),
     };
     if (!isKanban) tabCounts[tab] = total;
+
+    // Each person's count: the list's own conditions, the Assignee filter aside.
+    let team: ReturnType<typeof teamChips> = [];
+    if (showTeam) {
+      const perPerson = await tx
+        .select({ id: tasks.assigneeId, n: sql<number>`count(*)::int` })
+        .from(tasks)
+        .leftJoin(users, eq(users.id, tasks.assigneeId))
+        .where(and(...beforeAssignee, ...listConds) as any)
+        .groupBy(tasks.assigneeId);
+      const people = await tx.execute(sql`
+        SELECT id, name, CASE WHEN deleted_at IS NULL THEN status::text ELSE 'deleted' END AS status, roles
+          FROM users WHERE tenant_id = ${session.tenantId}::uuid
+      `);
+      team = teamChips(
+        people.rows as unknown as TeamPerson[],
+        new Map(perPerson.flatMap((r) => (r.id ? [[r.id, Number(r.n)] as const] : []))),
+      );
+    }
     // The roster above lists active people only, which is who a name is shown for.
     const nameOf = new Map((rmRows.rows as any[]).map((r) => [String(r.id), String(r.name ?? "—")]));
     const withNames = rows.map((r) => ({
       ...r,
       collaborators: collaboratorsOf(r.task).map((id) => nameOf.get(id) ?? "A former colleague"),
     }));
-    return { rows: withNames, rms: rmRows.rows as any[], total, tags: tagRows.rows as any[], tabCounts };
+    return { rows: withNames, rms: rmRows.rows as any[], total, tags: tagRows.rows as any[], tabCounts, team };
   });
 
   const rmOptions = (result.rms ?? []).map((r: any) => ({ value: String(r.id), label: r.name ?? "—" }));
@@ -359,6 +386,8 @@ export default async function TasksPage({
 
       {/* When (quick tabs) · whose (dropdown) · how (List / Board). */}
       <TaskViewSelect current={view} layout={layout} tab={tab} counts={result.tabCounts} />
+
+      {showTeam && <TeamTaskStrip chips={result.team} selected={assigneeFilter} params={sp} />}
 
       {/* Search + filter + sort + view — rendered inside the table header (list)
           or above the board (kanban). */}

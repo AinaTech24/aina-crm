@@ -674,6 +674,22 @@ New task and the task page have **Collaborators** beside "Assigned to": teammate
 
 ---
 
+## Tasks — buttons by team member (2026-12-03, one firm only)
+
+Akshar Invest. The Tasks LIST shows the **Owner / Admin** a "By team member" card: a button per active team member
+with their number of tasks on the tab being shown; a click lists that person's tasks, a second click everyone again.
+Firm switch `taskTeamStrip` (group Tasks; on for ARN-110756 by migration 0310) AND the `owner` role — both, in
+`lib/tasks/team-strip.ts`. Never a tenant id.
+
+- A count is taken over the list's own conditions (tab, search, filters, "Assigned to me / by me") with the Assignee
+  filter set aside, so a button's number is what its click lists. A new list condition goes into `conds` / `listConds`
+  BEFORE `beforeAssignee` is copied in `tasks/page.tsx`.
+- A click is the ordinary Assignee filter (`?assignee=`): the assignee alone, not collaborators. Unassigned tasks have
+  no button. Someone no longer active appears, marked "(inactive)", only while they hold tasks on the tab.
+- Not on the board layout (it has no tabs).
+
+---
+
 ## Tasks — the Timeline (2026-11-24)
 
 The task screen's **View Timeline** button (`TaskTimeline.tsx`) opens a popup: when
