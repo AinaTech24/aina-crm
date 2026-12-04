@@ -117,8 +117,8 @@ const KEEP_QUERY: Record<string, string[]> = {
 };
 
 /** Convert a web /dashboard/... href to the mobile route (best-effort). */
-export function toMobileRoute(href: string): string | null {
-  if (!href?.startsWith("/dashboard/")) return null;
+export function toMobileRoute(href: unknown): string | null {
+  if (typeof href !== "string" || !href.startsWith("/dashboard/")) return null;
   const [rawPath, rawQuery = ""] = href.replace(/^\/dashboard\//, "").split("?");
   const path = rawPath.replace(/\/+$/, "");
   const seg = path.split("/").filter(Boolean);

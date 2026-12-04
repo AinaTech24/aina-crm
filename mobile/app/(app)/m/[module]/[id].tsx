@@ -9,7 +9,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { DetailScaffold } from "../../../../src/components/DetailScaffold";
 import { WebOnlyState } from "../../../../src/components/WebOnlyState";
 import { useModuleItem } from "../../../../src/features/list";
-import { REGISTRY } from "../../../../src/features/registry";
+import { REGISTRY, type DetailSpec } from "../../../../src/features/registry";
+import { errorMessage } from "../../../../src/lib/errors";
 
 export default function GenericModuleDetail() {
   const { module, id } = useLocalSearchParams<{ module: string; id: string }>();
@@ -28,8 +29,13 @@ export default function GenericModuleDetail() {
   if (!cfg) return <WebOnlyState title="Details" webPath={`/dashboard/${module ?? ""}/${id ?? ""}`} />;
 
   const item = cfg.listOnly ? cachedItem : ((cfg.detailEnvelope && data?.[cfg.detailEnvelope]) || data);
-  const spec = item ? cfg.detail(item) : {};
-  const title = item ? cfg.card(item).title : cfg.title;
+  // A record the config can't read shows what it can, not a crash.
+  let spec: DetailSpec = {};
+  let title = cfg.title;
+  if (item && typeof item === "object") {
+    try { spec = cfg.detail(item) ?? {}; } catch { spec = {}; }
+    try { title = cfg.card(item).title || cfg.title; } catch { /* keep the module title */ }
+  }
 
   return (
     <DetailScaffold
@@ -37,7 +43,7 @@ export default function GenericModuleDetail() {
       subtitle={spec.subtitle}
       loading={cfg.listOnly ? false : isLoading}
       isError={cfg.listOnly ? false : isError}
-      errorMessage={(error as any)?.message}
+      errorMessage={errorMessage(error, "We couldn't load this. Please try again.")}
       onRetry={refetch}
       heroLabel={spec.heroLabel}
       heroValue={spec.heroValue}

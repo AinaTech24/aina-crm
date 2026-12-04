@@ -31,7 +31,7 @@ export function FieldRow({ label, value }: { label: string; value?: string | num
     <View style={styles.fieldRow}>
       <Text variant="label" tone="muted" style={{ flex: 1 }}>{label}</Text>
       <Text variant="body" style={{ flex: 1.4, textAlign: "right", color: palette.ink, fontWeight: fontWeight.medium }} numberOfLines={3}>
-        {v == null || v === "" ? "—" : String(v)}
+        {v == null || v === "" ? "—" : typeof v === "object" ? "—" : String(v)}
       </Text>
     </View>
   );
@@ -57,12 +57,13 @@ export function Money({ value, label }: { value: any; label?: string }) {
 }
 
 export function AllocBar({ label, pct, value, tone }: { label: string; pct: number; value?: any; tone: string }) {
-  const p = Math.max(0, Math.min(100, pct ?? 0));
+  const n = Number(pct);
+  const p = Number.isFinite(n) ? Math.max(0, Math.min(100, n)) : 0;
   return (
     <View style={{ marginBottom: spacing.sm }}>
       <View style={styles.barHead}>
         <Text variant="caption" style={{ flex: 1 }}>{label}</Text>
-        <Text variant="caption" tone="muted">{value != null ? `${inr(value)} · ` : ""}{p.toFixed(1)}%</Text>
+        <Text variant="caption" tone="muted">{value != null && value !== "" && Number.isFinite(Number(value)) ? `${inr(value)} · ` : ""}{p.toFixed(1)}%</Text>
       </View>
       <View style={styles.barTrack}><View style={[styles.barFill, { width: `${p}%`, backgroundColor: tone }]} /></View>
     </View>

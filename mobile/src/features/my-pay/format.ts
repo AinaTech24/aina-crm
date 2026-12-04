@@ -13,7 +13,7 @@ export function amountOf(s: string): number | undefined {
 /** Full rupees, the way a payslip prints them: ₹28,000 — never "₹0.28 L". "—" for no figure. */
 export function rupees(n: number | string | null | undefined): string {
   if (n == null || n === "") return "—";
-  const v = Math.round(Number(n));
+  const v = Math.round(Number(typeof n === "string" ? n.replace(/[,₹\s]/g, "") : n));
   if (!Number.isFinite(v)) return "—";
   return `${v < 0 ? "-" : ""}₹${groupIndian(Math.abs(v))}`;
 }
@@ -28,14 +28,16 @@ export function groupIndian(n: number): string {
 }
 
 /** "2026-11-01" → "November 2026" (a calendar month; never shifted by a zone). */
-export function monthName(period: string): string {
+export function monthName(period: string | null | undefined): string {
+  if (!period) return "—";
   const [y, m] = String(period).split("-").map(Number);
   const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
   return y && m >= 1 && m <= 12 ? `${MONTHS[m - 1]} ${y}` : String(period);
 }
 
 /** A bill date "2026-11-04" → "4 Nov 2026". */
-export function dayLabel(d: string): string {
+export function dayLabel(d: string | null | undefined): string {
+  if (!d) return "—";
   const [y, m, day] = String(d).split("-").map(Number);
   const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   return y && m >= 1 && m <= 12 && day ? `${day} ${MON[m - 1]} ${y}` : String(d);

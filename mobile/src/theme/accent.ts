@@ -9,7 +9,7 @@
  * never a choice) gets the CRM's stock Workspace Blue, everywhere.
  */
 
-import { darken, hexToHsl, hslToHex, isHex, lighten, mix, withLuminance } from "./color";
+import { contrast, darken, hexToHsl, hslToHex, isHex, lighten, mix, withLuminance } from "./color";
 
 export type Scheme = "light" | "dark";
 
@@ -19,7 +19,10 @@ const LEGACY_UNBRANDED = "#1f2937";
 
 /** The firm's chosen primary, or null when it never chose one. */
 export function firmPrimary(hex?: string | null): string | null {
-  const v = typeof hex === "string" ? hex.trim() : "";
+  let v = typeof hex === "string" ? hex.trim() : "";
+  // "#a52" is a colour too: expand the CSS shorthand.
+  const short = /^#?([0-9a-fA-F])([0-9a-fA-F])([0-9a-fA-F])$/.exec(v);
+  if (short) v = `#${short[1]}${short[1]}${short[2]}${short[2]}${short[3]}${short[3]}`;
   if (!isHex(v) || v.replace("#", "").toLowerCase() === LEGACY_UNBRANDED.slice(1)) return null;
   return v.startsWith("#") ? v : `#${v}`;
 }
@@ -57,6 +60,9 @@ export function accentTokens(primary: string | null, scheme: Scheme): AccentToke
     const { h, s, l } = hexToHsl(primary);
     const s2 = Math.max(s, 24), l2 = Math.min(30, Math.max(14, l));
     if (Math.abs(s2 - s) > 0.5 || Math.abs(l2 - l) > 0.5) brand = hslToHex(h, s2, l2);
+    // Lightness alone is not enough for a yellow / lime / cyan hue (L 30 is
+    // still ~3:1 under white): darken until white text on it reads (≥ 4.5:1).
+    if (contrast(brand, "#FFFFFF") < 4.5) brand = withLuminance(brand, 0.18, s2);
   }
   return { brand, brandDark: darken(brand, 0.18), brandLight: lighten(brand, 0.9), brandTint: lighten(brand, 0.78) };
 }

@@ -10,7 +10,8 @@ import { Text } from "../../../components/ui/Text";
 import { Button } from "../../../components/ui/Button";
 import { Segmented } from "../../../components/ui/Segmented";
 import { palette, radius, spacing, fontWeight } from "../../../theme/tokens";
-import { inr, fmtDate, titleCase, timeAgo } from "../../../lib/format";
+import { fmtDate, titleCase, timeAgo } from "../../../lib/format";
+import { asArray, asObject, moneyOrDash, numOrNull, safeTitle, textOf } from "../safe";
 import { Section, FieldRow } from "./primitives";
 import { useSetReviewCadence } from "../api";
 import { canNominate, clientTypeLabel } from "../client-types";
@@ -33,10 +34,11 @@ export function OverviewTab({ d, id, startOpportunity }: { d: any; id: string; s
   // The CRM's health card (ClientHealthCard): the live score, its band, and each
   // factor that cost points — label, why, −points. An older server sends no
   // breakdown; then the stored score shows alone.
-  const health: { score: number; band: string; factors: Array<{ key: string; label: string; why: string; deduction: number }> } | null = d.health ?? null;
-  const score = health ? health.score : inv.healthScore != null ? Number(inv.healthScore) : null;
-  const band: string | null = health?.band ?? inv.healthBand ?? null;
-  const factors = health?.factors ?? [];
+  const health = d.health && typeof d.health === "object" ? (d.health as { score?: unknown; band?: unknown; factors?: unknown }) : null;
+  const rawScore = numOrNull(health?.score ?? inv.healthScore);
+  const score = rawScore == null ? null : Math.round(rawScore);
+  const band: string | null = textOf(health?.band ?? inv.healthBand) || null;
+  const factors = asArray<{ key?: string; label?: unknown; why?: unknown; deduction?: unknown }>(health?.factors);
 
   return (
     <View>
@@ -56,13 +58,13 @@ export function OverviewTab({ d, id, startOpportunity }: { d: any; id: string; s
             ) : null}
           </View>
         </View>
-        {factors.slice(0, 5).map((f) => (
-          <View key={f.key} style={styles.factor}>
+        {factors.slice(0, 5).map((f, idx) => (
+          <View key={`${textOf(f.key)}-${idx}`} style={styles.factor}>
             <View style={{ flex: 1 }}>
-              <Text variant="caption" style={{ fontWeight: fontWeight.semibold }} numberOfLines={1}>{f.label}</Text>
-              <Text variant="caption" tone="muted" numberOfLines={2}>{f.why}</Text>
+              <Text variant="caption" style={{ fontWeight: fontWeight.semibold }} numberOfLines={1}>{textOf(f.label, "Check")}</Text>
+              {textOf(f.why) ? <Text variant="caption" tone="muted" numberOfLines={2}>{textOf(f.why)}</Text> : null}
             </View>
-            <Text variant="caption" style={{ color: palette.danger, fontWeight: fontWeight.bold }}>−{f.deduction}</Text>
+            {numOrNull(f.deduction) != null ? <Text variant="caption" style={{ color: palette.danger, fontWeight: fontWeight.bold }}>−{numOrNull(f.deduction)}</Text> : null}
           </View>
         ))}
         {factors.length > 5 ? <Text variant="caption" tone="muted" style={{ marginTop: 4 }}>+ {factors.length - 5} more</Text> : null}
@@ -71,11 +73,11 @@ export function OverviewTab({ d, id, startOpportunity }: { d: any; id: string; s
       {/* Summary grid */}
       <Section title="Risk / nominee / KYC / review" icon="grid">
         <View style={styles.grid}>
-          <SummaryCard label="Risk profile" value={inv.riskProfile ? titleCase(inv.riskProfile) : "Not assessed"} sub={inv.riskProfileSignedAt ? `Signed ${fmtDate(inv.riskProfileSignedAt)}` : "Pending"} />
+          <SummaryCard label="Risk profile" value={safeTitle(inv.riskProfile) || "Not assessed"} sub={inv.riskProfileSignedAt ? `Signed ${fmtDate(inv.riskProfileSignedAt)}` : "Pending"} />
           {canNominate(inv.investorCategory)
-            ? <SummaryCard label="Nominee" value={inv.nomineeName || (inv.typeDetails?.nominationOptOut ? "Opted out" : "Not set")} sub={inv.nomineeRelation ? titleCase(inv.nomineeRelation) : "—"} />
+            ? <SummaryCard label="Nominee" value={textOf(inv.nomineeName) || (asObject(inv.typeDetails).nominationOptOut ? "Opted out" : "Not set")} sub={safeTitle(inv.nomineeRelation) || "—"} />
             : <SummaryCard label="Client type" value={clientTypeLabel(inv.investorCategory)} sub="No nomination" />}
-          <SummaryCard label="KYC" value={titleCase(inv.kycStatus) || "—"} sub={inv.ckycNumber || "No CKYC"} />
+          <SummaryCard label="KYC" value={safeTitle(inv.kycStatus) || "—"} sub={textOf(inv.ckycNumber) || "No CKYC"} />
           <SummaryCard label="Last review" value={inv.lastReviewAt ? timeAgo(inv.lastReviewAt) : "Never"} sub={inv.nextReviewAt ? `Next ${fmtDate(inv.nextReviewAt)}` : "No next set"} />
         </View>
       </Section>
@@ -86,15 +88,15 @@ export function OverviewTab({ d, id, startOpportunity }: { d: any; id: string; s
 
       <RecordNotes type="investor" id={id} limit={5} />
 
-      <ReviewCadence id={id} current={inv.reviewFrequency} family={d.family?.reviewFrequency ? (d.family.familyName ?? "the family") : null} />
+      <ReviewCadence id={id} current={textOf(inv.reviewFrequency) || undefined} family={d.family?.reviewFrequency ? (textOf(d.family.familyName) || "the family") : null} />
 
       {/* Financial snapshot */}
       <Section title="Financials" icon="dollar-sign">
-        <FieldRow label="AUM" value={inr(inv.aum)} />
-        <FieldRow label="Monthly SIP" value={inr(inv.activeSipAmount)} />
-        <FieldRow label="Lifetime inflow" value={inr(inv.lifetimeInflow)} />
-        <FieldRow label="Lifetime outflow" value={inr(inv.lifetimeOutflow)} />
-        <FieldRow label="Total lumpsum" value={inr(d.totalLumpsum)} />
+        <FieldRow label="AUM" value={moneyOrDash(inv.aum)} />
+        <FieldRow label="Monthly SIP" value={moneyOrDash(inv.activeSipAmount)} />
+        <FieldRow label="Lifetime inflow" value={moneyOrDash(inv.lifetimeInflow)} />
+        <FieldRow label="Lifetime outflow" value={moneyOrDash(inv.lifetimeOutflow)} />
+        <FieldRow label="Total lumpsum" value={moneyOrDash(d.totalLumpsum)} />
       </Section>
     </View>
   );

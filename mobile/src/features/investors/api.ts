@@ -88,8 +88,10 @@ export function useInvestors(filters: InvestorFilters) {
         limit: PAGE_SIZE,
       }),
     getNextPageParam: (last, all) => {
-      const loaded = all.reduce((n, p) => n + p.rows.length, 0);
-      return loaded < last.total ? last.page + 1 : undefined;
+      const loaded = all.reduce((n, p) => n + (p.rows?.length ?? 0), 0);
+      // A page that came back empty ends the list, whatever the total says.
+      if (!last.rows?.length) return undefined;
+      return loaded < Number(last.total ?? 0) ? Number(last.page ?? 0) + 1 : undefined;
     },
   });
 }
@@ -156,7 +158,13 @@ export function useMoveClientStage() {
 /** Flatten infinite-query pages into one row array + the reported total. */
 export function flattenInvestors(data?: { pages: ListResponse[] }): { rows: Investor[]; total: number } {
   if (!data) return { rows: [], total: 0 };
-  return { rows: data.pages.flatMap((p) => p.rows), total: data.pages[0]?.total ?? 0 };
+  // A row without an id cannot be keyed or opened — never rendered.
+  // A client that moved between pages while scrolling is listed once.
+  const seen = new Set<string>();
+  const rows = data.pages
+    .flatMap((p) => (Array.isArray(p?.rows) ? p.rows : []))
+    .filter((r) => r && r.id && !seen.has(r.id) && !!seen.add(r.id));
+  return { rows, total: Number(data.pages[0]?.total ?? 0) || 0 };
 }
 
 export interface InvestorKpis {

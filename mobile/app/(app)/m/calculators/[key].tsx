@@ -10,6 +10,7 @@
  * every calculator but the firm's own AUM Opportunity (`present: false`).
  */
 
+import { SafeSection } from "../../../../src/components/ErrorBoundaries";
 import React from "react";
 import { View, Pressable, Linking, StyleSheet, ActivityIndicator } from "react-native";
 import { useLocalSearchParams } from "expo-router";
@@ -73,7 +74,7 @@ export default function CalculatorScreen() {
   }
 
   const set = (k: string, v: any) => setValues((prev) => ({ ...prev, [k]: v }));
-  const visibleInputs = def.inputs.filter((i) => !i.visibleIf || i.visibleIf(values));
+  const visibleInputs = def.inputs.filter((i) => { try { return !i.visibleIf || i.visibleIf(values); } catch { return true; } });
 
   const { blocks, error: computeError } = result;
   /** The scheme a failed NAV load belongs to, by the name picked for it. */
@@ -125,7 +126,7 @@ export default function CalculatorScreen() {
               {failed.map((f) => (
                 <ResultBlockView key={f.code} block={{ type: "insight", tone: "danger", text: `${schemeName(f.code) ?? `Scheme ${f.code}`}: ${f.error ?? "Could not load the NAV history."}` }} />
               ))}
-              {blocks.map((b, i) => <ResultBlockView key={i} block={b} />)}
+              {blocks.map((b, i) => <SafeSection key={i} label="this result"><ResultBlockView block={b} /></SafeSection>)}
             </>
           )}
         </View>

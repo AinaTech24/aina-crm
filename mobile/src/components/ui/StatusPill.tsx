@@ -27,7 +27,7 @@ export function StatusPill({ label, tone = "neutral", dot = true, size = "md" }:
     >
       {dot && <View style={[styles.dot, { backgroundColor: fg }]} />}
       <Text dense style={{ color: fg, fontSize: size === "sm" ? fontSize.xs : fontSize.sm, fontWeight: fontWeight.semibold }}>
-        {label}
+        {typeof label === "string" || typeof label === "number" ? label : "—"}
       </Text>
     </View>
   );

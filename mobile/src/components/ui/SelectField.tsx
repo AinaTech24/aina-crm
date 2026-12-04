@@ -19,7 +19,7 @@ export interface Option {
 export function SelectField({
   label,
   value,
-  options,
+  options: optionsProp,
   onChange,
   placeholder = "Select…",
   required,
@@ -41,7 +41,11 @@ export function SelectField({
 }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
-  const shown = searchable && q.trim() ? options.filter((o) => o.label.toLowerCase().includes(q.trim().toLowerCase())) : options;
+  // A server list may carry null rows or non-string labels; show what is there.
+  const options = (Array.isArray(optionsProp) ? optionsProp : [])
+    .filter((o) => o && o.value != null)
+    .map((o) => ({ ...o, label: typeof o.label === "string" ? o.label : o.label == null ? String(o.value) : String(o.label) }));
+  const shown = searchable && q.trim() ? options.filter((o) => String(o?.label ?? "").toLowerCase().includes(q.trim().toLowerCase())) : options;
   const close = () => { setOpen(false); setQ(""); };
   const { brand, brandDark } = useBrand();
   const selected = options.find((o) => o.value === value);
@@ -74,9 +78,9 @@ export function SelectField({
         ) : null}
         <ScrollView style={{ maxHeight: 360 }} contentContainerStyle={{ gap: spacing.xs }} keyboardShouldPersistTaps="handled">
           {searchable && shown.length === 0 ? <Text variant="caption" tone="muted" style={{ padding: spacing.md }}>No match for “{q.trim()}”.</Text> : null}
-          {shown.map((o) => (
+          {shown.map((o, i) => (
             <Pressable
-              key={o.value}
+              key={`${o.value}-${i}`}
               accessibilityRole="button"
               accessibilityState={{ selected: o.value === value }}
               style={styles.option}

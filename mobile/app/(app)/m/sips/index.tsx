@@ -20,7 +20,7 @@ import { BottomSheet } from "../../../../src/components/ui/BottomSheet";
 import { TextField } from "../../../../src/components/ui/TextField";
 import { useSips, useDefendSip, bucketSips, sumAmount, isAtRisk, failureCount, type Sip } from "../../../../src/features/sips/api";
 import { AssignOpsSheet } from "../../../../src/features/tasks/AssignOpsSheet";
-import { ErrorState } from "../../../../src/components/states";
+import { LoadError } from "../../../../src/features/investors/LoadError";
 import { toast } from "../../../../src/lib/toast";
 import { inr, fmtDate, titleCase } from "../../../../src/lib/format";
 import { spacing, palette, radius, fontWeight } from "../../../../src/theme/tokens";
@@ -70,7 +70,7 @@ export default function SipTracker() {
       <ScreenHeader title="SIP Tracker" subtitle={data ? `${b.all.length} SIP${b.all.length === 1 ? "" : "s"}` : undefined} />
       {/* A failed load is never "All clear": the hero would read nothing bouncing. */}
       {isError && !data ? (
-        <ErrorState message={(error as any)?.message} onRetry={() => refetch()} />
+        <LoadError error={error} onRetry={() => refetch()} />
       ) : isLoading ? (
         <View style={{ padding: spacing.lg }}>
           {header}

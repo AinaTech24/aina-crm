@@ -34,7 +34,8 @@ import { startCall } from "../../../src/features/activities/callAndLog";
 import { openWhatsApp } from "../../../src/features/activities/whatsapp";
 import { useAttendance, findDay, isoDay as attIsoDay } from "../../../src/features/attendance/api";
 import { toast } from "../../../src/lib/toast";
-import { inr, initials, titleCase, fmtTime } from "../../../src/lib/format";
+import { inr, initials, titleCase, fmtTime, num, arr, toNumber } from "../../../src/lib/format";
+import { SafeSection } from "../../../src/components/ErrorBoundaries";
 import { spacing, palette, radius, fontWeight } from "../../../src/theme/tokens";
 import { toneColors, type Tone } from "../../../src/theme";
 import { asIcon } from "../../../src/lib/icons";
@@ -55,15 +56,20 @@ const PRIORITY_TONE: Record<string, Tone> = { urgent: "danger", high: "warning",
 
 // ── Week strip helpers ──
 /** "2026-07-21" → a local Date (never `new Date(str)`, which parses as UTC). */
-const fromIsoDay = (s: string) => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
+const fromIsoDay = (s?: string | null) => {
+  const [y, m, d] = String(s ?? "").split("-").map(Number);
+  return y && m && d ? new Date(y, m - 1, d) : new Date();
+};
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTHS_SHORT = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+const MONTHS_LONG = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 /** "Today" / "Tomorrow" / "Tue, 21 Jul" — the plan section's heading. */
 function dayHeading(iso: string, today: string): string {
   const d = fromIsoDay(iso);
   const diff = Math.round((d.getTime() - fromIsoDay(today).getTime()) / 86400000);
   if (diff === 0) return "TODAY'S PLAN";
   if (diff === 1) return "TOMORROW'S PLAN";
-  return `${WEEKDAYS[d.getDay()].toUpperCase()}, ${d.getDate()} ${d.toLocaleString("en-IN", { month: "short" }).toUpperCase()}`;
+  return `${WEEKDAYS[d.getDay()].toUpperCase()}, ${d.getDate()} ${MONTHS_SHORT[d.getMonth()]}`;
 }
 const DOT_COLORS = { meetings: palette.brand, followups: palette.warning, tasks: palette.violet };
 
@@ -94,24 +100,25 @@ export default function Home() {
     const timer = setInterval(refreshDay, 30_000);
     return () => { sub.remove(); clearInterval(timer); };
   }, []);
-  const roles = me.data?.user.roles ?? [];
+  const roles = me.data?.user?.roles ?? [];
   const manager = roles.includes("owner") || roles.includes("branch_head");
   const operations = !manager && roles.some(r => ["ops", "back_office"].includes(r));
   const day = useMyDay(selected);
   const perf = useMyPerformance();
   const cc = useCommandCenter();
   const attendance = useAttendance({ employee: "me", date: attIsoDay(new Date()) });
-  const todayAttendance = findDay(attendance.data, me.data?.user.id, attIsoDay(new Date()));
+  const todayAttendance = findDay(attendance.data, me.data?.user?.id, attIsoDay(new Date()));
   const isToday = selected === today;
 
   // "Act now" = the money-at-risk band (bounced SIPs, rejected mandates,
   // redemption risk, SLA breaches) — an MFD's most expensive daily miss.
   // Skip the groups the day's plan already renders, or Home lists them twice:
   // tasks_overdue IS my-day's overdue-task sweep, and lead_followups its follow-ups.
-  const urgent = (cc.data?.groups ?? []).filter(
-    (g) => g.severity === "now" && g.count > 0 && !PLAN_COVERS.has(g.key)
-  );
-  const atRisk = urgent.reduce((sum, g) => sum + g.items.reduce((s, i) => s + (i.amount ?? 0), 0), 0);
+  const urgent = arr<CommandGroup>(cc.data?.groups)
+    .filter((g) => g && g.severity === "now" && toNumber(g.count) > 0 && !PLAN_COVERS.has(g.key))
+    .map((g) => ({ ...g, count: toNumber(g.count), items: arr<CommandItem>(g.items).filter((i) => i && typeof i === "object") }));
+  // Amounts may arrive as numeric strings: add numbers, never concatenate.
+  const atRisk = urgent.reduce((sum, g) => sum + g.items.reduce((s, i) => s + toNumber(i.amount), 0), 0);
 
   const complete = useMutation({
     mutationFn: (id: string) => queuedPatch(`/api/tasks/${id}`, { status: "completed" }, "Task completion"),
@@ -123,23 +130,20 @@ export default function Home() {
   const kpis = dash.data?.kpis ?? [];
   const byKey = (k: string): Kpi | undefined => kpis.find((x) => x.key === k);
   // A figure the server did not send is "—", never ₹0 / 0.
-  const fmt = (k?: Kpi): string => {
-    if (!k || k.value == null || !Number.isFinite(Number(k.value))) return "—";
-    return k.format === "inr" ? inr(k.value) : Number(k.value).toLocaleString("en-IN");
-  };
+  const fmt = (k?: Kpi): string => (!k ? "—" : k.format === "inr" ? inr(k.value) : num(k.value));
   const caps = me.data?.capabilities;
   const creates = createActions(caps);
   const [createOpen, setCreateOpen] = React.useState(false);
   // Counts the day's plan doesn't already list (on today it lists overdue and
   // today's tasks, follow-ups and meetings one by one — the chip repeated them).
   const planShown = isToday && !day.isError && !!day.data;
-  const attention = (dash.data?.worklist ?? []).filter((w) => w.count > 0 && !(planShown && PLAN_CHIPS.has(w.key)));
+  const attention = (dash.data?.worklist ?? []).filter((w) => w.count > 0 && !!w.href && !(planShown && PLAN_CHIPS.has(w.key)));
   const recent = useRecentlyViewed((s) => s.items);
 
   const md = day.data;
   const todaysTasks = React.useMemo(() => (isToday ? (md?.tasks ?? []).filter((t) => !t.overdue) : md?.tasks ?? []), [md, isToday]);
   const overdueTasks = isToday ? (md?.tasks ?? []).filter(t => t.overdue) : [];
-  const planEmpty = md && md.meetings.length === 0 && md.followups.length === 0 && todaysTasks.length === 0 && overdueTasks.length === 0;
+  const planEmpty = !!md && md.meetings.length === 0 && md.followups.length === 0 && todaysTasks.length === 0 && overdueTasks.length === 0;
 
   return (
     <View style={{ flex: 1 }}>
@@ -195,7 +199,7 @@ export default function Home() {
           {attention.map((w) => (
             <Pressable key={w.key} accessibilityRole="button" style={[styles.attnChip, { backgroundColor: toneColors(w.tone).bg }]} onPress={() => router.push(w.href as any)}>
               <Feather name={asIcon(w.icon)} size={12} color={toneColors(w.tone).fg} />
-              <Text variant="caption" style={{ color: toneColors(w.tone).fg, fontWeight: fontWeight.semibold }}>{w.count} {w.label.toLowerCase()}</Text>
+              <Text variant="caption" style={{ color: toneColors(w.tone).fg, fontWeight: fontWeight.semibold }}>{w.count} {(w.label || "items").toLowerCase()}</Text>
             </Pressable>
           ))}
         </View>
@@ -265,7 +269,7 @@ export default function Home() {
             </View>
             {atRisk > 0 ? <Text variant="caption" tone="muted">{inr(atRisk)} at risk</Text> : null}
           </View>
-          {urgent.map((g) => <UrgentGroup key={g.key} g={g} router={router} />)}
+          {urgent.map((g) => <SafeSection key={g.key} label={g.label || "this group"}><UrgentGroup g={g} router={router} /></SafeSection>)}
         </>
       ) : null}
 
@@ -303,7 +307,7 @@ export default function Home() {
       </> : null}
       {/* MY NUMBERS — the "how am I doing" half of the day. Today's effort is the
           fast feedback; the month bars are what the RM is measured on. */}
-      {perf.data?.me ? <MyNumbers p={perf.data} /> : null}
+      {perf.data?.me ? <SafeSection label="my numbers"><MyNumbers p={perf.data} /></SafeSection> : null}
 
       {/* THIS WEEK — touchpoints (always relative to today, so only on the today view) */}
       {isToday && (md?.touchpoints.length ?? 0) > 0 ? (
@@ -380,7 +384,7 @@ function UrgentGroup({ g, router }: { g: CommandGroup; router: ReturnType<typeof
         <Text variant="label" style={{ flex: 1, color: palette.ink }}>{g.label}</Text>
         <View style={[styles.countPill, { backgroundColor: color }]}><Text variant="caption" dense style={{ color: palette.white, fontWeight: fontWeight.bold }}>{g.count}</Text></View>
       </View>
-      {shown.map((it) => <UrgentRow key={it.itemKey} it={it} router={router} />)}
+      {shown.map((it, i) => <UrgentRow key={it.itemKey ?? `${g.key}-${i}`} it={it} router={router} />)}
       {g.count > shown.length && g.href ? (
         <Pressable style={styles.moreRow} accessibilityRole="button" onPress={() => { const r = toMobileRoute(g.href!); if (r) router.push(r as any); }}>
           <Text variant="caption" style={{ color: palette.brand, fontWeight: fontWeight.semibold }}>See all {g.count}</Text>
@@ -391,7 +395,7 @@ function UrgentGroup({ g, router }: { g: CommandGroup; router: ReturnType<typeof
 }
 
 function UrgentRow({ it, router }: { it: CommandItem; router: ReturnType<typeof useRouter> }) {
-  const open = () => { const r = toMobileRoute(it.href); if (r) router.push(r as any); };
+  const open = () => { const r = typeof it.href === "string" ? toMobileRoute(it.href) : null; if (r) router.push(r as any); };
   return (
     <Pressable style={styles.planRow} onPress={open} accessibilityRole="button">
       <View style={{ flex: 1 }}>
@@ -400,7 +404,7 @@ function UrgentRow({ it, router }: { it: CommandItem; router: ReturnType<typeof 
           {it.detail ?? it.client?.name ?? ""}{it.ageDays != null && it.ageDays > 0 ? ` · ${it.ageDays}d old` : ""}
         </Text>
       </View>
-      {it.amount ? <Text variant="caption" style={{ color: palette.ink, fontWeight: fontWeight.semibold }}>{inr(it.amount)}</Text> : null}
+      {toNumber(it.amount) ? <Text variant="caption" style={{ color: palette.ink, fontWeight: fontWeight.semibold }}>{inr(it.amount)}</Text> : null}
       {/* Call / WhatsApp are logged against the client — without one there is nothing to log to. */}
       <RowActions
         phone={it.client?.id ? it.phone : null}
@@ -415,7 +419,7 @@ function UrgentRow({ it, router }: { it: CommandItem; router: ReturnType<typeof 
 const BAND_TONE: Record<string, Tone> = { green: "success", amber: "warning", red: "danger" };
 /** Only the metrics a salesperson moves — the ops/derived ones are noise here. */
 const MY_METRICS = ["mf_business", "insurance_business", "other_business", "new_clients", "converted", "meetings", "activities"];
-const perfValue = (k: PerfKpi) => (k.unit === "inr" ? inr(k.actual) : k.unit === "pct" ? `${Math.round(k.actual)}%` : String(k.actual));
+const perfValue = (k: PerfKpi) => (k.unit === "inr" ? inr(k.actual) : k.unit === "pct" ? `${Math.round(k.actual)}%` : num(k.actual));
 
 function MyNumbers({ p }: { p: MyPerformance }) {
   const me = p.me!;
@@ -423,7 +427,7 @@ function MyNumbers({ p }: { p: MyPerformance }) {
   // Show targeted metrics first; drop untargeted zero rows so the card stays honest and short.
   const kpis = MY_METRICS.map((k) => me.kpis.find((x) => x.key === k)).filter(Boolean) as PerfKpi[];
   const shown = kpis.filter((k) => (k.target ?? 0) > 0 || k.actual > 0);
-  const monthLabel = fromIsoDay(p.from).toLocaleString("en-IN", { month: "long" });
+  const monthLabel = MONTHS_LONG[fromIsoDay(p.from).getMonth()];
   return (
     <>
       <SectionLabel icon="target" text="MY NUMBERS" />
@@ -467,7 +471,7 @@ function PerfRow({ k }: { k: PerfKpi }) {
       <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
         <Text variant="caption" tone="muted" numberOfLines={1} style={{ flex: 1 }}>{k.label}</Text>
         <Text variant="caption" style={{ color: palette.ink, fontWeight: fontWeight.semibold }}>
-          {perfValue(k)}{hasTarget ? <Text variant="caption" tone="faint"> / {k.unit === "inr" ? inr(k.target!) : k.target}</Text> : null}
+          {perfValue(k)}{hasTarget ? <Text variant="caption" tone="faint"> / {k.unit === "inr" ? inr(k.target!) : num(k.target)}</Text> : null}
         </Text>
       </View>
       {hasTarget ? (

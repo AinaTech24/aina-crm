@@ -20,7 +20,7 @@ import {
   currentPeriod, num, type PiSlice,
 } from "../../../../src/features/business/api";
 import { type Kpi } from "../../../../src/features/dashboard/api";
-import { inr, monthLabel } from "../../../../src/lib/format";
+import { inr, monthLabel, num as num0 } from "../../../../src/lib/format";
 import { ApiError } from "../../../../src/api/client";
 import { spacing, palette, radius, fontWeight } from "../../../../src/theme/tokens";
 import { toneColors, type Tone } from "../../../../src/theme";
@@ -44,8 +44,8 @@ export default function BusinessDashboard() {
   const refetch = () => { kpis.refetch(); netSales.refetch(); sip.refetch(); pi.refetch(); };
   const refreshing = kpis.isRefetching || netSales.isRefetching || sip.isRefetching || pi.isRefetching;
 
-  const byKey = (k: string): Kpi | undefined => kpis.data?.kpis.find((x) => x.key === k);
-  const fmtKpi = (k?: Kpi) => (!k || k.value == null || !Number.isFinite(Number(k.value)) ? "—" : k.format === "inr" ? inr(k.value) : Number(k.value).toLocaleString("en-IN"));
+  const byKey = (k: string): Kpi | undefined => kpis.data?.kpis?.find((x) => x.key === k);
+  const fmtKpi = (k?: Kpi) => (!k ? "—" : k.format === "inr" ? inr(k.value) : num0(k.value));
   const kpiScope = kpis.data?.scope;
   const scope = kpiScope === "me" ? "Your book" : kpiScope === "branch" ? "Your branch" : kpiScope === "firm" ? "Firm-wide" : undefined;
 
@@ -117,11 +117,11 @@ export default function BusinessDashboard() {
             <Skeleton width="100%" height={80} />
           ) : pi.isError ? (
             <EmptyRow icon="pie-chart" text={whyMissing(pi.error)} />
-          ) : num(pi.data?.totalAum) === 0 || (pi.data?.byClass.length ?? 0) === 0 ? (
+          ) : num(pi.data?.totalAum) === 0 || (pi.data?.byClass?.length ?? 0) === 0 ? (
             <EmptyRow icon="pie-chart" text="Asset-class mix appears once folio holdings are imported." />
           ) : (
             <>
-              {(pi.data?.byClass ?? []).slice(0, 6).map((c, i) => <Bar key={c.label} slice={c} color={CLASS_COLORS[i % CLASS_COLORS.length]} />)}
+              {(pi.data?.byClass ?? []).slice(0, 6).map((c, i) => <Bar key={`${c.label}-${i}`} slice={c} color={CLASS_COLORS[i % CLASS_COLORS.length]} />)}
               <View style={styles.piMeta}>
                 <Mini label="Direct-plan" value={`${Math.round(num(pi.data?.directPlanPct))}%`} />
                 <Mini label="Top AMC" value={pi.data?.byAmc?.[0]?.label ? `${pi.data.byAmc[0].label} · ${Math.round(num(pi.data.byAmc[0].pct))}%` : "—"} />
@@ -140,7 +140,7 @@ export default function BusinessDashboard() {
 
 // ── bits ──
 function Kpi({ label, value }: { label: string; value: string }) {
-  return <View style={{ flex: 1, alignItems: "center" }}><Text style={{ fontSize: 16, fontWeight: fontWeight.bold }} numberOfLines={1}>{value}</Text><Text variant="caption" tone="muted">{label}</Text></View>;
+  return <View style={{ flex: 1, alignItems: "center" }}><Text style={{ fontSize: 16, fontWeight: fontWeight.bold }} numberOfLines={1}>{value}</Text><Text variant="caption" tone="muted" numberOfLines={1}>{label}</Text></View>;
 }
 function Big({ label, value, tone }: { label: string; value: string; tone: Tone }) {
   return <View style={{ flex: 1 }}><Text variant="caption" tone="muted" numberOfLines={1}>{label}</Text><Text style={{ fontSize: 15, fontWeight: fontWeight.bold, color: toneColors(tone).fg }} numberOfLines={1}>{value}</Text></View>;

@@ -18,7 +18,9 @@ import { useQuery, useInfiniteQuery, useMutation, useQueryClient } from "@tansta
 import { api } from "../../api/client";
 import { queuedPatch } from "../../lib/offlineQueue";
 import type { Tone } from "../../theme";
+import { parseDate } from "../../lib/format";
 import type { TaskAttachment } from "./attachments";
+import { normalizeAttachments, normalizeComments, normalizeKpis, normalizeRelated, normalizeTask, normalizeTaskPage } from "./normalize";
 
 export interface Task {
   id: string;
@@ -125,11 +127,17 @@ export function useTasks(filters: TaskFilters) {
         created_to: filters.created_to || undefined,
         page: pageParam,
       }),
+    // Raw rows (and any older persisted cache) are made safe to render here.
+    select: selectTaskPages,
     getNextPageParam: (last, pages, lastPage) => {
       const loaded = pages.reduce((n, p) => n + (p?.tasks?.length ?? 0), 0);
       return (last?.tasks?.length ?? 0) >= TASK_PAGE_SIZE && loaded < (last?.total ?? 0) ? lastPage + 1 : undefined;
     },
   });
+}
+
+function selectTaskPages<P extends { pages: unknown[] }>(d: P): P {
+  return { ...d, pages: (d?.pages ?? []).map(normalizeTaskPage) };
 }
 
 /** Every task loaded so far, in order (a task that moved between pages shows once). */
@@ -140,7 +148,7 @@ export function tasksOf(data: { pages?: Array<{ tasks?: Task[] } | undefined> } 
   return out;
 }
 
-export interface TaskKpis { open: number; today: number; overdue: number; slaRisk: number }
+export interface TaskKpis { open: number | null; today: number | null; overdue: number | null; slaRisk: number | null }
 export function useTaskKpis(filters: TaskFilters) {
   return useQuery({
     queryKey: ["task-kpis", { q: filters.q, view: filters.view, priority: filters.priority, department: filters.department, assignee: filters.assignee }],
@@ -149,12 +157,13 @@ export function useTaskKpis(filters: TaskFilters) {
         q: filters.q || undefined, view: filters.view || undefined, priority: filters.priority || undefined,
         department: filters.department || undefined, assignee: filters.assignee || undefined,
       }),
+    select: normalizeKpis,
     staleTime: 30_000,
   });
 }
 
 export function useTask(id?: string) {
-  return useQuery({ queryKey: ["task", id], enabled: !!id, queryFn: () => api.get<Task>(`/api/tasks/${id}`) });
+  return useQuery({ queryKey: ["task", id], enabled: !!id, queryFn: () => api.get<Task>(`/api/tasks/${id}`), select: normalizeTask });
 }
 
 export interface NewTask { title: string; description?: string; type?: string; priority?: string; dueAt?: string }
@@ -173,7 +182,7 @@ export function useDeleteTask() {
 
 export interface TaskComment { id: string; body: string; authorId: string; authorName: string | null; createdAt: string; updatedAt?: string | null; mentions?: string[] | null }
 export function useTaskComments(id?: string) {
-  return useQuery({ queryKey: ["task-comments", id], enabled: !!id, queryFn: () => api.get<{ comments: TaskComment[] }>(`/api/tasks/${id}/comments`).then((r) => r.comments) });
+  return useQuery({ queryKey: ["task-comments", id], enabled: !!id, queryFn: () => api.get<{ comments: TaskComment[] }>(`/api/tasks/${id}/comments`).then((r) => r?.comments ?? []), select: normalizeComments });
 }
 export function useAddTaskComment(id: string) {
   const qc = useQueryClient();
@@ -205,7 +214,8 @@ export function useTaskAttachments(id?: string) {
   return useQuery({
     queryKey: ["task-attachments", id],
     enabled: !!id,
-    queryFn: () => api.get<{ attachments: TaskAttachment[] }>(`/api/tasks/${id}/attachments`).then((r) => r.attachments ?? []),
+    queryFn: () => api.get<{ attachments: TaskAttachment[] }>(`/api/tasks/${id}/attachments`).then((r) => r?.attachments ?? []),
+    select: normalizeAttachments,
   });
 }
 /** Remove a file (its uploader, or task.edit.all). */
@@ -219,7 +229,7 @@ export function useDeleteTaskAttachment(id: string) {
 
 export interface TaskLink { kind: "client" | "lead" | "meeting" | "request"; id: string; name: string; sub: string | null; href: string; fixed: boolean }
 export function useTaskRelated(id?: string) {
-  return useQuery({ queryKey: ["task-related", id], enabled: !!id, queryFn: () => api.get<{ links: TaskLink[]; canEdit: boolean }>(`/api/tasks/${id}/related`) });
+  return useQuery({ queryKey: ["task-related", id], enabled: !!id, queryFn: () => api.get<{ links: TaskLink[]; canEdit: boolean }>(`/api/tasks/${id}/related`), select: normalizeRelated });
 }
 
 /** Ask (blocks the task) or answer (restores its status) a "Need information" question. */
@@ -272,7 +282,9 @@ export function groupTasksByStatus(tasks: Task[]): { key: string; label: string;
 /** SLA badge text/tone from slaDueAt. */
 export function slaInfo(t: Task): { label: string; tone: Tone } | null {
   if (!t.slaDueAt || t.status === "completed" || t.status === "cancelled") return null;
-  const ms = new Date(t.slaDueAt).getTime() - Date.now();
+  const at = parseDate(t.slaDueAt);
+  if (!at) return null;
+  const ms = at.getTime() - Date.now();
   if (ms < 0) return { label: "SLA breached", tone: "danger" };
   const h = ms / 3_600_000;
   if (h < 24) return { label: `SLA ${Math.max(1, Math.round(h))}h`, tone: "warning" };
@@ -280,6 +292,6 @@ export function slaInfo(t: Task): { label: string; tone: Tone } | null {
 }
 
 export function checklistProgress(t: Task): { done: number; total: number } {
-  const items = t.meta?.checklist ?? [];
+  const items = Array.isArray(t.meta?.checklist) ? t.meta!.checklist! : [];
   return { done: items.filter((i) => i.status === "completed" || i.done).length, total: items.length };
 }

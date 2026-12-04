@@ -80,10 +80,67 @@ export interface QuizResult {
   certificate: { trackKey: string; code: string; scorePct: number } | null;
 }
 
+// ── Normalising: the screens read every list without guarding ──
+const o = (v: unknown): Record<string, any> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, any>) : {});
+const objs = (v: unknown): Record<string, any>[] => (Array.isArray(v) ? v.filter((x) => x && typeof x === "object") : []);
+const strs = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+const s = (v: unknown, d = ""): string => (typeof v === "string" ? v : typeof v === "number" ? String(v) : d);
+const n = (v: unknown, d = 0): number => { const x = typeof v === "number" ? v : Number(v); return Number.isFinite(x) ? x : d; };
+
+function normalizeLesson(l: Record<string, any>): LessonDto {
+  const ex = o(l.example);
+  const video = l.video && typeof l.video === "object" ? o(l.video) : null;
+  const openIn = l.openIn && typeof l.openIn === "object" && typeof l.openIn.href === "string" ? { href: l.openIn.href, label: s(l.openIn.label, "Open") } : null;
+  return {
+    ...l,
+    key: s(l.key), slug: s(l.slug), title: s(l.title, "Lesson"), minutes: n(l.minutes), hook: s(l.hook), what: s(l.what),
+    why: strs(l.why),
+    example: { title: s(ex.title), body: strs(ex.body) },
+    scenarios: objs(l.scenarios).map((x) => ({ situation: s(x.situation), action: s(x.action) })),
+    steps: strs(l.steps),
+    mistakes: objs(l.mistakes).map((x) => ({ mistake: s(x.mistake), cost: s(x.cost) })),
+    openIn,
+    terms: objs(l.terms).map((x) => ({ term: s(x.term), meaning: s(x.meaning) })),
+    video: video ? { version: n(video.version), seconds: n(video.seconds) } : null,
+    quiz: objs(l.quiz).map((q) => ({ q: s(q.q), options: strs(q.options) })),
+  };
+}
+
+export function normalizeCatalog(raw: unknown): AcademyCatalog {
+  const r = o(raw);
+  const resume = r.resume && typeof r.resume === "object" && typeof r.resume.trackKey === "string" && typeof r.resume.lessonSlug === "string"
+    ? { trackKey: r.resume.trackKey, lessonSlug: r.resume.lessonSlug, started: r.resume.started === true } : null;
+  const progress: Record<string, LessonProgress> = {};
+  for (const [k, v] of Object.entries(o(r.progress))) {
+    const p = o(v);
+    progress[k] = {
+      watchedSeconds: n(p.watchedSeconds), videoPosition: n(p.videoPosition), videoDone: p.videoDone === true,
+      quizAttempts: n(p.quizAttempts), quizBestPct: p.quizBestPct == null ? null : n(p.quizBestPct), passed: p.passed === true,
+    };
+  }
+  return {
+    passPct: n(r.passPct, 70),
+    resume,
+    tracks: objs(r.tracks).filter((t) => typeof t.key === "string").map((t) => {
+      const st = o(t.stats);
+      return {
+        ...t,
+        key: t.key, title: s(t.title, "Track"), audience: s(t.audience), summary: s(t.summary), icon: s(t.icon, "Compass") as TrackIconName,
+        forYou: t.forYou === true, upcoming: strs(t.upcoming),
+        stats: { total: n(st.total), passed: n(st.passed), started: st.started === true, done: st.done === true, nextSlug: typeof st.nextSlug === "string" ? st.nextSlug : null },
+        lessons: objs(t.lessons).map(normalizeLesson),
+      };
+    }),
+    progress,
+    certificates: objs(r.certificates).filter((c) => typeof c.trackKey === "string").map((c) => ({ trackKey: c.trackKey, code: s(c.code), scorePct: n(c.scorePct), issuedAt: s(c.issuedAt) })),
+  };
+}
+
 export function useAcademy() {
   return useQuery({
     queryKey: [...ACADEMY_KEY, "catalog"],
     queryFn: () => api.get<AcademyCatalog>("/api/academy/catalog"),
+    select: normalizeCatalog,
     staleTime: 60_000,
   });
 }
@@ -120,7 +177,7 @@ export function downloadCertificate(trackKey: string): Promise<void> {
 }
 
 export function findLesson(cat: AcademyCatalog | undefined, trackKey: string, slug: string) {
-  const track = cat?.tracks.find((t) => t.key === trackKey);
+  const track = cat?.tracks?.find((t) => t.key === trackKey);
   const index = track ? track.lessons.findIndex((l) => l.slug === slug) : -1;
   if (!track || index < 0) return null;
   return { track, lesson: track.lessons[index], index, prev: track.lessons[index - 1] ?? null, next: track.lessons[index + 1] ?? null };
@@ -135,7 +192,7 @@ export function richParts(text: string): Array<{ text: string; bold: boolean }> 
 }
 
 /** Total minutes of a track's lessons (the track card's "35 min"). */
-export const trackMinutes = (t: TrackDto) => t.lessons.reduce((a, l) => a + (l.minutes || 0), 0);
+export const trackMinutes = (t: TrackDto) => (t.lessons ?? []).reduce((a, l) => a + (Number(l.minutes) || 0), 0);
 
 /**
  * Seconds actually watched between two time updates: forward moves under 2 s

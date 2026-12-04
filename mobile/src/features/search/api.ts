@@ -42,7 +42,8 @@ export function useSearch(q: string) {
     // { groups: [] } short-query reply) must not reach .length / .map as undefined.
     queryFn: async (): Promise<SearchResults> => {
       const r = await api.get<Partial<SearchResults>>("/api/search", { q: term });
-      const list = <T,>(v: T[] | undefined): T[] => (Array.isArray(v) ? v : []);
+      // Rows without an id can be neither keyed nor opened.
+      const list = <T,>(v: T[] | undefined): T[] => (Array.isArray(v) ? v.filter((x: any) => x && typeof x === "object" && x.id != null).map((x: any) => ({ ...x, id: String(x.id), name: typeof x.name === "string" ? x.name : x.name == null ? x.name : String(x.name) })) : []);
       return { q: r?.q ?? term, investors: list(r?.investors), leads: list(r?.leads), folios: list(r?.folios), sips: list(r?.sips) };
     },
     enabled: term.length >= MIN_QUERY,

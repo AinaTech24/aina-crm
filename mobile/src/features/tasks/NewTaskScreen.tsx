@@ -71,8 +71,27 @@ import { cleanCollaborators } from "./collaborators";
 import { TASK_ATTACHMENTS_FLAG, addPickedFiles, fileSize, pickTaskFiles, uploadSummary, uploadTaskFiles, type PickSource, type PickedFile } from "./attachments";
 import { palette, radius, spacing, fontWeight } from "../../theme/tokens";
 import { reminderIso } from "../../lib/due";
+import { arr, idStr, isObj, num as cnum, str } from "../work/coerce";
+import { parseDate } from "../../lib/format";
 
 type Row = { key: number; schemeName: string; schemeCode?: string; amcName?: string; assetCategory?: string; fromSchemeName: string; fromSchemeCode?: string; amount: string; units: string; allUnits: boolean; folio: string; sipDay: string; frequency: string };
+/** Templates as the screen uses them: a name, numeric offset and sub-tasks with text (imports leave gaps). */
+function cleanTemplates(rows: unknown): Template[] {
+  return arr(rows).filter(isObj).filter((t) => idStr(t.id)).map((t) => ({
+    ...t,
+    id: idStr(t.id)!,
+    name: str(t.name) ?? "Template",
+    description: str(t.description),
+    taskType: str(t.taskType),
+    priority: str(t.priority),
+    dueOffsetDays: cnum(t.dueOffsetDays),
+    subtasks: arr(t.subtasks).flatMap((st, i) => {
+      const o = typeof st === "string" ? { text: st } : isObj(st) ? st : {};
+      const text = str(o.text);
+      return text ? [{ id: idStr(o.id) ?? `t${i}-${Date.now()}`, text: text.slice(0, 500) }] : [];
+    }),
+  }));
+}
 type Template = { id: string; name: string; description?: string | null; taskType?: string | null; priority?: string | null; dueOffsetDays?: number | null; subtasks?: Array<{ id: string; text: string }> };
 /** A sub-task may have its own owner and date (the web's TaskChecklistItem). */
 type CheckItem = { id: string; text: string; assigneeId?: string | null; actionDate?: string };
@@ -115,7 +134,7 @@ export function NewTaskScreen({ params }: { params: Record<string, string | unde
   const [relatedMeetingId, setRelatedMeetingId] = useState("");
   // The web's "Related meeting": a recent meeting this task follows from.
   const recentMeetings = useMeetings({ sort: "meeting_desc" });
-  const templates = useQuery({ queryKey: ["task-templates"], queryFn: () => api.get<{ templates: Template[] }>("/api/task-templates").then((r) => r.templates ?? []), staleTime: 5 * 60_000 });
+  const templates = useQuery({ queryKey: ["task-templates"], queryFn: () => api.get<{ templates: Template[] }>("/api/task-templates").then((r) => r?.templates ?? []), select: cleanTemplates, staleTime: 5 * 60_000 });
   const redemptionRoute = me?.license?.featureFlags?.redemptionOnlineOffline === true;
   /** The firm's `insuranceTasks` flag: the Insurance category. */
   const insuranceTasks = me?.license?.featureFlags?.[INSURANCE_TASKS_FLAG] === true;
@@ -300,7 +319,7 @@ export function NewTaskScreen({ params }: { params: Record<string, string | unde
     if (t.priority && PRIORITIES.some((p) => p.key === t.priority)) setPriority(t.priority);
     if (t.dueOffsetDays != null) setDueDate(localDay(t.dueOffsetDays));
     // The template's own sub-tasks win (web applyTemplate).
-    setChecklist((t.subtasks ?? []).map((st) => ({ id: st.id || newId(), text: st.text })));
+    setChecklist((t.subtasks ?? []).map((st) => ({ id: st.id || newId(), text: st.text })).filter((st) => st.text));
     setAutoList(false);
   };
 
@@ -346,7 +365,7 @@ export function NewTaskScreen({ params }: { params: Record<string, string | unde
     if (reminder !== "none" && dueAt) payload.remindAt = reminderIso(dueAt, REMIND_MIN[reminder] ?? 0);
     const items = checklist
       .map((c) => ({
-        id: c.id.slice(0, 64), text: c.text.trim(), done: false,
+        id: String(c.id ?? newId()).slice(0, 64), text: String(c.text ?? "").trim().slice(0, 500), done: false,
         ...(c.assigneeId ? { assigneeId: c.assigneeId } : {}),
         ...(c.actionDate ? { actionDate: c.actionDate } : {}),
       }))
@@ -531,7 +550,7 @@ export function NewTaskScreen({ params }: { params: Record<string, string | unde
               ...(relatedMeetingId ? [{ value: "", label: "No meeting" }] : []),
               ...(recentMeetings.data?.meetings ?? []).slice(0, 50).map((m) => ({
                 value: m.id,
-                label: `${m.meeting_date ? new Date(m.meeting_date).toLocaleDateString("en-IN", { day: "numeric", month: "short" }) : "—"} — ${m.investor_name ?? m.subject_name ?? "—"}${m.category ? ` · ${String(m.category).replace(/_/g, " ")}` : ""}`,
+                label: `${parseDate(m.meeting_date)?.toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "Asia/Kolkata" }) ?? "—"} — ${m.investor_name ?? m.subject_name ?? "—"}${m.category ? ` · ${String(m.category).replace(/_/g, " ")}` : ""}`,
               })),
             ]}
             onChange={setRelatedMeetingId}

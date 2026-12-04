@@ -37,7 +37,7 @@ export function LookupField({
   // An envelope the server doesn't send (or an object where a list was
   // expected) used to reach .filter/.map and crash the whole form.
   const raw = data?.[envelope] ?? data;
-  let rows: any[] = Array.isArray(raw) ? raw : [];
+  let rows: any[] = Array.isArray(raw) ? raw.filter((r) => r && typeof r === "object") : [];
   if (field.lookupFilter) rows = rows.filter((r) => field.lookupFilter!(r, form ?? {}));
   const options: Option[] = rows.map((r) => ({
     value: field.lookupValue ? field.lookupValue(r) : String(r.id),

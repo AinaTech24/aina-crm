@@ -300,7 +300,7 @@ function MFRow({ item, onPatch, goals, locked, amcs, onPickScheme }: {
     onPatch(cleared);
   };
 
-  const v = (item.amcName ?? "").toLowerCase();
+  const v = String(item.amcName ?? "").toLowerCase();
   const amcMatch = amcs.find((a) => a.code.toLowerCase() === v || a.name.toLowerCase() === v);
   const amcOptions = [
     { value: "", label: "Select AMC…" },

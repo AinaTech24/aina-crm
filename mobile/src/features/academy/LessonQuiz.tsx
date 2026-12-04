@@ -41,6 +41,7 @@ export function LessonQuiz({
       { lessonKey, answers },
       {
         onSuccess: (data) => {
+          if (!data || typeof data !== "object") return;
           setResult(data);
           if (data.passed) setPassedEver(true);
           if (data.certificate) toast.success("Track complete — your certificate is ready.");
@@ -70,7 +71,7 @@ export function LessonQuiz({
       </View>
 
       {questions.map((q, qi) => {
-        const g = result?.results[qi];
+        const g = result?.results?.[qi];
         return (
           <View key={qi} style={{ marginBottom: spacing.lg }}>
             <Text variant="body" style={{ color: palette.ink, fontWeight: fontWeight.medium, marginBottom: spacing.sm }}>

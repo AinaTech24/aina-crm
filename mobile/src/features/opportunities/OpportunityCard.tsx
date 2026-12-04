@@ -77,7 +77,7 @@ export function OpportunityCard({ o, canWork, staff, showClient, clientName }: {
   const gateOpen = o.gate.some((g) => !g.satisfied);
   const rtaTaskId = o.gate.find((g) => g.completeTaskId && !g.satisfied)?.completeTaskId;
   const today = istDay();
-  const due = o.followUpAt ? istDayOf(o.followUpAt) : null;
+  const due = istDayOf(o.followUpAt);
   // Insurance: a quote needs a recorded needs analysis (the proposal step's gate).
   const needsAnalysisDue = o.pipeline === "insurance" && (o.current.key === "suitability" || o.next?.key === "proposal") && !hasNeeds(o.needsAnalysis);
   const statusPill = o.status === "won" ? <StatusPill label="Won" tone="success" size="sm" />
@@ -104,12 +104,16 @@ export function OpportunityCard({ o, canWork, staff, showClient, clientName }: {
     <Card style={{ marginBottom: spacing.md }}>
       <View style={styles.head}>
         <View style={{ flex: 1 }}>
-          <Text variant="body" style={{ fontWeight: fontWeight.semibold }}>{o.productLabel}</Text>
+          <Text variant="body" style={{ fontWeight: fontWeight.semibold }} numberOfLines={2}>{o.productLabel}</Text>
           <Text variant="caption" tone="muted" numberOfLines={1}>
             {[o.expectedValue ? `${inr(o.expectedValue)}${o.investmentMode ? ` ${o.investmentMode === "sip" ? "SIP" : "lumpsum"}` : ""}` : null, o.ownerName ? `Owner ${o.ownerName}` : null].filter(Boolean).join(" · ") || "—"}
           </Text>
           {showClient ? (
-            <Text variant="caption" tone="brand" onPress={() => router.push(`/m/investors/${o.investorId}` as any)} style={{ marginTop: 2 }}>{clientName ?? "Open client"} →</Text>
+            o.investorId ? (
+              <Pressable onPress={() => router.push(`/m/investors/${o.investorId}` as any)} accessibilityRole="link" style={styles.clientLink}>
+                <Text variant="caption" tone="brand" numberOfLines={1}>{clientName ?? "Open client"} →</Text>
+              </Pressable>
+            ) : null
           ) : null}
         </View>
         {statusPill}
@@ -117,8 +121,8 @@ export function OpportunityCard({ o, canWork, staff, showClient, clientName }: {
 
       {/* The journey */}
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.stages}>
-        {o.stages.map((s) => (
-          <View key={s.key} style={[styles.stage, s.status === "current" && styles.stageCur]}>
+        {o.stages.map((s, i) => (
+          <View key={`${s.key}-${i}`} style={[styles.stage, s.status === "current" && styles.stageCur]}>
             <Feather name={s.status === "done" || s.status === "auto" ? "check-circle" : s.status === "skipped" ? "skip-forward" : s.status === "current" ? "circle" : "circle"}
               size={11} color={s.status === "current" ? palette.brand : s.status === "upcoming" ? palette.faint : palette.success} />
             <Text variant="caption" style={{ color: s.status === "current" ? palette.brand : s.status === "upcoming" ? palette.faint : palette.ink, fontWeight: s.status === "current" ? fontWeight.semibold : fontWeight.regular }}>{s.name}</Text>
@@ -128,9 +132,9 @@ export function OpportunityCard({ o, canWork, staff, showClient, clientName }: {
 
       {open && o.later ? (
         <View style={styles.laterBox}>
-          <Text variant="caption" style={{ fontWeight: fontWeight.semibold }}>Client wants it later — revisit {fmtDate(o.later.revisitOn)}</Text>
+          <Text variant="caption" style={{ fontWeight: fontWeight.semibold }}>Client wants it later{o.later.revisitOn ? ` — revisit ${fmtDate(o.later.revisitOn)}` : ""}</Text>
           {o.later.reason ? <Text variant="caption" tone="muted">“{o.later.reason}”</Text> : null}
-          {o.later.money ? <Text variant="caption" tone="muted">Waiting for {o.later.money.label}{o.later.money.amount ? ` · ${inr(o.later.money.amount)}` : ""} on {fmtDate(o.later.money.expectedOn)}</Text> : null}
+          {o.later.money ? <Text variant="caption" tone="muted">Waiting for {o.later.money.label}{o.later.money.amount ? ` · ${inr(o.later.money.amount)}` : ""}{o.later.money.expectedOn ? ` on ${fmtDate(o.later.money.expectedOn)}` : ""}</Text> : null}
           {canWork ? (
             <View style={styles.row}>
               <Button label="Resume now" size="sm" loading={w.later.isPending} onPress={resume} />
@@ -220,7 +224,7 @@ function StepSheet({ o, spec, staff, onClose }: { o: OpportunityView; spec: Spec
   const has = (k: FieldKey) => spec.fields.includes(k);
   const life = o.journey === "ins_life";
   const chosen = chosenQuote(o);
-  const startAt = o.meeting ? new Date(o.meeting.at) : null;
+  const startAt = (() => { const d = o.meeting?.at ? new Date(o.meeting.at) : null; return d && Number.isFinite(d.getTime()) ? d : null; })();
   const pad = (n: number) => String(n).padStart(2, "0");
   const [on, setOn] = useState(today);
   const [outcome, setOutcome] = useState<"spoke" | "no_answer">("spoke");
@@ -234,7 +238,8 @@ function StepSheet({ o, spec, staff, onClose }: { o: OpportunityView; spec: Spec
   const [orderNo, setOrderNo] = useState("");
   const [formNo, setFormNo] = useState("");
   const [policyNo, setPolicyNo] = useState("");
-  const defaultFollowUp = o.followUpAt && istDayOf(o.followUpAt) > today ? istDayOf(o.followUpAt) : istDay(2);
+  const fuDay = istDayOf(o.followUpAt);
+  const defaultFollowUp = fuDay && fuDay > today ? fuDay : istDay(2);
   // A meeting's day is the follow-up unless another is picked (steps.ts).
   const [followUpOn, setFollowUpOn] = useState(has("meeting") ? "" : defaultFollowUp);
   const [conflict, setConflict] = useState(false);
@@ -281,7 +286,7 @@ function StepSheet({ o, spec, staff, onClose }: { o: OpportunityView; spec: Spec
     try {
       const t = await api.post<{ url?: string }>("/api/share-tokens", {
         kind: "document_collection", subjectType: "investor", subjectId: o.investorId, expiresInDays: 7,
-        payload: { requiredDocs: INSURANCE_DOCS[o.journey ?? "ins_general"], clientType: "individual" },
+        payload: { requiredDocs: INSURANCE_DOCS[o.journey ?? "ins_general"] ?? INSURANCE_DOCS.ins_general, clientType: "individual" },
       });
       url = t.url;
     } catch (e) {
@@ -445,7 +450,7 @@ function StepSheet({ o, spec, staff, onClose }: { o: OpportunityView; spec: Spec
         <>
           <SelectField label="Send it by" required value={channel} options={options(DOC_CHANNELS)} onChange={setChannel} />
           <Text variant="caption" tone="muted" style={styles.note}>
-            Upload link for: {INSURANCE_DOCS[o.journey ?? "ins_general"].map((d) => d.label).join(", ")}. The step moves on by itself when they upload.
+            Upload link for: {(INSURANCE_DOCS[o.journey ?? "ins_general"] ?? INSURANCE_DOCS.ins_general).map((d) => d.label).join(", ")}. The step moves on by itself when they upload.
           </Text>
         </>
       ) : null}
@@ -581,9 +586,9 @@ function Ticks({ label, options: opts, value, onToggle }: { label: string; optio
 
 function FollowUpSheet({ o, visible, onClose }: { o: OpportunityView; visible: boolean; onClose: () => void }) {
   const w = useOpportunityWrite(o.id);
-  const [day, setDay] = useState(o.followUpAt ? istDayOf(o.followUpAt) : istDay(2));
+  const [day, setDay] = useState(istDayOf(o.followUpAt) ?? istDay(2));
   // Each opening starts from the follow-up as it stands now (it moves with every step).
-  useEffect(() => { if (visible) setDay(o.followUpAt ? istDayOf(o.followUpAt) : istDay(2)); }, [visible]);
+  useEffect(() => { if (visible) setDay(istDayOf(o.followUpAt) ?? istDay(2)); }, [visible]);
   const save = async () => {
     if (w.patch.isPending) return;
     if (!day || day < istDay()) return toast.error("Pick today or a later day.");
@@ -600,9 +605,9 @@ function FollowUpSheet({ o, visible, onClose }: { o: OpportunityView; visible: b
 /** "Client wants it later" — parked to a revisit date (web LaterControls). */
 function LaterSheet({ o, visible, onClose }: { o: OpportunityView; visible: boolean; onClose: () => void }) {
   const w = useOpportunityWrite(o.id);
-  const [revisitOn, setRevisitOn] = useState(o.later?.revisitOn ?? istDay(90));
+  const [revisitOn, setRevisitOn] = useState(o.later?.revisitOn || istDay(90));
   const [reason, setReason] = useState(o.later?.reason ?? "");
-  useEffect(() => { if (visible) { setRevisitOn(o.later?.revisitOn ?? istDay(90)); setReason(o.later?.reason ?? ""); } }, [visible]);
+  useEffect(() => { if (visible) { setRevisitOn(o.later?.revisitOn || istDay(90)); setReason(o.later?.reason ?? ""); } }, [visible]);
   const save = async () => {
     if (w.later.isPending) return;
     if (!revisitOn || revisitOn <= istDay()) return toast.error("Pick a revisit date after today.");
@@ -731,7 +736,8 @@ const styles = StyleSheet.create({
   stages: { gap: spacing.xs, paddingVertical: spacing.sm },
   stage: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: spacing.sm, paddingVertical: 4, borderRadius: radius.pill, backgroundColor: palette.surfaceSunken },
   stageCur: { backgroundColor: palette.brandLight },
-  fu: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 36 },
+  fu: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 44 },
+  clientLink: { minHeight: 32, justifyContent: "center", alignSelf: "flex-start" },
   laterBox: { backgroundColor: palette.surfaceSunken, borderRadius: radius.md, padding: spacing.md, gap: 4, marginTop: spacing.xs },
   gate: { marginTop: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: palette.warning + "66", backgroundColor: palette.warning + "10" },
   gateRow: { flexDirection: "row", gap: spacing.sm, alignItems: "flex-start", paddingVertical: 2 },

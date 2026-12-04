@@ -56,7 +56,8 @@ import { canEditComment, keptMentions, wasEdited } from "../../../../src/feature
 import { TASK_ATTACHMENTS_FLAG, fileSize, pickTaskFiles, uploadSummary, uploadTaskFiles, type PickSource, type TaskAttachment } from "../../../../src/features/tasks/attachments";
 import { modeOptions } from "../../../../src/features/tasks/request-lines";
 import { downloadAndShare } from "../../../../src/lib/download";
-import { titleCase, fmtDate, timeAgo, inr } from "../../../../src/lib/format";
+import { titleCase, fmtDate, timeAgo, inr, parseDate } from "../../../../src/lib/format";
+import { normalizeChecklist } from "../../../../src/features/tasks/normalize";
 import { REQUEST_TYPE_BY_KEY, CATEGORY_LABEL, FREQUENCIES, categoryOfType } from "../../../../src/features/tasks/request-types";
 import { taskStatusBadge } from "../../../../src/lib/status";
 import { palette, radius, spacing, fontWeight } from "../../../../src/theme/tokens";
@@ -77,9 +78,9 @@ const LINK_ICON: Record<TaskLink["kind"], string> = { client: "user", lead: "tre
 const LINK_FIELD: Record<TaskLink["kind"], string> = { client: "relatedInvestorId", lead: "relatedLeadId", meeting: "relatedMeetingId", request: "relatedServiceRequestId" };
 const newId = () => `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 /** A web /dashboard link as the app's screen; "#" (not in your book) opens nothing. */
-const mobileHref = (href: string) => (href.startsWith("/dashboard/") ? href.replace("/dashboard/", "/m/") : null);
+const mobileHref = (href?: string | null) => (typeof href === "string" && href.startsWith("/dashboard/") ? href.replace("/dashboard/", "/m/") : null);
 /** SOP markdown as plain reading text (never HTML). */
-const plainMarkdown = (md: string) => md.replace(/^#{1,6}\s*/gm, "").replace(/\*\*(.+?)\*\*/g, "$1").replace(/__(.+?)__/g, "$1").replace(/`([^`]+)`/g, "$1").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/^\s*[-*]\s+/gm, "• ").trim();
+const plainMarkdown = (md?: string | null) => String(md ?? "").replace(/^#{1,6}\s*/gm, "").replace(/\*\*(.+?)\*\*/g, "$1").replace(/__(.+?)__/g, "$1").replace(/`([^`]+)`/g, "$1").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/^\s*[-*]\s+/gm, "• ").trim();
 
 export default function TaskDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -151,17 +152,21 @@ export default function TaskDetail() {
   const setStatus = (s: string) => { setStatusSheet(false); s === "completed" ? complete() : patch({ status: s }); };
   const setPriority = (p: string) => { setPrioSheet(false); patch({ priority: p }); };
   const snooze = (days: number) => {
-    const base = task.dueAt ? new Date(task.dueAt) : new Date();
-    if (isNaN(base.getTime())) return;
+    // Postgres text ("2026-11-20 03:30:00+00") parses too; a bad date snoozes from now.
+    const base = new Date((parseDate(task.dueAt) ?? new Date()).getTime());
     base.setDate(base.getDate() + days);
     patch({ dueAt: base.toISOString() }, () => toast.success(`Due ${fmtDate(base.toISOString())}`));
   };
   /** The list as it is NOW (the cache, not this render) — so quick taps build on each other. */
-  const currentChecklist = (): ChecklistItem[] => qc.getQueryData<Task>(["task", id])?.meta?.checklist ?? checklist;
+  // The cache holds the raw row (select normalises on read), so normalise it here too.
+  const currentChecklist = (): ChecklistItem[] => {
+    const cached = qc.getQueryData<Task>(["task", id])?.meta?.checklist;
+    return cached === undefined ? checklist : normalizeChecklist(cached);
+  };
   const saveChecklist = (items: ChecklistItem[]) => {
     const prev = qc.getQueryData<Task>(["task", id]);
     const clean = cleanChecklist(items) as ChecklistItem[];
-    qc.setQueryData<Task>(["task", id], (t) => (t ? { ...t, meta: { ...(t.meta ?? {}), checklist: clean } } : t));
+    qc.setQueryData<Task>(["task", id], (t) => (t ? { ...t, meta: { ...((t.meta && typeof t.meta === "object") ? t.meta : {}), checklist: clean } } : t));
     update.mutate({ checklist: clean } as any, { onError: () => { if (prev) qc.setQueryData(["task", id], prev); } });
   };
   const cycleItem = (item: ChecklistItem) => saveChecklist(currentChecklist().map((c) => {
@@ -243,7 +248,7 @@ export default function TaskDetail() {
       <ScrollView contentContainerStyle={{ padding: spacing.lg, paddingBottom: spacing["3xl"] }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
         <Animated.View entering={FadeIn.duration(240)}>
           <Card>
-            <Text variant="title">{task.title}</Text>
+            <Text variant="title">{task.title ?? "Task"}</Text>
             <View style={styles.badgeRow}>
               <Pressable accessibilityRole="button" accessibilityLabel={`Status: ${status.label}. Change status`} onPress={() => setStatusSheet(true)}><StatusPill label={status.label} tone={status.tone} /></Pressable>
               <Pressable accessibilityRole="button" accessibilityLabel="Change priority" onPress={() => setPrioSheet(true)}>{task.priority ? <StatusPill label={titleCase(task.priority)} tone={TASK_PRIORITY_TONE[task.priority] ?? "neutral"} dot={false} /> : <StatusPill label="Set priority" tone="neutral" dot={false} />}</Pressable>
@@ -287,7 +292,7 @@ export default function TaskDetail() {
               <SnoozeBtn label="+1d" onPress={() => snooze(1)} />
               <SnoozeBtn label="+1w" onPress={() => snooze(7)} />
               <SnoozeBtn label="+1m" onPress={() => snooze(30)} />
-              {canAsk ? <Pressable onPress={() => setAskOpen(true)} style={[styles.snooze, { marginLeft: "auto" }]}><Text variant="caption" style={{ color: palette.brand, fontWeight: fontWeight.semibold }}>Need information</Text></Pressable> : null}
+              {canAsk ? <Pressable onPress={() => setAskOpen(true)} hitSlop={6} accessibilityRole="button" style={[styles.snooze, { marginLeft: "auto" }]}><Text variant="caption" style={{ color: palette.brand, fontWeight: fontWeight.semibold }}>Need information</Text></Pressable> : null}
             </View>
           ) : null}
 
@@ -375,14 +380,14 @@ export default function TaskDetail() {
             </View>
             {checklist.length === 0 ? <Text variant="caption" tone="muted">No sub-tasks yet.</Text> : checklist.map((item) => (
               <View key={item.id} style={styles.clRow}>
-                <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: item.status === "completed" }} accessibilityLabel={item.text} onPress={() => cycleItem(item)} hitSlop={8}><Feather name={asIcon(CHECK_ICON[item.status ?? "not_started"] ?? "circle")} size={18} color={item.status === "completed" ? palette.success : palette.faint} /></Pressable>
+                <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: item.status === "completed" }} accessibilityLabel={item.text} onPress={() => cycleItem(item)} hitSlop={14}><Feather name={asIcon(CHECK_ICON[item.status ?? "not_started"] ?? "circle")} size={18} color={item.status === "completed" ? palette.success : palette.faint} /></Pressable>
                 <Pressable style={{ flex: 1 }} onPress={() => setEditItem(item)} accessibilityRole="button" accessibilityHint="Owner, date and remark">
                   <Text variant="body" style={item.status === "completed" ? { textDecorationLine: "line-through", color: palette.faint } : undefined}>{item.text}</Text>
                   {item.actionDate || item.remark || item.assigneeId ? (
                     <Text variant="caption" tone="muted">{[item.assigneeId ? `→ ${nameOf(item.assigneeId) ?? item.assigneeName ?? "a teammate"}` : null, item.actionDate ? fmtDate(item.actionDate) : null, item.remark].filter(Boolean).join(" · ")}</Text>
                   ) : null}
                 </Pressable>
-                <Pressable accessibilityRole="button" accessibilityLabel="Remove sub-task" onPress={() => removeItem(item)} hitSlop={8}><Feather name="x" size={15} color={palette.faint} /></Pressable>
+                <Pressable accessibilityRole="button" accessibilityLabel="Remove sub-task" onPress={() => removeItem(item)} hitSlop={14}><Feather name="x" size={15} color={palette.faint} /></Pressable>
               </View>
             ))}
             <View style={styles.addRow}>
@@ -397,7 +402,11 @@ export default function TaskDetail() {
               <Text variant="label" tone="muted" style={{ flex: 1 }}>RELATED</Text>
               {related.data?.canEdit ? <Text variant="caption" tone="brand" onPress={() => setLinkOpen(true)}>Link</Text> : null}
             </View>
-            {(related.data?.links ?? []).length === 0 ? <Text variant="caption" tone="muted">Nothing linked.</Text> : related.data!.links.map((l) => {
+            {related.isError ? (
+              <Pressable onPress={() => related.refetch()} accessibilityRole="button" style={styles.retryRow}>
+                <Text variant="caption" tone="danger">Couldn't load links · Retry</Text>
+              </Pressable>
+            ) : (related.data?.links ?? []).length === 0 ? <Text variant="caption" tone="muted">{related.isLoading ? "Loading…" : "Nothing linked."}</Text> : related.data!.links.map((l) => {
               const href = mobileHref(l.href);
               return (
                 <View key={`${l.kind}:${l.id}`} style={styles.clRow}>
@@ -419,7 +428,11 @@ export default function TaskDetail() {
               <Text variant="label" tone="muted" style={{ flex: 1 }}>ATTACHMENTS</Text>
               {mayAttach ? <Text variant="caption" tone="brand" onPress={uploading ? undefined : () => setAttachOpen(true)}>{uploading ? "Uploading…" : "Attach"}</Text> : null}
             </View>
-            {files.isLoading ? <Text variant="caption" tone="muted">Loading…</Text>
+            {files.isError ? (
+              <Pressable onPress={() => files.refetch()} accessibilityRole="button" style={styles.retryRow}>
+                <Text variant="caption" tone="danger">Couldn't load files · Retry</Text>
+              </Pressable>
+            ) : files.isLoading ? <Text variant="caption" tone="muted">Loading…</Text>
               : (files.data ?? []).length === 0 ? <Text variant="caption" tone="muted">No files.</Text>
               : files.data!.map((a) => (
                 <View key={a.id} style={styles.clRow}>
@@ -437,6 +450,12 @@ export default function TaskDetail() {
 
           <Card style={{ marginTop: spacing.lg }}>
             <View style={styles.secHead}><Feather name="message-square" size={14} color={palette.muted} /><Text variant="label" tone="muted" style={{ flex: 1 }}>COMMENTS</Text></View>
+            {comments.isError ? (
+              <Pressable onPress={() => comments.refetch()} accessibilityRole="button" style={styles.retryRow}>
+                <Text variant="caption" tone="danger">Couldn't load comments · Retry</Text>
+              </Pressable>
+            ) : comments.isLoading ? <Text variant="caption" tone="muted">Loading…</Text>
+              : (comments.data ?? []).length === 0 ? <Text variant="caption" tone="muted">No comments yet.</Text> : null}
             {(comments.data ?? []).map((c) => {
               const mine = canEditComment(c, myId);
               return (
@@ -615,7 +634,7 @@ function parseRemarks(raw?: string | null): { header: string; body: string }[] {
 }
 
 function SnoozeBtn({ label, onPress }: { label: string; onPress: () => void }) {
-  return <Pressable onPress={onPress} style={styles.snooze}><Text variant="caption" style={{ color: palette.brand, fontWeight: fontWeight.semibold }}>{label}</Text></Pressable>;
+  return <Pressable onPress={onPress} style={styles.snooze} hitSlop={6} accessibilityRole="button" accessibilityLabel={`Snooze ${label}`}><Text variant="caption" style={{ color: palette.brand, fontWeight: fontWeight.semibold }}>{label}</Text></Pressable>;
 }
 function Field({ label, value, last }: { label: string; value?: string | null; last?: boolean }) {
   return (
@@ -632,7 +651,8 @@ const styles = StyleSheet.create({
   banner: { borderWidth: 1, borderRadius: radius.md, padding: spacing.md, gap: spacing.xs, marginTop: spacing.lg },
   row2: { flexDirection: "row", gap: spacing.md },
   snoozeRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, marginTop: spacing.md },
-  snooze: { backgroundColor: palette.brandLight, borderRadius: radius.pill, paddingHorizontal: spacing.md, paddingVertical: spacing.xs },
+  snooze: { backgroundColor: palette.brandLight, borderRadius: radius.pill, paddingHorizontal: spacing.md, paddingVertical: spacing.xs, minHeight: 36, justifyContent: "center" },
+  retryRow: { minHeight: 44, justifyContent: "center" },
   secHead: { flexDirection: "row", alignItems: "center", gap: spacing.xs, marginBottom: spacing.sm },
   clRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingVertical: spacing.xs },
   addRow: { flexDirection: "row", alignItems: "flex-end", gap: spacing.sm, marginTop: spacing.sm },

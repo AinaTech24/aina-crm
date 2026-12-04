@@ -5,10 +5,11 @@ import Tasks from "./tasks";
 import Activities from "../m/activities/index";
 import Meetings from "../m/review-meetings/index";
 import { Card, Text, Button } from "../../../src/components/ui";
-import { ErrorState, LoadingState } from "../../../src/components/states";
+import { EmptyState, ErrorState, LoadingState } from "../../../src/components/states";
 import { useMyDay } from "../../../src/features/dashboard/api";
 import { startCall } from "../../../src/features/activities/callAndLog";
 import { spacing, palette } from "../../../src/theme/tokens";
+import { fmtDateTime } from "../../../src/lib/format";
 
 export default function Work() {
   const [section, setSection] = useState("Follow-ups");
@@ -23,16 +24,17 @@ function Followups() {
   const router = useRouter();
   const day = useMyDay();
   if (day.isLoading) return <LoadingState />;
-  if (day.isError) return <ErrorState onRetry={day.refetch} />;
-  const rows = day.data?.followups ?? [];
+  if (day.isError && !day.data) return <ErrorState message={(day.error as any)?.message} onRetry={() => day.refetch()} />;
+  // Only rows that can be opened; a name or date the server left out reads "Lead" / no time.
+  const rows = (Array.isArray(day.data?.followups) ? day.data!.followups : []).filter((r) => r && typeof r.id === "string");
   return <ScrollView refreshControl={<RefreshControl refreshing={day.isRefetching} onRefresh={() => day.refetch()} />} contentContainerStyle={{ padding: spacing.lg, gap: spacing.md }}>
     <Text variant="subtitle">Due and overdue follow-ups</Text>
-    {!rows.length ? <Text tone="muted">No lead follow-ups due. Open Leads to plan your next contact.</Text> : null}
+    {!rows.length ? <EmptyState icon="phone-call" title="No follow-ups due" /> : null}
     {rows.map(row => <Card key={row.id} onPress={() => router.push(`/m/leads/${row.id}` as any)}>
       <Text variant="subtitle">{row.name || "Lead"}</Text>
-      <Text tone={row.overdue ? "danger" : "muted"}>{row.overdue ? "Overdue" : "Due today"}{row.next_follow_up_at ? ` · ${new Date(row.next_follow_up_at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}` : ""}</Text>
+      <Text tone={row.overdue ? "danger" : "muted"}>{row.overdue ? "Overdue" : "Due today"}{fmtDateTime(row.next_follow_up_at) ? ` · ${fmtDateTime(row.next_follow_up_at)}` : ""}</Text>
       <View style={{ flexDirection: "row", gap: spacing.sm, marginTop: spacing.sm }}>
-        {row.phone ? <Button label="Call" variant="secondary" onPress={() => startCall({ subjectType: "lead", subjectId: row.id, name: row.name || "Lead", phone: row.phone! })} /> : null}
+        {typeof row.phone === "string" && row.phone ? <Button label="Call" variant="secondary" onPress={() => startCall({ subjectType: "lead", subjectId: row.id, name: row.name || "Lead", phone: row.phone! })} /> : null}
         <Button label="Open lead" variant="secondary" onPress={() => router.push(`/m/leads/${row.id}` as any)} />
       </View>
     </Card>)}

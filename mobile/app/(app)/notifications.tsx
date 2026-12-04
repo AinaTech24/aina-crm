@@ -14,6 +14,7 @@ import { Card } from "../../src/components/ui/Card";
 import { Text } from "../../src/components/ui/Text";
 import { Skeleton } from "../../src/components/ui/Skeleton";
 import { ScreenHeader } from "../../src/components/ui/ScreenHeader";
+import { ErrorState } from "../../src/components/states";
 import { useNotifications, useMarkRead, isUnread, unreadCount, type AppNotification } from "../../src/features/notifications/api";
 import { groupByDay } from "../../src/features/notifications/group";
 import { toMobileRoute } from "../../src/features/command-center/api";
@@ -23,7 +24,7 @@ import { toneColors } from "../../src/theme";
 
 export default function Notifications() {
   const router = useRouter();
-  const { data, isLoading, isRefetching, refetch } = useNotifications();
+  const { data, isLoading, isError, error, isRefetching, refetch } = useNotifications();
   const markRead = useMarkRead();
 
   const rows = data?.notifications ?? [];
@@ -53,6 +54,9 @@ export default function Notifications() {
       <Screen scroll padded onRefresh={refetch} refreshing={isRefetching} contentStyle={{ paddingTop: spacing.lg, paddingBottom: spacing["3xl"] }}>
         {isLoading ? (
           <><Skeleton width="100%" height={64} /><Skeleton width="100%" height={64} style={{ marginTop: spacing.sm }} /></>
+        ) : isError && !data ? (
+          // A failed load is not "nothing to catch up on".
+          <ErrorState message={(error as any)?.message} onRetry={() => refetch()} />
         ) : rows.length === 0 ? (
           <View style={{ alignItems: "center", paddingTop: spacing["2xl"], gap: spacing.md }}>
             <View style={styles.emptyIcon}><Feather name="bell" size={20} color={palette.faint} /></View>

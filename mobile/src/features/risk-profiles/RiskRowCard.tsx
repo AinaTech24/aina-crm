@@ -24,6 +24,10 @@ export const BUCKET_PILL: Record<RiskBucket, { label: string; tone: Tone }> = {
   current: { label: "Current", tone: "success" },
 };
 
+/** A bucket this build does not know (a newer server) still gets a chip. */
+export const bucketPill = (b: unknown): { label: string; tone: Tone } =>
+  BUCKET_PILL[b as RiskBucket] ?? { label: typeof b === "string" && b ? b.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase()) : "—", tone: "neutral" };
+
 /** The web's CATEGORY_TONE. */
 const CATEGORY_TONE: Record<string, Tone> = {
   conservative: "info",
@@ -33,7 +37,7 @@ const CATEGORY_TONE: Record<string, Tone> = {
 };
 
 export function CategoryChip({ category, provisional }: { category: string | null; provisional: boolean }) {
-  if (!category) return <Text variant="caption" tone="faint">—</Text>;
+  if (!category || typeof category !== "string") return <Text variant="caption" tone="faint">—</Text>;
   const c = provisional ? { fg: palette.muted, bg: palette.surfaceSunken } : toneColors(CATEGORY_TONE[category] ?? "neutral");
   return (
     <View style={[styles.cat, { backgroundColor: c.bg }, provisional && styles.catSuggested]}>
@@ -53,13 +57,13 @@ export function MinorBadge() {
 }
 
 export function RiskRowCard({ r, onPress }: { r: RiskRow; onPress: () => void }) {
-  const pill = BUCKET_PILL[r.bucket];
+  const pill = bucketPill(r.bucket);
   return (
     <Card onPress={onPress} style={{ marginBottom: spacing.sm }}>
       <View style={styles.top}>
         <View style={{ flex: 1, minWidth: 0 }}>
           <View style={styles.nameRow}>
-            <Text variant="subtitle" numberOfLines={1} style={{ flexShrink: 1 }}>{r.name}</Text>
+            <Text variant="subtitle" numberOfLines={1} style={{ flexShrink: 1 }}>{r.name || "Unnamed client"}</Text>
             {r.isMinor ? <MinorBadge /> : null}
           </View>
           {r.pan ? <Text variant="caption" tone="muted" style={styles.mono}>{r.pan}</Text> : null}

@@ -21,14 +21,17 @@ export const SIP_STATUS_LABEL: Record<string, string> = {
   expired: "Expired",
 };
 
-export const sipStatusLabel = (s: string | null | undefined): string =>
-  SIP_STATUS_LABEL[s ?? ""] ?? (s ? s.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase()) : "Unknown");
+export const sipStatusLabel = (raw: string | null | undefined): string => {
+  // A feed can carry a status the list does not know, in any shape.
+  const s = raw == null ? "" : String(raw);
+  return SIP_STATUS_LABEL[s] ?? (s ? s.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase()) : "Unknown");
+};
 
 /** Count per status, ordered; a status with no SIPs is not listed. A status this list does not know follows the known ones. */
 export function sipStatusCounts(sips: readonly SipStatusItem[]): { status: string; count: number }[] {
   const counts = new Map<string, number>();
   for (const s of sips) {
-    const k = s.status ?? "unknown";
+    const k = s?.status == null || s.status === "" ? "unknown" : String(s.status);
     counts.set(k, (counts.get(k) ?? 0) + 1);
   }
   const known: readonly string[] = SIP_STATUS_ORDER;
@@ -43,5 +46,5 @@ export function defaultSipFilter(sips: readonly SipStatusItem[]): string {
 }
 
 export function filterSips<T extends SipStatusItem>(sips: readonly T[], filter: string): T[] {
-  return filter === "all" ? [...sips] : sips.filter((s) => (s.status ?? "unknown") === filter);
+  return filter === "all" ? [...sips] : sips.filter((s) => (s?.status == null || s.status === "" ? "unknown" : String(s.status)) === filter);
 }

@@ -26,7 +26,7 @@ import { Button } from "../../../components/ui/Button";
 import { TextField } from "../../../components/ui/TextField";
 import { SelectField } from "../../../components/ui/SelectField";
 import { ScreenHeader } from "../../../components/ui/ScreenHeader";
-import { LoadingState } from "../../../components/states";
+import { LoadingState, ErrorState } from "../../../components/states";
 import { StickyActionBar } from "../../../components/form/StickyActionBar";
 import { api } from "../../../api/client";
 import {
@@ -255,7 +255,7 @@ export function ProposalBuilder({ params }: { params: { editId?: string; investo
     return (
       <View style={{ flex: 1, backgroundColor: palette.surfaceAlt }}>
         <ScreenHeader title="Proposal" />
-        {editing.isError ? <View style={{ padding: spacing.lg }}><Banner tone="danger"><Text variant="caption" tone="danger">This proposal could not be loaded.</Text></Banner></View> : <LoadingState label="Loading the proposal…" />}
+        {editing.isError || (editing.isFetched && !editing.data) ? <ErrorState message="This proposal could not be loaded." onRetry={() => editing.refetch()} /> : <LoadingState label="Loading the proposal…" />}
       </View>
     );
   }

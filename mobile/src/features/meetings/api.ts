@@ -13,6 +13,7 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import type { Tone } from "../../theme";
+import { normalizeMeeting, normalizeMeetingList, normalizeMeetingTeam } from "./normalize";
 
 export interface Meeting {
   id: string;
@@ -87,6 +88,8 @@ export function useMeetings(filters: MeetingFilters = {}) {
         meeting_to: filters.meeting_to || undefined,
         sort: filters.sort || undefined,
       }),
+    // Raw SQL rows (and any older persisted cache) are made safe to render here.
+    select: normalizeMeetingList,
   });
 }
 
@@ -95,6 +98,7 @@ export function useMeeting(id?: string) {
     queryKey: ["meeting", id],
     enabled: !!id,
     queryFn: () => api.get<Meeting>(`/api/review-meetings/${id}`),
+    select: normalizeMeeting,
     staleTime: 15_000,
   });
 }
@@ -202,7 +206,9 @@ export function useAttendeeSearch(q: string) {
   const term = q.trim();
   return useQuery({
     queryKey: ["attendee-search", term],
-    queryFn: () => api.get<{ hits: AttendeeHit[] }>("/api/review-meetings/attendee-search", { q: term }).then((r) => r.hits ?? []),
+    queryFn: () => api.get<{ hits: AttendeeHit[] }>("/api/review-meetings/attendee-search", { q: term })
+      .then((r) => (Array.isArray(r?.hits) ? r.hits : []).filter((h) => h && typeof h.id === "string" && (h.kind === "client" || h.kind === "lead" || h.kind === "user"))
+        .map((h) => ({ ...h, name: typeof h.name === "string" && h.name.trim() ? h.name : "—", detail: typeof h.detail === "string" ? h.detail : null }))),
     enabled: term.length >= 2,
     staleTime: 30_000,
     placeholderData: (prev) => prev,
@@ -214,6 +220,7 @@ export function useMeetingTeam() {
   return useQuery({
     queryKey: ["meeting-team"],
     queryFn: () => api.get<{ team: { id: string; name: string }[]; me: string }>("/api/review-meetings/team"),
+    select: normalizeMeetingTeam,
     staleTime: 5 * 60_000,
   });
 }

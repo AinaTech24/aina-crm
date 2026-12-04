@@ -29,7 +29,8 @@ export interface ClientTaskLike { id?: string; status?: string | null; dueAt?: s
 
 /** Open tasks, the soonest due first; undated ones after, newest first. */
 export function openClientTasks<T extends ClientTaskLike>(tasks: readonly T[] | null | undefined): T[] {
-  return (tasks ?? [])
+  return (Array.isArray(tasks) ? tasks : [])
+    .filter((t) => t != null && !!t.id)
     .filter((t) => !CLOSED_TASK.has(String(t.status ?? "open")))
     .sort((a, b) => {
       const da = time(a.dueAt), db = time(b.dueAt);
@@ -52,7 +53,8 @@ export interface MeetingLike { id?: string; status?: string | null; meetingDate?
 export function upcomingMeetings<T extends MeetingLike>(meetings: readonly T[] | null | undefined, now: Date = new Date(), days = 30): T[] {
   const from = istDayStart(now);
   const to = now.getTime() + days * DAY_MS;
-  return (meetings ?? [])
+  return (Array.isArray(meetings) ? meetings : [])
+    .filter((m) => m != null && !!m.id)
     .filter((m) => LIVE_MEETING.has(String(m.status ?? "scheduled")))
     .filter((m) => {
       const t = time(m.meetingDate);
@@ -79,5 +81,6 @@ export function canCompleteTask(t: TaskAccessLike, userId: string | null | undef
   if (!has("task.edit.assigned") || !userId) return false;
   if (t.assigneeId === userId || t.createdById === userId) return true;
   if (Array.isArray(t.collaboratorIds) && t.collaboratorIds.includes(userId)) return true;
-  return (t.meta?.checklist ?? []).some((i) => i?.assigneeId === userId);
+  const checklist = t.meta?.checklist;
+  return Array.isArray(checklist) && checklist.some((i) => i?.assigneeId === userId);
 }

@@ -44,6 +44,7 @@ type TaskView = "" | "to_me" | "by_me" | "approve";
 /** The board shows at most this many (the web's Kanban cap). */
 const BOARD_CAP = 300;
 const ALL_STATUSES = TASK_STATUSES.map((s) => s.key).join(",");
+const STATUS_KEYS = new Set(TASK_STATUSES.map((s) => s.key));
 type Due = "" | "today" | "overdue" | "sla_risk";
 
 function useDebounced<T>(value: T, delay = 350): T {
@@ -152,13 +153,14 @@ export default function TasksTab() {
           <KanbanBoard<Task>
             columns={TASK_STATUSES.map((s) => ({ key: s.key, label: s.label, color: toneColor(s.tone) }))}
             items={tasks}
-            columnOf={(t) => t.status ?? "open"}
+            // A status the board has no column for (an import's own word) sits under Open rather than vanishing.
+            columnOf={(t) => (t.status && STATUS_KEYS.has(t.status) ? t.status : "open")}
             keyOf={(t) => t.id}
             onOpen={(t) => router.push(`/m/tasks/${t.id}` as any)}
             onMove={moveTask}
             renderCard={(t) => (
               <View style={{ gap: 2 }}>
-                <Text variant="caption" style={{ fontWeight: fontWeight.semibold }} numberOfLines={2}>{t.title}</Text>
+                <Text variant="caption" style={{ fontWeight: fontWeight.semibold }} numberOfLines={2}>{t.title ?? "Task"}</Text>
                 {t.investorName || t.leadName ? <Text variant="caption" tone="muted" numberOfLines={1}>{t.investorName ?? t.leadName}</Text> : null}
                 <Text variant="caption" style={{ color: isPastDue(t.dueAt) && t.status !== "completed" ? palette.danger : palette.muted }} numberOfLines={1}>
                   {[t.dueAt ? `Due ${fmtDate(t.dueAt)}` : null, t.priority ? titleCase(t.priority) : null, withWorkers(t)].filter(Boolean).join(" · ")}

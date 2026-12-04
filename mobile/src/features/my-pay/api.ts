@@ -96,17 +96,78 @@ export interface TaxDeclaration {
   projection: { yearNew: number; yearOld: number; monthlyTds: number; alreadyDeducted: number } | null;
 }
 
+// ── Normalising: every list an array, every figure a number or null ──
+const o = (v: unknown): Record<string, any> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, any>) : {});
+const list = (v: unknown): Record<string, any>[] => (Array.isArray(v) ? v.filter((x) => x && typeof x === "object") : []);
+const s = (v: unknown, d = ""): string => (typeof v === "string" ? v : typeof v === "number" ? String(v) : d);
+const sn = (v: unknown): string | null => (typeof v === "string" && v ? v : typeof v === "number" ? String(v) : null);
+const n = (v: unknown): number | null => {
+  if (v == null || v === "" || typeof v === "boolean") return null;
+  const x = typeof v === "number" ? v : Number(String(v).replace(/[,₹\s]/g, ""));
+  return Number.isFinite(x) ? x : null;
+};
+const line = (l: Record<string, any>): PayLine => ({ code: s(l.code), label: s(l.label, "—"), amount: n(l.amount) ?? 0, why: s(l.why) });
+
+export function normalizeMyPay(raw: unknown): MyPay {
+  const r = o(raw);
+  return {
+    payslips: list(r.payslips).filter((x) => x.runId != null).map((x) => ({ ...x, runId: String(x.runId), period: s(x.period), status: s(x.status), onHold: x.onHold === true, gross: n(x.gross), net: n(x.net) })),
+    incentives: list(r.incentives).map((x, i) => ({ ...x, id: s(x.id, `inc-${i}`), plan: s(x.plan, "Incentive"), periodStart: s(x.periodStart), periodEnd: s(x.periodEnd), amount: n(x.amount) as number, status: s(x.status), summary: sn(x.summary) })),
+    loans: list(r.loans).map((x, i) => ({ ...x, id: s(x.id, `loan-${i}`), kind: s(x.kind), principal: n(x.principal) as number, emi: n(x.emi) as number, status: s(x.status), balance: n(x.balance) as number })),
+  };
+}
+
+export function normalizePayslip(raw: unknown): Payslip {
+  const r = o(raw);
+  const e = o(r.employee);
+  return {
+    ...r,
+    runId: s(r.runId), period: s(r.period), status: s(r.status), firm: s(r.firm),
+    employee: { name: s(e.name, "—"), employeeCode: sn(e.employeeCode), department: sn(e.department), workState: sn(e.workState) },
+    payableDays: n(r.payableDays) as number, baseDays: n(r.baseDays) as number, lopDays: n(r.lopDays) as number,
+    earnings: list(r.earnings).map(line), deductions: list(r.deductions).map(line), employer: list(r.employer).map(line),
+    gross: n(r.gross) as number, totalDeductions: n(r.totalDeductions) as number, net: n(r.net) as number,
+  };
+}
+
+export function normalizeClaims(raw: unknown): { claims: ClaimRow[] } {
+  const r = o(raw);
+  return {
+    claims: list(r.claims).filter((x) => x.id != null).map((x) => ({
+      ...x, id: String(x.id), category: s(x.category, "other"), claimDate: s(x.claimDate), amount: n(x.amount) as number,
+      billNumber: sn(x.billNumber), description: sn(x.description), status: s(x.status), decisionNote: sn(x.decisionNote), inRun: sn(x.inRun),
+    })),
+  };
+}
+
+export function normalizeDeclaration(raw: unknown): TaxDeclaration {
+  const r = o(raw);
+  const p = r.projection && typeof r.projection === "object" ? o(r.projection) : null;
+  return {
+    ...r,
+    fyLabel: s(r.fyLabel), proofDeadline: s(r.proofDeadline),
+    regime: r.regime === "old" ? "old" : "new",
+    declared: o(r.declared) as Declaration,
+    proofs: o(r.proofs) as TaxDeclaration["proofs"],
+    submitted: r.submitted === true,
+    proofItems: list(r.proofItems).filter((x) => typeof x.key === "string").map((x) => ({ key: x.key as ProofKey, label: s(x.label, x.key), hint: s(x.hint) })),
+    warnings: Array.isArray(r.warnings) ? r.warnings.filter((w: unknown): w is string => typeof w === "string" && !!w) : [],
+    projection: p ? { yearNew: n(p.yearNew) ?? 0, yearOld: n(p.yearOld) ?? 0, monthlyTds: n(p.monthlyTds) ?? 0, alreadyDeducted: n(p.alreadyDeducted) ?? 0 } : null,
+  };
+}
+
 /** The server answered, but has no such endpoint yet (an older CRM build). */
 export const isMissingEndpoint = (e: unknown) => e instanceof ApiError && (e.status === 404 || e.status === 405);
 
 export function useMyPay() {
-  return useQuery({ queryKey: [...MY_PAY_KEY, "slips"], queryFn: () => api.get<MyPay>("/api/me/pay/payslips"), gcTime: GC });
+  return useQuery({ queryKey: [...MY_PAY_KEY, "slips"], queryFn: () => api.get<MyPay>("/api/me/pay/payslips"), select: normalizeMyPay, gcTime: GC });
 }
 
 export function usePayslip(runId: string | undefined) {
   return useQuery({
     queryKey: [...MY_PAY_KEY, "slip", runId],
     queryFn: () => api.get<Payslip>(`/api/me/pay/payslips/${encodeURIComponent(runId!)}`),
+    select: normalizePayslip,
     enabled: !!runId,
     gcTime: GC,
   });
@@ -116,6 +177,7 @@ export function useMyClaims() {
   return useQuery({
     queryKey: [...MY_PAY_KEY, "claims"],
     queryFn: () => api.get<{ claims: ClaimRow[] }>("/api/me/pay/claims"),
+    select: normalizeClaims,
     gcTime: GC,
     retry: (n, e) => !isMissingEndpoint(e) && n < 2,
   });
@@ -125,6 +187,7 @@ export function useMyDeclaration() {
   return useQuery({
     queryKey: [...MY_PAY_KEY, "tax"],
     queryFn: () => api.get<TaxDeclaration>("/api/me/pay/declaration"),
+    select: normalizeDeclaration,
     gcTime: GC,
     retry: (n, e) => !isMissingEndpoint(e) && n < 2,
   });

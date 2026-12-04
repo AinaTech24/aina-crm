@@ -27,7 +27,9 @@ import { palette, radius, spacing, fontSize, fontScale } from "../src/theme/toke
 const LAST_EMAIL_KEY = "last_login_email";
 
 /** The server answers in terse lower-case ("invalid credentials"); say it like a person. */
-function friendly(message: string, t: (k: string) => string): string {
+function friendly(raw: unknown, t: (k: string) => string): string {
+  // The server's error may be absent or not a string — never crash the sign-in.
+  const message = typeof raw === "string" && raw.trim() ? raw : "Sign-in failed. Please try again.";
   const m = message.trim().toLowerCase();
   if (m === "invalid credentials") return t("login.mismatch");
   if (m === "account inactive") return "This account is not active. Ask your firm's admin.";
@@ -92,7 +94,7 @@ export default function Login() {
     const r = await mobileVerify2fa(challenge, value);
     if (r.kind === "ok") return finish(r.token);
     setBusy(false);
-    const message = r.kind === "error" ? r.message : "invalid code";
+    const message = r.kind === "error" && typeof r.message === "string" ? r.message : "invalid code";
     // An expired challenge can't be retried — back to the password step.
     if (/challenge/i.test(message)) { setChallenge(null); setCode(""); setPassword(""); }
     setError(friendly(message, t));

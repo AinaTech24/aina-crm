@@ -7,15 +7,16 @@ import React from "react";
 import { View, StyleSheet, Alert } from "react-native";
 import { Text } from "../../../components/ui/Text";
 import { palette, radius, spacing, fontWeight } from "../../../theme/tokens";
-import { inr, fmtDate, titleCase } from "../../../lib/format";
+import { inr, fmtDate } from "../../../lib/format";
 import { Section, FieldRow, AllocBar, Badge, Empty } from "./primitives";
 import { ClientFixedDeposits } from "../../fixed-deposits/ClientFixedDeposits";
 import { api } from "../../../api/client";
 import { toast } from "../../../lib/toast";
 import { valuationCards, pctText } from "../valuation-cards";
+import { asArray, asObject, barPct, numOrNull, safeTitle, textOf } from "../safe";
 
 const churnTone = (b?: string) => (b === "high" ? palette.danger : b === "medium" ? palette.warning : palette.success);
-const num = (v: any) => (v == null ? 0 : Number(v));
+const num = (v: any) => numOrNull(v) ?? 0;
 /** A null is not a zero: an amount the valuation could not work out (no NAV,
  *  an incomplete history) reads "—", never ₹0. */
 const money = (v: any) => (v == null || v === "" || !Number.isFinite(Number(v)) ? "—" : inr(v));
@@ -26,7 +27,7 @@ const money = (v: any) => (v == null || v === "" || !Number.isFinite(Number(v)) 
 const EMAILABLE_TYPES = ["switch", "stp", "swp"];
 const EMAILABLE_STATUSES = ["processed", "successful"];
 function emailRecord(investorId: string, name: string, t: any) {
-  Alert.alert(`Email ${name} about this ${titleCase(t.type)}?`, `${t.schemeName ?? "Scheme"}${t.amount ? ` · ${inr(t.amount)}` : ""}`, [
+  Alert.alert(`Email ${name} about this ${safeTitle(t.type) || "transaction"}?`, `${textOf(t.schemeName) || "Scheme"}${t.amount ? ` · ${inr(t.amount)}` : ""}`, [
     { text: "Cancel", style: "cancel" },
     {
       text: "Send email",
@@ -38,11 +39,14 @@ function emailRecord(investorId: string, name: string, t: any) {
 }
 
 export function PortfolioTab({ d }: { d: any }) {
-  const v = d.valuation ?? {};
-  const exp = d.exposure ?? {};
-  const sh = d.sipHealth ?? {};
-  const tx = d.recentTransactions ?? [];
-  const holdings = v.holdings ?? [];
+  const v = asObject(d.valuation);
+  const exp = asObject(d.exposure);
+  const sh = asObject(d.sipHealth);
+  const tx = asArray(d.recentTransactions);
+  const holdings = asArray(v.holdings);
+  const churn = asObject(d.churn);
+  const churnBand = textOf(churn.band) || undefined;
+  const crossSell = asArray(d.crossSell);
   // Invested / Gain / XIRR: partial "≈" totals when a cost is unknown (the CRM's rule).
   const cards = valuationCards(v);
   const approxMoney = (c: { amount: number | null; approx: boolean }) => (c.amount == null ? "—" : `${c.approx ? "≈ " : ""}${inr(c.amount)}`);
@@ -52,7 +56,7 @@ export function PortfolioTab({ d }: { d: any }) {
       {/* Valuation */}
       <Section title="Live portfolio value" icon="pie-chart" right={v.asOf ? <Text variant="caption" tone="faint">as of {fmtDate(v.asOf)}</Text> : undefined}>
         <View style={styles.valGrid}>
-          <ValCell label="Current value" value={inr(v.currentValue)} />
+          <ValCell label="Current value" value={money(v.currentValue)} />
           <ValCell label="Invested" value={approxMoney(cards.invested)} sub={cards.invested.sub ?? undefined} />
           <ValCell label="Gain" value={approxMoney(cards.gain)} tone={cards.gain.amount == null || cards.gain.amount === 0 ? undefined : cards.gain.amount < 0 ? palette.danger : palette.success} sub={cards.gain.sub ?? undefined} />
           <ValCell label="XIRR" value={pctText(cards.xirr)} sub={cards.xirr.sub} />
@@ -62,12 +66,12 @@ export function PortfolioTab({ d }: { d: any }) {
             {holdings.slice(0, 10).map((h: any, i: number) => (
               <View key={i} style={styles.holding}>
                 <View style={{ flex: 1 }}>
-                  <Text variant="caption" style={{ fontWeight: fontWeight.medium }} numberOfLines={1}>{h.schemeName ?? h.schemeCode ?? "Scheme"}</Text>
-                  <Text variant="caption" tone="faint" numberOfLines={1}>{h.amcName ?? "—"}</Text>
+                  <Text variant="caption" style={{ fontWeight: fontWeight.medium }} numberOfLines={1}>{textOf(h.schemeName) || textOf(h.schemeCode) || "Scheme"}</Text>
+                  <Text variant="caption" tone="faint" numberOfLines={1}>{textOf(h.amcName) || "—"}</Text>
                 </View>
                 <View style={{ alignItems: "flex-end" }}>
                   <Text variant="caption" style={{ fontWeight: fontWeight.semibold }}>{money(h.currentValue)}</Text>
-                  {h.gain != null ? (
+                  {numOrNull(h.gain) != null ? (
                     <Text variant="caption" style={{ color: num(h.gain) < 0 ? palette.danger : palette.success }}>{num(h.gain) >= 0 ? "+" : ""}{inr(h.gain)}</Text>
                   ) : null}
                 </View>
@@ -82,13 +86,13 @@ export function PortfolioTab({ d }: { d: any }) {
       </Section>
 
       {/* Churn */}
-      <Section title="Churn risk" icon="alert-triangle" right={<Badge label={titleCase(d.churn?.band) || "—"} tone={churnTone(d.churn?.band)} />}>
-        <Text variant="caption" tone="muted">{d.churn?.headline ?? "No churn signals."}</Text>
-        {(d.churn?.factors ?? []).slice(0, 4).map((f: any, i: number) => (
+      <Section title="Churn risk" icon="alert-triangle" right={<Badge label={safeTitle(churnBand) || "—"} tone={churnTone(churnBand)} />}>
+        <Text variant="caption" tone="muted">{textOf(churn.headline) || "No churn signals."}</Text>
+        {asArray(churn.factors).slice(0, 4).map((f: any, i: number) => (
           <View key={i} style={styles.factor}>
-            <View style={[styles.dot, { backgroundColor: churnTone(d.churn?.band) }]} />
-            <Text variant="caption" style={{ flex: 1 }}>{f.label}</Text>
-            <Text variant="caption" tone="faint">+{f.points}</Text>
+            <View style={[styles.dot, { backgroundColor: churnTone(churnBand) }]} />
+            <Text variant="caption" style={{ flex: 1 }}>{textOf(f.label, "Signal")}</Text>
+            {numOrNull(f.points) != null ? <Text variant="caption" tone="faint">+{numOrNull(f.points)}</Text> : null}
           </View>
         ))}
       </Section>
@@ -97,9 +101,9 @@ export function PortfolioTab({ d }: { d: any }) {
       <Section title="Portfolio allocation" icon="layers">
         {num(exp.classifiedPct) > 0 ? (
           <>
-            <AllocBar label="Equity" pct={num(exp.equityPct)} value={exp.equity} tone={palette.brand} />
-            <AllocBar label="Defensive (debt/hybrid)" pct={exp.equityPct != null ? 100 - num(exp.equityPct) : 0} value={exp.defensive} tone={palette.info} />
-            <Text variant="caption" tone="faint" style={{ marginTop: 2 }}>Classified {Number(exp.classifiedPct).toFixed(0)}% of measured value.</Text>
+            <AllocBar label="Equity" pct={barPct(exp.equityPct)} value={numOrNull(exp.equity)} tone={palette.brand} />
+            <AllocBar label="Defensive (debt/hybrid)" pct={numOrNull(exp.equityPct) != null ? 100 - barPct(exp.equityPct) : 0} value={numOrNull(exp.defensive)} tone={palette.info} />
+            <Text variant="caption" tone="faint" style={{ marginTop: 2 }}>Classified {Math.round(barPct(exp.classifiedPct))}% of measured value.</Text>
           </>
         ) : (
           <Empty text="Not enough priced holdings to compute allocation." />
@@ -109,24 +113,24 @@ export function PortfolioTab({ d }: { d: any }) {
       {/* SIP health */}
       <Section title="SIP health" icon="repeat">
         <View style={styles.valGrid}>
-          <ValCell label="Active SIPs" value={String(sh.activeSips ?? 0)} />
-          <ValCell label="Committed/mo" value={inr(sh.monthlyCommitted)} />
-          <ValCell label="Bounces (6mo)" value={String(sh.bounces6mo ?? 0)} tone={num(sh.bounces6mo) > 0 ? palette.danger : undefined} />
-          <ValCell label="Worst streak" value={String(sh.maxConsecutiveFailures ?? 0)} tone={num(sh.maxConsecutiveFailures) > 0 ? palette.warning : undefined} />
+          <ValCell label="Active SIPs" value={String(num(sh.activeSips))} />
+          <ValCell label="Committed/mo" value={money(sh.monthlyCommitted)} />
+          <ValCell label="Bounces (6mo)" value={String(num(sh.bounces6mo))} tone={num(sh.bounces6mo) > 0 ? palette.danger : undefined} />
+          <ValCell label="Worst streak" value={String(num(sh.maxConsecutiveFailures))} tone={num(sh.maxConsecutiveFailures) > 0 ? palette.warning : undefined} />
         </View>
       </Section>
 
       {/* Transaction ledger */}
-      <Section title="Transaction history" icon="list" right={<Text variant="caption" tone="faint">latest {Math.min(tx.length, 30)} of {d.txCount ?? tx.length}</Text>}>
-        {tx.length === 0 ? <Empty text="No transactions yet." /> : tx.slice(0, 30).map((t: any) => (
-          <View key={t.id} style={styles.txRow}>
+      <Section title="Transaction history" icon="list" right={<Text variant="caption" tone="faint">latest {Math.min(tx.length, 30)} of {numOrNull(d.txCount) ?? tx.length}</Text>}>
+        {tx.length === 0 ? <Empty text="No transactions yet." /> : tx.slice(0, 30).map((t: any, idx: number) => (
+          <View key={t.id ?? idx} style={styles.txRow}>
             <View style={{ flex: 1 }}>
-              <Text variant="caption" style={{ fontWeight: fontWeight.medium }} numberOfLines={1}>{t.schemeName ?? "—"}</Text>
-              <Text variant="caption" tone="faint">{titleCase(t.type)} · {fmtDate(t.orderDate ?? t.createdAt)}</Text>
+              <Text variant="caption" style={{ fontWeight: fontWeight.medium }} numberOfLines={1}>{textOf(t.schemeName) || "—"}</Text>
+              <Text variant="caption" tone="faint" numberOfLines={1}>{[safeTitle(t.type), fmtDate(t.orderDate ?? t.createdAt)].filter(Boolean).join(" · ") || "—"}</Text>
             </View>
             <View style={{ alignItems: "flex-end" }}>
-              <Text variant="caption" style={{ fontWeight: fontWeight.semibold }}>{inr(t.amount)}</Text>
-              <Text variant="caption" tone="faint">{titleCase(t.status)}</Text>
+              <Text variant="caption" style={{ fontWeight: fontWeight.semibold }}>{money(t.amount)}</Text>
+              {safeTitle(t.status) ? <Text variant="caption" tone="faint">{safeTitle(t.status)}</Text> : null}
               {d.investor?.id && EMAILABLE_TYPES.includes(t.type) && EMAILABLE_STATUSES.includes(t.status) ? (
                 <Text variant="caption" tone="brand" onPress={() => emailRecord(d.investor.id, d.investor.name, t)}>Email client</Text>
               ) : null}
@@ -139,8 +143,8 @@ export function PortfolioTab({ d }: { d: any }) {
 
       {/* Cross-sell */}
       <Section title="Cross-sell / holdings" icon="shopping-bag">
-        {(d.crossSell ?? []).length === 0 ? <Empty text="No cross-sell opportunities flagged." /> : (d.crossSell ?? []).map((c: any, i: number) => (
-          <FieldRow key={i} label={titleCase(c.label ?? c.product ?? c.key ?? "Product")} value={titleCase(c.status ?? c.reason ?? "opportunity")} />
+        {crossSell.length === 0 ? <Empty text="No cross-sell opportunities flagged." /> : crossSell.map((c: any, i: number) => (
+          <FieldRow key={i} label={safeTitle(c.label ?? c.product ?? c.key) || "Product"} value={safeTitle(c.status ?? c.reason) || "Opportunity"} />
         ))}
       </Section>
     </View>

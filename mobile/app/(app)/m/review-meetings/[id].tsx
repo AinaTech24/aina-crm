@@ -44,6 +44,7 @@ import {
   type MeetingActionItem, type MeetingAttendee,
 } from "../../../../src/features/meetings/api";
 import { AttendeePicker } from "../../../../src/features/meetings/AttendeePicker";
+import { normalizeActionItems, normalizeAttendees } from "../../../../src/features/meetings/normalize";
 import { api, ApiError } from "../../../../src/api/client";
 import { useMe, hasCap } from "../../../../src/api/me";
 import { meetingStatusBadge } from "../../../../src/lib/status";
@@ -146,7 +147,8 @@ export default function MeetingDetail() {
   const myId = me?.user?.id ?? team.data?.me ?? null;
   const mayCancel = canCancelMeeting(m, myId, hasCap(me?.capabilities, "review_meeting.manage.all"));
   /** A null is not a zero: no AUM on record reads "—", not ₹0. */
-  const money = (v: unknown) => (v == null || v === "" ? "—" : inr(v));
+  const money = (v: unknown) => (v == null || v === "" || !Number.isFinite(Number(v)) ? "—" : inr(v));
+  const count = (v: unknown) => (v == null || v === "" || !Number.isFinite(Number(v)) ? "—" : String(Number(v)));
 
   async function save(overrideStatus?: string) {
     if (saving.current) return;
@@ -173,11 +175,11 @@ export default function MeetingDetail() {
       const res = await update.mutateAsync(payload);
       // Keep what the server stored: every action item now carries its task,
       // so the next save edits those tasks instead of creating new ones.
-      if (Array.isArray(res?.actionItems)) setItems(res.actionItems);
-      if (Array.isArray(res?.attendees)) setAttendees(res.attendees);
+      if (Array.isArray(res?.actionItems)) setItems(normalizeActionItems(res.actionItems));
+      if (Array.isArray(res?.attendees)) setAttendees(normalizeAttendees(res.attendees));
       if (overrideStatus === "completed" || res?.completed) {
         setStatus("completed");
-        const also = Array.isArray(res?.familyMembers) ? res.familyMembers : [];
+        const also = Array.isArray(res?.familyMembers) ? res.familyMembers.filter((n): n is string => typeof n === "string") : [];
         setOk(`Marked completed.${also.length ? ` The review also covers ${also.join(", ")}.` : ""}`);
       } else setOk("Saved.");
       setRescheduleReason("");
@@ -246,9 +248,9 @@ export default function MeetingDetail() {
         <Animated.View entering={FadeInUp.duration(240)}>
           {/* Header */}
           <Card>
-            <Text variant="title">{m.subject ?? `${who} · ${titleCase(m.meeting_type)}`}</Text>
+            <Text variant="title">{m.subject ?? [who, titleCase(m.meeting_type)].filter(Boolean).join(" · ")}</Text>
             <Text variant="caption" tone="muted" style={{ marginTop: 2 }}>{who} · {subjectKind}</Text>
-            <Text variant="caption" tone="muted" style={{ marginTop: 2 }}>{fmtWhen(m.meeting_date)} · {titleCase(m.meeting_mode)}{m.rm_name ? ` · RM: ${m.rm_name}` : ""}</Text>
+            <Text variant="caption" tone="muted" style={{ marginTop: 2 }}>{[fmtWhen(m.meeting_date), titleCase(m.meeting_mode), m.rm_name ? `RM: ${m.rm_name}` : null].filter(Boolean).join(" · ")}</Text>
             <View style={{ flexDirection: "row", gap: spacing.sm, marginTop: spacing.md, flexWrap: "wrap" }}>
               <StatusPill label={MEETING_STATUS_LABEL[status] ?? st.label} tone={st.tone} />
               {Number(m.reschedule_count ?? 0) > 0 ? <StatusPill label={`rescheduled ${m.reschedule_count}×`} tone="warning" dot={false} /> : null}
@@ -269,10 +271,10 @@ export default function MeetingDetail() {
               <View style={styles.prepGrid}>
                 <Prep label="AUM" value={money(prep.aum)} />
                 <Prep label="Monthly SIP" value={money(prep.active_sip_amount)} />
-                <Prep label="Last review" value={prep.last_review_at ? new Date(prep.last_review_at).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "2-digit" }) : "Never"} tone={!prep.last_review_at ? palette.danger : undefined} />
-                <Prep label="Open requests" value={String(prep.open_srs ?? 0)} tone={Number(prep.open_srs) > 0 ? palette.warning : undefined} />
-                <Prep label="SIP bounces 6mo" value={String(prep.bounces_6mo ?? 0)} tone={Number(prep.bounces_6mo) > 0 ? palette.danger : undefined} />
-                <Prep label="Goals" value={String(prep.goals_count ?? 0)} />
+                <Prep label="Last review" value={parseDate(prep.last_review_at)?.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "2-digit", timeZone: IST }) ?? "Never"} tone={!parseDate(prep.last_review_at) ? palette.danger : undefined} />
+                <Prep label="Open requests" value={count(prep.open_srs)} tone={Number(prep.open_srs) > 0 ? palette.warning : undefined} />
+                <Prep label="SIP bounces 6mo" value={count(prep.bounces_6mo)} tone={Number(prep.bounces_6mo) > 0 ? palette.danger : undefined} />
+                <Prep label="Goals" value={count(prep.goals_count)} />
               </View>
               {m.investor_id ? (
                 <Pressable onPress={() => router.push(`/m/investors/${m.investor_id}` as any)} style={{ marginTop: spacing.md }}>
@@ -325,7 +327,7 @@ export default function MeetingDetail() {
                 <View key={`${a.kind ?? "x"}:${a.refId ?? a.name}:${i}`} style={styles.rowItem}>
                   <StatusPill label={a.kind ? ATTENDEE_KIND_LABEL[a.kind] : ATTENDEE_ROLES.find((r) => r.value === a.role)?.label ?? a.role} tone={a.kind === "user" ? "info" : "neutral"} size="sm" dot={false} />
                   <Text variant="body" style={[{ flex: 1 }, href ? { color: palette.brand } : null]} numberOfLines={1} onPress={href ? () => router.push(href as any) : undefined}>{a.name}</Text>
-                  <Pressable accessibilityRole="button" accessibilityLabel={`Remove ${a.name}`} onPress={() => setAttendees((p) => p.filter((_, idx) => idx !== i))} hitSlop={8}><Feather name="x" size={16} color={palette.muted} /></Pressable>
+                  <Pressable accessibilityRole="button" accessibilityLabel={`Remove ${a.name}`} onPress={() => setAttendees((p) => p.filter((_, idx) => idx !== i))} hitSlop={14}><Feather name="x" size={16} color={palette.muted} /></Pressable>
                 </View>
               );
             })}
@@ -344,7 +346,7 @@ export default function MeetingDetail() {
           <Card style={{ marginTop: spacing.lg }}>
             <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: spacing.sm }}>
               <Text variant="subtitle">Action items ({items.length})</Text>
-              <Pressable accessibilityRole="button" accessibilityLabel="Add action item" onPress={() => setItems((s) => [...s, { title: "", assigneeId: m.rm_id ?? undefined }])} hitSlop={8}><Feather name="plus" size={18} color={palette.brand} /></Pressable>
+              <Pressable accessibilityRole="button" accessibilityLabel="Add action item" onPress={() => setItems((s) => [...s, { title: "", assigneeId: m.rm_id ?? undefined }])} hitSlop={13}><Feather name="plus" size={18} color={palette.brand} /></Pressable>
             </View>
             {items.length === 0 ? (
               <Text variant="caption" tone="muted">None yet.</Text>
@@ -368,7 +370,7 @@ export default function MeetingDetail() {
           <Card style={{ marginTop: spacing.lg }}>
             <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: spacing.sm }}>
               <Text variant="subtitle">Attachments ({atts.length})</Text>
-              <Pressable accessibilityRole="button" accessibilityLabel="Add attachment" onPress={() => { setAttsDirty(true); setAtts((s) => [...s, { name: "", url: "" }]); }} hitSlop={8}><Feather name="plus" size={18} color={palette.brand} /></Pressable>
+              <Pressable accessibilityRole="button" accessibilityLabel="Add attachment" onPress={() => { setAttsDirty(true); setAtts((s) => [...s, { name: "", url: "" }]); }} hitSlop={13}><Feather name="plus" size={18} color={palette.brand} /></Pressable>
             </View>
             {atts.length === 0 ? (
               <Text variant="caption" tone="muted">Paste a link to a presentation, report, or signed document.</Text>

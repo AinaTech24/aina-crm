@@ -81,11 +81,11 @@ function MeetingCard({ meeting, onPress, onLong }: { meeting: Meeting; onPress: 
         </View>
         <View style={{ flex: 1, gap: 3 }}>
           <Text variant="subtitle" numberOfLines={1}>
-            {meeting.subject ?? titleCase(meeting.meeting_type) ?? "Meeting"}
+            {meeting.subject || titleCase(meeting.meeting_type) || "Meeting"}
           </Text>
           {who ? <Text variant="caption" tone="muted" numberOfLines={1}>{who}{meeting.lead_id ? " · Lead" : ""}</Text> : null}
           <Text variant="caption" tone={overdue ? "danger" : "muted"} numberOfLines={1}>
-            {fmtMeetingWhen(meeting.meeting_date)} · {titleCase(meeting.meeting_mode)}
+            {fmtMeetingWhen(meeting.meeting_date)}{meeting.meeting_mode ? ` · ${titleCase(meeting.meeting_mode)}` : ""}
             {overdue ? " · overdue" : ""}
           </Text>
           <View style={{ flexDirection: "row", gap: spacing.sm, flexWrap: "wrap", marginTop: 2 }}>
@@ -202,8 +202,11 @@ export default function MeetingsList({ embedded = false }: { embedded?: boolean 
           <View style={{ paddingHorizontal: spacing.lg }}>{header}</View>
           <SkeletonList count={6} />
         </>
-      ) : isError ? (
-        <ErrorState message={(error as any)?.message} onRetry={() => refetch()} />
+      ) : isError && !data ? (
+        <>
+          <View style={{ paddingHorizontal: spacing.lg }}>{header}</View>
+          <ErrorState message={(error as any)?.message} onRetry={() => refetch()} />
+        </>
       ) : isKanban ? (
         <View style={{ flex: 1 }}>
           <View style={{ paddingHorizontal: spacing.lg }}>{header}</View>
@@ -213,7 +216,8 @@ export default function MeetingsList({ embedded = false }: { embedded?: boolean 
               return { key: k, label: statusLabel(k), color: toneColors(b.tone as any).fg, noDrop: !DROP_TARGETS.has(k) };
             })}
             items={meetings}
-            columnOf={(m) => m.status ?? "scheduled"}
+            // A status the board has no column for sits under Scheduled rather than vanishing.
+            columnOf={(m) => (m.status && MEETING_STATUSES.includes(m.status) ? m.status : "scheduled")}
             keyOf={(m) => m.id}
             onOpen={(m) => open(m.id)}
             onMove={moveMeeting}
@@ -221,7 +225,7 @@ export default function MeetingsList({ embedded = false }: { embedded?: boolean 
               const who = m.subject_name ?? m.investor_name ?? m.lead_name;
               return (
                 <View style={{ gap: 2 }}>
-                  <Text variant="caption" style={{ fontWeight: fontWeight.semibold }} numberOfLines={2}>{m.subject ?? titleCase(m.meeting_type) ?? "Meeting"}</Text>
+                  <Text variant="caption" style={{ fontWeight: fontWeight.semibold }} numberOfLines={2}>{m.subject || titleCase(m.meeting_type) || "Meeting"}</Text>
                   {who ? <Text variant="caption" tone="muted" numberOfLines={1}>{who}{m.lead_id ? " · Lead" : ""}</Text> : null}
                   <Text variant="caption" tone={isOverdue(m) ? "danger" : "muted"} numberOfLines={1}>{fmtMeetingWhen(m.meeting_date)}{m.meeting_mode ? ` · ${titleCase(m.meeting_mode)}` : ""}</Text>
                   {m.rm_name ? <Text variant="caption" tone="faint" numberOfLines={1}>RM: {m.rm_name}</Text> : null}

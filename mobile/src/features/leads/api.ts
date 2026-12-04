@@ -8,6 +8,7 @@ import { useInfiniteQuery, useQuery, useMutation, useQueryClient } from "@tansta
 import { api } from "../../api/client";
 import { queuedPost } from "../../lib/offlineQueue";
 import type { Tone } from "../../theme";
+import { normalizeLead, normalizeLeadFull, normalizeLeadPage } from "./normalize";
 
 export interface Lead {
   id: string;
@@ -93,7 +94,7 @@ export function useLeads(filters: LeadFilters, opts: { enabled?: boolean } = {})
   return useQuery({
     queryKey: ["leads", "board", filters],
     enabled: opts.enabled ?? true,
-    queryFn: () => api.get<LeadPage>("/api/leads", { ...leadParams(filters), limit: LEAD_BOARD_CAP }),
+    queryFn: () => api.get<unknown>("/api/leads", { ...leadParams(filters), limit: LEAD_BOARD_CAP }).then(normalizeLeadPage),
   });
 }
 
@@ -103,30 +104,30 @@ export function useLeadsPaged(filters: LeadFilters, opts: { enabled?: boolean } 
     queryKey: ["leads", "list", filters],
     enabled: opts.enabled ?? true,
     initialPageParam: 1,
-    queryFn: ({ pageParam }) => api.get<LeadPage>("/api/leads", { ...leadParams(filters), page: pageParam, limit: LEAD_PAGE_SIZE }),
+    queryFn: ({ pageParam }) => api.get<unknown>("/api/leads", { ...leadParams(filters), page: pageParam, limit: LEAD_PAGE_SIZE }).then(normalizeLeadPage),
     getNextPageParam: (last, all, lastParam) => nextLeadPage(last, all, lastParam),
   });
 }
 
 /** The page after this one, or undefined once every lead the total counts is in (or a page came back empty). */
 export function nextLeadPage(last: LeadPage, all: LeadPage[], lastParam: number): number | undefined {
-  if (!last.leads.length) return undefined;
-  const loaded = all.reduce((n, p) => n + p.leads.length, 0);
+  if (!last?.leads?.length) return undefined;
+  const loaded = all.reduce((n, p) => n + (p?.leads?.length ?? 0), 0);
   return loaded < (last.total ?? 0) ? lastParam + 1 : undefined;
 }
 
 /** The pages as one list. A lead can shift between pages while they load (the
  *  order is by score), so a repeat is dropped rather than drawn twice. */
 export function flattenLeads(data?: { pages: LeadPage[] }): { leads: Lead[]; total: number } {
-  if (!data?.pages.length) return { leads: [], total: 0 };
+  if (!data?.pages?.length) return { leads: [], total: 0 };
   const seen = new Set<string>();
   const leads: Lead[] = [];
-  for (const p of data.pages) for (const l of p.leads) if (!seen.has(l.id)) { seen.add(l.id); leads.push(l); }
-  return { leads, total: data.pages[data.pages.length - 1]?.total ?? data.pages[0].total ?? 0 };
+  for (const p of data.pages) for (const l of p?.leads ?? []) if (l?.id && !seen.has(l.id)) { seen.add(l.id); leads.push(l); }
+  return { leads, total: data.pages[data.pages.length - 1]?.total ?? data.pages[0]?.total ?? 0 };
 }
 
 export function useLead(id?: string) {
-  return useQuery({ queryKey: ["lead", id], enabled: !!id, queryFn: () => api.get<Lead>(`/api/leads/${id}`) });
+  return useQuery({ queryKey: ["lead", id], enabled: !!id, queryFn: () => api.get<unknown>(`/api/leads/${id}`).then(normalizeLead) });
 }
 
 /** The bundled detail payload (lead + owner + tasks + comms + risk + proposal + stats). */
@@ -134,7 +135,7 @@ export function useLeadFull(id?: string) {
   return useQuery({
     queryKey: ["lead-full", id],
     enabled: !!id,
-    queryFn: () => api.get<any>(`/api/leads/${id}/full`),
+    queryFn: () => api.get<unknown>(`/api/leads/${id}/full`).then(normalizeLeadFull),
     staleTime: 20_000,
   });
 }
@@ -257,7 +258,7 @@ export function groupByStage(leads: Lead[]): { key: string; label: string; tone:
  *  also matches the owner's name, so this must too — or searching an RM's name
  *  fetched their leads and then hid every one of them. */
 export function filterLeads(leads: Lead[], q: string): Lead[] {
-  const s = q.trim().toLowerCase();
+  const s = String(q ?? "").trim().toLowerCase();
   if (!s) return leads;
   return leads.filter((l) => `${l.name ?? ""} ${l.phone ?? ""} ${l.email ?? ""} ${l.city ?? ""} ${l.ownerName ?? ""}`.toLowerCase().includes(s));
 }

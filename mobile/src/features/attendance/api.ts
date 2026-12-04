@@ -19,7 +19,30 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import type { Tone } from "../../theme";
-import { fmtTime, parseDate } from "../../lib/format";
+import { arr, fmtTime, parseDate, toNumberOrNull } from "../../lib/format";
+
+const strOrNull = (v: unknown): string | null => (typeof v === "string" && v ? v : null);
+
+/** A row every helper here can read: minutes a number (Postgres may send
+ *  "125"), times strings or null, ids strings. Rows without an id are dropped. */
+export function normalizeAttendanceRow(r: any): AttendanceRow | null {
+  if (!r || typeof r !== "object" || r.id == null) return null;
+  return {
+    ...r,
+    id: String(r.id),
+    employee_user_id: r.employee_user_id != null ? String(r.employee_user_id) : "",
+    employee_name: strOrNull(r.employee_name),
+    attendance_date: typeof r.attendance_date === "string" ? r.attendance_date : "",
+    status: strOrNull(r.status) as AttendanceStatus | null,
+    clock_in_at: strOrNull(r.clock_in_at),
+    clock_out_at: strOrNull(r.clock_out_at),
+    total_minutes: toNumberOrNull(r.total_minutes),
+    note: strOrNull(r.note),
+    source: strOrNull(r.source),
+    last_punch_kind: r.last_punch_kind === "in" || r.last_punch_kind === "out" ? r.last_punch_kind : null,
+    last_punch_at: strOrNull(r.last_punch_at),
+  };
+}
 
 export type AttendanceStatus = "present" | "absent" | "half_day" | "week_off" | "holiday" | "on_leave";
 
@@ -48,7 +71,7 @@ export function useAttendance(params: { employee?: string; date?: string; from?:
     enabled,
     queryFn: () => api.get<{ attendance: AttendanceRow[] }>("/api/attendance", {
       limit: String(params.limit ?? 120), employee: params.employee, date: params.date, from: params.from,
-    }).then((r) => r.attendance),
+    }).then((r) => arr(r?.attendance).map(normalizeAttendanceRow).filter((x): x is AttendanceRow => !!x)),
     staleTime: 30_000,
   });
 }
@@ -56,7 +79,10 @@ export function useAttendance(params: { employee?: string; date?: string; from?:
 export function useAttendanceSettings() {
   return useQuery({
     queryKey: ["attendance-settings"],
-    queryFn: () => api.get<{ settings: { workStart?: string; workEnd?: string } }>("/api/attendance/settings").then((r) => r.settings),
+    queryFn: () => api.get<{ settings: { workStart?: string; workEnd?: string } }>("/api/attendance/settings").then((r) => {
+      const st: Record<string, unknown> = r?.settings && typeof r.settings === "object" ? r.settings : {};
+      return { workStart: strOrNull(st.workStart) ?? undefined, workEnd: strOrNull(st.workEnd) ?? undefined };
+    }),
     staleTime: 10 * 60_000,
   });
 }
@@ -78,7 +104,7 @@ export function notClockedInYet(row: AttendanceRow, workEnd: string | undefined,
 }
 
 export function statusLabel(row: AttendanceRow, workEnd?: string): { label: string; tone: Tone } | null {
-  if (!row.status) return null;
+  if (!row.status || typeof row.status !== "string") return null;
   if (notClockedInYet(row, workEnd)) return { label: "Not clocked in", tone: "neutral" };
   return { label: row.status.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()), tone: STATUS_TONE[row.status] ?? "neutral" };
 }
@@ -120,7 +146,7 @@ export function myRows(rows: AttendanceRow[] | undefined, userId: string | undef
 export function durationLabel(row: AttendanceRow | undefined, now = Date.now()): string {
   if (!row) return "—";
   // Closed sessions, plus the one running now (from the last clock-in).
-  let mins = row.total_minutes ?? 0;
+  let mins = toNumberOrNull(row.total_minutes) ?? 0;
   if (isClockedIn(row)) {
     const since = row.last_punch_kind === "in" && row.last_punch_at ? row.last_punch_at : row.clock_in_at;
     const started = since ? (parseDate(since)?.getTime() ?? NaN) : NaN;
@@ -143,4 +169,4 @@ export const STATUS_TONE: Record<string, Tone> = {
 };
 
 /** Sum of minutes across rows — for the "this month" total. */
-export const totalMinutes = (rows: AttendanceRow[]) => rows.reduce((n, r) => n + (r.total_minutes ?? 0), 0);
+export const totalMinutes = (rows: AttendanceRow[]) => rows.reduce((n, r) => n + (toNumberOrNull(r.total_minutes) ?? 0), 0);

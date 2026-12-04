@@ -23,6 +23,10 @@ import { AppBadgeSync } from "../../src/features/notifications/AppBadgeSync";
 import { useOfflineQueue, watchConnectivityAndFlush } from "../../src/lib/offlineQueue";
 import { usePrefs } from "../../src/state/prefs";
 import { palette } from "../../src/theme/tokens";
+import { ScreenErrorBoundary, SafeSection } from "../../src/components/ErrorBoundaries";
+
+/** A crash in the shell itself (outside any one screen) — caught here, not at the root. */
+export const ErrorBoundary = ScreenErrorBoundary;
 
 // Deep links into /m/* land with the tab group as the back anchor, so
 // the first back press goes Home instead of exiting the app.
@@ -94,6 +98,9 @@ export default function AppLayout() {
   return (
     <>
       <Stack
+        // Every screen below (tabs, /m/*, search, sync…) gets its OWN boundary:
+        // one bad record replaces that screen only; back / tabs keep working.
+        unstable_screenErrorBoundary={ScreenErrorBoundary}
         screenOptions={{
           headerShown: false,
           contentStyle: { backgroundColor: palette.surfaceAlt },
@@ -102,10 +109,10 @@ export default function AppLayout() {
         <Stack.Screen name="(tabs)" />
       </Stack>
       {/* App-icon badge = unread notifications (cleared when all are read). */}
-      <AppBadgeSync />
+      <SafeSection fallback={null}><AppBadgeSync /></SafeSection>
       {/* Semi-automatic call logging — prompts to log a call on return to the app. */}
-      <CallLogPrompt />
-      <OfflineBanner />
+      <SafeSection fallback={null}><CallLogPrompt /></SafeSection>
+      <SafeSection fallback={null}><OfflineBanner /></SafeSection>
       {/* A lapsed firm sees only Billing and Sync — the web dashboard's rule. */}
       <LicenseGate />
       {/* Biometric gate (opt-in, App preferences) — last so it paints over everything. */}

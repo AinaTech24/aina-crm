@@ -30,6 +30,7 @@ import { useConnectivity } from "../../../../src/state/connectivity";
 import { Section, FieldRow, Empty } from "../../../../src/features/investors/detail/primitives";
 import { useLeadFull, useLogActivity, useConvertLead, useDeleteLead, LEAD_STAGES, stageMeta, stageDisplay, canonicalStage, leadSourceLabel } from "../../../../src/features/leads/api";
 import { LEAD_PHASE, journeyStage } from "../../../../src/features/leads/journey";
+import { leadAmountValue } from "../../../../src/features/leads/normalize";
 import { JourneyPanel } from "../../../../src/features/leads/JourneyPanel";
 import { RecordNotes } from "../../../../src/features/notes/RecordNotes";
 import { DocumentsSection } from "../../../../src/features/investors/detail/DocumentsSection";
@@ -59,12 +60,16 @@ export default function LeadDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const { brand } = useBrand();
-  const { data: d, isLoading, isError, refetch, isRefetching, dataUpdatedAt } = useLeadFull(id);
+  const { data: d, isLoading, isError, error, refetch, isRefetching, dataUpdatedAt } = useLeadFull(id);
   // No signal: show the copy saved on this phone (persisted cache, 24 h) instead of an error.
   const offline = useConnectivity((s) => !s.online);
   const logAct = useLogActivity(id!);
   const convert = useConvertLead(id!);
   const del = useDeleteLead();
+  // Every hook sits above the early returns below: a hook called only once the
+  // lead has loaded ("Rendered more hooks than during the previous render")
+  // took the whole screen down on first open.
+  const canTask = hasAnyCap(useMe().data?.capabilities, ["task.edit.all", "task.edit.assigned"]);
   const [tab, setTab] = useState<Tab>("overview");
   const [actions, setActions] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
@@ -74,12 +79,16 @@ export default function LeadDetail() {
   const [convertOpen, setConvertOpen] = useState(false);
 
   useEffect(() => {
-    const ld = (d as any)?.lead;
-    if (ld?.id) useRecentlyViewed.getState().add({ type: "lead", id: ld.id, name: ld.name });
-  }, [(d as any)?.lead?.id]);
+    const ld = d?.lead;
+    if (ld?.id) useRecentlyViewed.getState().add({ type: "lead", id: ld.id, name: ld.name ?? "Lead" });
+  }, [d?.lead?.id]);
 
   if (isLoading) return <View style={styles.screen}><ScreenHeader title="Lead" /><LoadingState label="Loading lead…" /></View>;
-  if (!d?.lead) return <View style={styles.screen}><ScreenHeader title="Lead" /><ErrorState onRetry={refetch} /></View>;
+  if (!d?.lead) {
+    const status = (error as any)?.status;
+    const message = status === 404 ? "This lead was deleted, or it isn't in your book." : status === 403 ? "You don't have access to this lead." : undefined;
+    return <View style={styles.screen}><ScreenHeader title="Lead" /><ErrorState message={message} onRetry={status === 404 || status === 403 ? undefined : refetch} /></View>;
+  }
   const savedCopy = isError || offline;
 
   const l = d.lead;
@@ -87,19 +96,20 @@ export default function LeadDetail() {
   const meta = stageMeta(l.stage);
   const phone = l.phone as string | null;
   const email = l.email as string | null;
-  const amount = l.intendedAmount ?? l.expectedBusinessAmount;
-  // No amount captured is "—", never "₹0".
-  const hasAmount = amount != null && String(amount).trim() !== "";
-  const stats = d.stats ?? {};
+  // No amount captured is "—", never "₹0" (and "5-10 lakh" typed years ago is not ₹5).
+  const amount = leadAmountValue(l);
+  // A copy saved on the phone by an older build may predate the normaliser.
+  const stats = d.stats ?? { daysAsLead: null, messages: null, openTasks: null };
+  const name = l.name ?? "Lead";
 
   const doDelete = () => {
     setActions(false);
-    confirmDelete({ title: `Delete ${l.name}?`, message: "The lead is archived and hidden from the pipeline.", confirmLabel: "Delete" }, () => del.mutate(id!, { onSuccess: () => router.back() }));
+    confirmDelete({ title: `Delete ${l.name ?? "this lead"}?`, message: "The lead is archived and hidden from the pipeline.", confirmLabel: "Delete" }, () => del.mutate(id!, { onSuccess: () => router.back() }));
   };
 
   return (
     <View style={styles.screen}>
-      <ScreenHeader title={l.name ?? "Lead"} right={<Pressable accessibilityRole="button" accessibilityLabel="More actions" onPress={() => setActions(true)} hitSlop={10}><Feather name="more-vertical" size={20} color={palette.ink} /></Pressable>} />
+      <ScreenHeader title={name} right={<Pressable accessibilityRole="button" accessibilityLabel="More actions" onPress={() => setActions(true)} hitSlop={12} style={styles.headerBtn}><Feather name="more-vertical" size={20} color={palette.ink} /></Pressable>} />
       {savedCopy ? <SavedCopyBanner savedAt={dataUpdatedAt} style={{ marginHorizontal: spacing.lg, marginTop: spacing.sm }} /> : null}
       <ScrollView
         contentContainerStyle={{ padding: spacing.lg, paddingBottom: spacing["3xl"] }}
@@ -115,7 +125,7 @@ export default function LeadDetail() {
             </View>
             <View style={{ flex: 1 }}>
               <View style={styles.badgeRow}>
-                {l.scoreBand ? <Badge label={String(l.scoreBand).toUpperCase()} tone={BAND_TONE[l.scoreBand] ?? palette.muted} /> : null}
+                {l.scoreBand ? <Badge label={l.scoreBand.toUpperCase()} tone={BAND_TONE[l.scoreBand] ?? palette.muted} /> : null}
                 {converted ? <Badge label="Converted" tone={palette.success} /> : meta ? <Badge label={stageDisplay(l.stage)} tone={toneColor(meta.tone)} /> : l.stage ? <Badge label={titleCase(l.stage)} tone={palette.muted} /> : null}
               </View>
               <Text variant="caption" tone="muted" style={{ marginTop: 2 }}>
@@ -124,22 +134,22 @@ export default function LeadDetail() {
             </View>
             <View style={{ alignItems: "flex-end" }}>
               <Text variant="caption" tone="faint">Intended</Text>
-              <Text variant="subtitle">{hasAmount ? inr(amount) : "—"}</Text>
+              <Text variant="subtitle" style={amount == null ? { color: palette.muted } : undefined}>{amount == null ? "—" : inr(amount)}</Text>
             </View>
           </View>
 
           {/* Stat strip */}
           <View style={styles.stats}>
-            <Stat label="Score" value={String(l.leadScore ?? 0)} />
-            <Stat label="Days" value={String(stats.daysAsLead ?? 0)} />
-            <Stat label="Messages" value={String(stats.messages ?? 0)} />
-            <Stat label="Open tasks" value={String(stats.openTasks ?? 0)} />
+            <Stat label="Score" value={l.leadScore == null ? "—" : String(l.leadScore)} />
+            <Stat label="Days" value={stats.daysAsLead == null ? "—" : String(stats.daysAsLead)} />
+            <Stat label="Messages" value={stats.messages == null ? "—" : String(stats.messages)} />
+            <Stat label="Open tasks" value={stats.openTasks == null ? "—" : String(stats.openTasks)} />
           </View>
 
           {/* Contact + convert */}
           <View style={styles.contactRow}>
-            <ContactBtn icon="phone" label="Call" disabled={!phone} onPress={() => phone && startCall({ subjectType: "lead", subjectId: id!, name: l.name ?? "Lead", phone })} />
-            <ContactBtn icon="message-circle" label="WhatsApp" disabled={!phone} onPress={() => phone && openWhatsApp({ phone, subjectType: "lead", subjectId: id!, name: l.name })} />
+            <ContactBtn icon="phone" label="Call" disabled={!phone} onPress={() => phone && startCall({ subjectType: "lead", subjectId: id!, name, phone })} />
+            <ContactBtn icon="message-circle" label="WhatsApp" disabled={!phone} onPress={() => phone && openWhatsApp({ phone, subjectType: "lead", subjectId: id!, name })} />
             <ContactBtn icon="mail" label="Email" disabled={!email} onPress={() => email && Linking.openURL(`mailto:${email}`)} />
           </View>
           {!converted && (
@@ -161,9 +171,9 @@ export default function LeadDetail() {
       </ScrollView>
 
       {/* Actions */}
-      <BottomSheet visible={actions} onClose={() => setActions(false)} title={l.name}>
+      <BottomSheet visible={actions} onClose={() => setActions(false)} title={name}>
         <Button label="Log activity" variant="secondary" full icon={<Feather name="edit-3" size={15} color={palette.ink} />} onPress={() => { setActions(false); setActivityOpen("note"); }} style={{ marginBottom: spacing.sm }} />
-        {hasAnyCap(useMe().data?.capabilities, ["task.edit.all", "task.edit.assigned"]) ? <Button label="New task" variant="secondary" full icon={<Feather name="check-square" size={15} color={palette.ink} />} onPress={() => { setActions(false); router.push(`/m/tasks/new?relatedLeadId=${id}&name=${encodeURIComponent(l.name ?? "")}` as any); }} style={{ marginBottom: spacing.sm }} /> : null}
+        {canTask ? <Button label="New task" variant="secondary" full icon={<Feather name="check-square" size={15} color={palette.ink} />} onPress={() => { setActions(false); router.push(`/m/tasks/new?relatedLeadId=${id}&name=${encodeURIComponent(l.name ?? "")}` as any); }} style={{ marginBottom: spacing.sm }} /> : null}
         <Button label="Quick comms" variant="secondary" full icon={<Feather name="send" size={15} color={palette.ink} />} onPress={() => { setActions(false); setCommsOpen(true); }} style={{ marginBottom: spacing.sm }} />
         <Button label="Send a form" variant="secondary" full icon={<Feather name="file-text" size={15} color={palette.ink} />} onPress={() => { setActions(false); setFormOpen(true); }} style={{ marginBottom: spacing.sm }} />
         <Button label="Assign to team" variant="secondary" full icon={<Feather name="users" size={15} color={palette.ink} />} onPress={() => { setActions(false); setOpsOpen(true); }} style={{ marginBottom: spacing.sm }} />
@@ -172,8 +182,8 @@ export default function LeadDetail() {
       </BottomSheet>
 
       <QuickCommsSheet id={id!} visible={commsOpen} onClose={() => setCommsOpen(false)} subject="lead" />
-      <SendFormSheet visible={formOpen} onClose={() => setFormOpen(false)} subjectType="lead" subjectId={id!} name={l.name} />
-      <AssignOpsSheet visible={opsOpen} onClose={() => setOpsOpen(false)} subjectType="lead" subjectId={id!} subjectName={l.name} />
+      <SendFormSheet visible={formOpen} onClose={() => setFormOpen(false)} subjectType="lead" subjectId={id!} name={name} />
+      <AssignOpsSheet visible={opsOpen} onClose={() => setOpsOpen(false)} subjectType="lead" subjectId={id!} subjectName={name} />
 
       {/* Log activity */}
       <LogActivitySheet visible={!!activityOpen} initialType={activityOpen || "note"} onClose={() => setActivityOpen(false)} pending={logAct.isPending} onSubmit={async (v) => { await logAct.mutateAsync(v); setActivityOpen(false); }} />
@@ -215,7 +225,7 @@ function Overview({ d, id, converted, onLog }: { d: any; id: string; converted: 
       </Section>
 
       {d.lead.convertedInvestorId ? (
-        <Section title="Converted" icon="check-circle"><Empty text={`Converted to a client on ${fmtDate(d.lead.convertedAt)}.`} /></Section>
+        <Section title="Converted" icon="check-circle"><Empty text={d.lead.convertedAt ? `Converted to a client on ${fmtDate(d.lead.convertedAt)}.` : "Converted to a client."} /></Section>
       ) : (
         <JourneyPanel leadId={id} leadStage={d.lead.stage} onLog={onLog} />
       )}
@@ -237,9 +247,9 @@ function Details({ l, owner }: { l: any; owner: any }) {
         <FieldRow label="Pincode" value={l.pincode} />
         <FieldRow label="Lead type" value={titleCase(l.leadType)} />
         <FieldRow label="AUM potential" value={titleCase(l.aumPotential)} />
-        <FieldRow label="Occupation" value={l.profile?.occupation} />
-        <FieldRow label="Expected business" value={l.expectedBusinessAmount != null ? inr(l.expectedBusinessAmount) : (l.intendedAmount ? inr(l.intendedAmount) : null)} />
-        <FieldRow label="Score" value={`${l.leadScore ?? 0}${l.scoreBand ? ` · ${titleCase(l.scoreBand)}` : ""}`} />
+        <FieldRow label="Occupation" value={typeof l.profile?.occupation === "string" ? l.profile.occupation : null} />
+        <FieldRow label="Expected business" value={leadAmountValue(l) != null ? inr(leadAmountValue(l)) : l.intendedAmount} />
+        <FieldRow label="Score" value={l.leadScore == null ? null : `${l.leadScore}${l.scoreBand ? ` · ${titleCase(l.scoreBand)}` : ""}`} />
         <FieldRow label="Owner (RM)" value={owner?.name} />
         <FieldRow label="Referred by" value={l.referredByName} />
         <FieldRow label="Last contact" value={fmtDate(l.lastContactAt)} />
@@ -247,7 +257,7 @@ function Details({ l, owner }: { l: any; owner: any }) {
       </Section>
       {Array.isArray(l.interestProducts) && l.interestProducts.length > 0 && (
         <Section title="Interested in" icon="tag">
-          <View style={styles.tags}>{l.interestProducts.map((p: string) => <View key={p} style={styles.tag}><Text variant="caption" style={{ color: palette.brand }}>{p}</Text></View>)}</View>
+          <View style={styles.tags}>{l.interestProducts.map((p: string, i: number) => <View key={`${p}-${i}`} style={styles.tag}><Text variant="caption" style={{ color: palette.brand }}>{p}</Text></View>)}</View>
         </Section>
       )}
       {l.notes ? <Section title="Notes" icon="edit-3"><Text variant="caption" tone="muted">{l.notes}</Text></Section> : null}
@@ -269,8 +279,8 @@ function Activity({ d }: { d: any }) {
         {tasks.length === 0 ? <Empty text="No tasks." /> : tasks.slice(0, 15).map((t) => (
           <View key={t.id} style={styles.row}>
             <Feather name={t.status === "completed" ? "check-circle" : "circle"} size={13} color={t.status === "completed" ? palette.success : palette.faint} />
-            <Text variant="caption" style={{ flex: 1 }} numberOfLines={1}>{t.title}</Text>
-            <Text variant="caption" tone="faint">{t.dueAt ? fmtDate(t.dueAt) : titleCase(t.priority)}</Text>
+            <Text variant="caption" style={{ flex: 1 }} numberOfLines={1}>{typeof t.title === "string" && t.title ? t.title : "Task"}</Text>
+            <Text variant="caption" tone="faint">{t.dueAt ? fmtDate(t.dueAt) : typeof t.priority === "string" ? titleCase(t.priority) : ""}</Text>
           </View>
         ))}
       </Section>
@@ -278,13 +288,20 @@ function Activity({ d }: { d: any }) {
         {comms.length === 0 ? <Empty text="No messages." /> : comms.slice(0, 15).map((c) => (
           <View key={c.id} style={styles.row}>
             <Feather name={c.channel === "whatsapp" ? "message-circle" : c.channel === "email" ? "mail" : "message-square"} size={13} color={c.direction === "inbound" ? palette.info : palette.brand} />
-            <Text variant="caption" style={{ flex: 1 }} numberOfLines={1}>{String(c.payload?.rendered?.text ?? c.templateKey ?? titleCase(c.channel)).slice(0, 70)}</Text>
+            <Text variant="caption" style={{ flex: 1 }} numberOfLines={1}>{commText(c)}</Text>
             <Text variant="caption" tone="faint">{timeAgo(c.createdAt)}</Text>
           </View>
         ))}
       </Section>
     </View>
   );
+}
+
+/** A message's first line: its rendered text, else its template, else its channel. */
+function commText(c: any): string {
+  const text = c?.payload?.rendered?.text;
+  const s = typeof text === "string" && text.trim() ? text : typeof c?.templateKey === "string" && c.templateKey ? c.templateKey : typeof c?.channel === "string" ? titleCase(c.channel) : "Message";
+  return s.replace(/\s+/g, " ").slice(0, 70);
 }
 
 // ── Action sheets ─────────────────────────────────────────────────────────────
@@ -357,7 +374,8 @@ const styles = StyleSheet.create({
   stats: { flexDirection: "row", gap: spacing.sm, marginTop: spacing.md, paddingTop: spacing.md, borderTopWidth: 1, borderTopColor: palette.line },
   stat: { flex: 1 },
   contactRow: { flexDirection: "row", gap: spacing.sm, marginTop: spacing.md },
-  contactBtn: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing.xs, backgroundColor: palette.brandLight, borderRadius: radius.md, paddingVertical: spacing.sm },
+  contactBtn: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing.xs, backgroundColor: palette.brandLight, borderRadius: radius.md, paddingVertical: spacing.sm, minHeight: 44 },
+  headerBtn: { minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" },
   tabBar: { backgroundColor: palette.surfaceAlt, paddingVertical: spacing.sm },
   step: { width: 74, alignItems: "center", gap: 4 },
   node: { width: 26, height: 26, borderRadius: 13, borderWidth: 2, alignItems: "center", justifyContent: "center" },

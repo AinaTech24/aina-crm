@@ -16,6 +16,8 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import type { Tone } from "../../theme";
+import { parseDate } from "../../lib/format";
+import { normalizeServiceRequest, normalizeServiceRequests } from "./normalize";
 
 export type SrStatus = "open" | "in_progress" | "waiting_customer" | "resolved" | "closed" | "escalated";
 
@@ -68,7 +70,8 @@ export interface SrPatch {
 export function useServiceRequests() {
   return useQuery({
     queryKey: ["service-requests"],
-    queryFn: () => api.get<{ serviceRequests: ServiceRequest[] }>("/api/service-requests").then((r) => r.serviceRequests),
+    queryFn: () => api.get<{ serviceRequests: ServiceRequest[] }>("/api/service-requests").then((r) => r?.serviceRequests ?? []),
+    select: normalizeServiceRequests,
     staleTime: 30_000,
   });
 }
@@ -77,6 +80,7 @@ export function useServiceRequest(id: string) {
   return useQuery({
     queryKey: ["service-request", id],
     queryFn: () => api.get<ServiceRequest>(`/api/service-requests/${id}`),
+    select: normalizeServiceRequest,
     enabled: !!id,
   });
 }
@@ -111,7 +115,7 @@ export const isSrOpen = (r: ServiceRequest) => OPEN_SET.has(String(r.status ?? "
 /** SLA is breached when the resolution deadline has passed and it isn't done. */
 export function isSlaBreached(r: ServiceRequest): boolean {
   if (!r.slaResolutionAt || !isSrOpen(r)) return false;
-  const due = new Date(r.slaResolutionAt).getTime();
+  const due = parseDate(r.slaResolutionAt)?.getTime() ?? NaN;
   return isFinite(due) && due < Date.now();
 }
 
@@ -127,7 +131,7 @@ export const SR_TYPE_LABEL: Record<string, string> = {
   complaint: "Complaint", redemption_help: "Redemption Request", switch_help: "Switch Request",
   transaction_query: "Other",
 };
-export const srTypeLabel = (t?: string | null) => (t ? SR_TYPE_LABEL[t] ?? t.replace(/_/g, " ") : "");
+export const srTypeLabel = (t?: string | null) => (typeof t === "string" && t ? SR_TYPE_LABEL[t] ?? t.replace(/_/g, " ") : "");
 
 /** Mirrors SEBI_COMPLAINT_CATEGORIES / COMPLAINT_SOURCES (web ServiceRequestDetailEditor). */
 export const SEBI_CATEGORIES = [
@@ -159,11 +163,11 @@ export function fmtSpan(ms: number): string {
  */
 export function slaCountdown(kind: "response" | "resolution", due?: string | null, done?: string | null, now = Date.now()): { label: string; tone: Tone } | null {
   if (!due) return null;
-  const d = new Date(due).getTime();
+  const d = parseDate(due)?.getTime() ?? NaN;
   if (!isFinite(d)) return null;
   const noun = kind === "response" ? "Response" : "Resolution";
   if (done) {
-    const t = new Date(done).getTime();
+    const t = parseDate(done)?.getTime() ?? NaN;
     if (!isFinite(t)) return null;
     return t <= d ? { label: `${noun} on time`, tone: "success" } : { label: `${noun} late by ${fmtSpan(t - d)}`, tone: "danger" };
   }
@@ -176,10 +180,10 @@ export function slaCountdown(kind: "response" | "resolution", due?: string | nul
 /** One SLA clock (web SlaCard): met / missed once done, else due / overdue / due within a day. */
 export function slaClock(due?: string | null, done?: string | null): { label: string; tone: Tone } | null {
   if (!due) return null;
-  const d = new Date(due).getTime();
+  const d = parseDate(due)?.getTime() ?? NaN;
   if (!isFinite(d)) return null;
   if (done) {
-    const t = new Date(done).getTime();
+    const t = parseDate(done)?.getTime() ?? NaN;
     return isFinite(t) && t <= d ? { label: "Met", tone: "success" } : { label: "Missed", tone: "danger" };
   }
   const ms = d - Date.now();

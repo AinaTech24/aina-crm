@@ -39,4 +39,11 @@ describe("client SIP status filter", () => {
     expect(sipStatusLabel("unknown")).toBe("Unknown");
     expect(sipStatusLabel("on_hold")).toBe("On hold");
   });
+
+  it("a status in an odd shape never throws", () => {
+    const odd = [{ status: 3 as any }, { status: "" }, { status: "active" }];
+    expect(sipStatusLabel(3 as any)).toBe("3");
+    expect(sipStatusCounts(odd)).toEqual([{ status: "active", count: 1 }, { status: "3", count: 1 }, { status: "unknown", count: 1 }]);
+    expect(filterSips(odd, "unknown")).toHaveLength(1);
+  });
 });

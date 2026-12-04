@@ -107,10 +107,11 @@ export function NewOpportunitySheet({ investorId, visible, onClose, assignees, m
         source: "manual",
         ...(when === "now" ? { followUpOn } : { later: { revisitOn, reason: reason.trim() } }),
       });
-      toast.success(r.created ? "Opportunity started" : `Already started a moment ago — opened that ${r.opportunity.productLabel} opportunity`);
+      const made = r?.opportunity;
+      toast.success(r?.created !== false ? "Opportunity started" : `Already started a moment ago — opened that ${made?.productLabel ?? ""} opportunity`.replace("that  ", "that "));
       reset();
       onClose();
-      onCreated?.(r.opportunity.id);
+      if (made?.id) onCreated?.(made.id);
     } catch { /* global toast */ }
   };
 

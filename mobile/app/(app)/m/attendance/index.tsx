@@ -31,6 +31,8 @@ import { toast } from "../../../../src/lib/toast";
 import { fmtDate, titleCase } from "../../../../src/lib/format";
 import { spacing, palette, radius, fontWeight } from "../../../../src/theme/tokens";
 import { toneColors } from "../../../../src/theme";
+import { ErrorState } from "../../../../src/components/states";
+import { errorMessage } from "../../../../src/lib/errors";
 
 const MANAGER_ROLES = ["owner", "branch_head"];
 
@@ -44,10 +46,10 @@ const locationOrNull = () => Promise.race([
 
 export default function Attendance() {
   const me = useMe();
-  const isManagerRole = (me.data?.user.roles ?? []).some((r) => MANAGER_ROLES.includes(r));
+  const isManagerRole = (me.data?.user?.roles ?? []).some((r) => MANAGER_ROLES.includes(r));
   const today = isoDay(new Date());
   const from = isoDay(new Date(Date.now() - 62 * 864e5));
-  const { data: mineData, isLoading, isRefetching, refetch } = useAttendance({ employee: "me", from });
+  const { data: mineData, isLoading, isRefetching, refetch, isError, error } = useAttendance({ employee: "me", from });
   const team = useAttendance({ date: today, limit: 500 }, isManagerRole);
   const settings = useAttendanceSettings();
   const workEnd = settings.data?.workEnd;
@@ -63,7 +65,7 @@ export default function Attendance() {
     return () => clearInterval(t);
   }, []);
 
-  const userId = me.data?.user.id;
+  const userId = me.data?.user?.id;
   const isManager = isManagerRole;
   const todayRow = findDay(mineData, userId, today);
   const mine = mineData ?? [];
@@ -109,6 +111,8 @@ export default function Attendance() {
       <Screen scroll padded onRefresh={() => { refetch(); team.refetch(); }} refreshing={isRefetching} contentStyle={{ paddingTop: spacing.lg, paddingBottom: spacing["3xl"] }}>
         {isLoading || me.isLoading ? (
           <Card><Skeleton width="50%" height={18} /><Skeleton width="100%" height={56} style={{ marginTop: 12 }} /></Card>
+        ) : isError && !mineData ? (
+          <ErrorState message={errorMessage(error, "Couldn't load your attendance.")} onRetry={() => refetch()} />
         ) : (
           <>
             {/* Today — the clock */}
@@ -198,6 +202,9 @@ export default function Attendance() {
                     ))
                   )}
                 </Card>
+                {team.isError ? (
+                  <Card flat style={{ marginTop: spacing.md }}><Text variant="body" tone="muted">Couldn't load the team's day.</Text></Card>
+                ) : null}
                 {teamNotIn.length ? (
                   <>
                     <SectionLabel icon="user-x" text={`NOT CLOCKED IN (${teamNotIn.length})`} />
@@ -212,7 +219,7 @@ export default function Attendance() {
                 <SectionLabel icon="clock" text="RECENT DAYS" />
                 <Card flat style={{ padding: 0, overflow: "hidden" }}>
                   {mine.length === 0 ? (
-                    <View style={{ padding: spacing.lg }}><Text variant="body" tone="muted">No attendance recorded yet — clock in above.</Text></View>
+                    <View style={{ padding: spacing.lg }}><Text variant="body" tone="muted">No attendance recorded yet.</Text></View>
                   ) : (
                     mine.slice(0, 20).map((r, i, arr) => <DayRow key={r.id} r={r} last={i === arr.length - 1} workEnd={workEnd} />)
                   )}
@@ -243,7 +250,7 @@ function DayRow({ r, last, workEnd }: { r: AttendanceRow; last: boolean; workEnd
 }
 
 function Metric({ label, value }: { label: string; value: string }) {
-  return <View style={{ flex: 1, alignItems: "center" }}><Text style={{ fontSize: 18, fontWeight: fontWeight.bold }}>{value}</Text><Text variant="caption" tone="muted">{label}</Text></View>;
+  return <View style={{ flex: 1, alignItems: "center" }}><Text style={{ fontSize: 18, fontWeight: fontWeight.bold }} numberOfLines={1}>{value}</Text><Text variant="caption" tone="muted" numberOfLines={1}>{label}</Text></View>;
 }
 function SectionLabel({ icon, text }: { icon: any; text: string }) {
   return <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.xs, marginTop: spacing.xl, marginBottom: spacing.sm }}><Feather name={icon} size={13} color={palette.muted} /><Text variant="caption" tone="faint" style={{ letterSpacing: 0.6 }}>{text}</Text></View>;
@@ -251,7 +258,7 @@ function SectionLabel({ icon, text }: { icon: any; text: string }) {
 
 const styles = StyleSheet.create({
   timer: { fontSize: 34, fontWeight: fontWeight.bold, letterSpacing: -0.6, marginTop: 6 },
-  punchBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing.sm, borderRadius: radius.md, paddingVertical: spacing.lg, marginTop: spacing.lg },
+  punchBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing.sm, borderRadius: radius.md, minHeight: 56, paddingVertical: spacing.lg, marginTop: spacing.lg },
   punchTxt: { color: palette.white, fontWeight: fontWeight.bold, fontSize: 16 },
   doneBox: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing.sm, borderRadius: radius.md, paddingVertical: spacing.lg, marginTop: spacing.lg },
   geoRow: { flexDirection: "row", alignItems: "center", gap: 5, marginTop: spacing.md },

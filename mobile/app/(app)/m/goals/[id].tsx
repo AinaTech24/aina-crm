@@ -21,7 +21,9 @@ import { TextField } from "../../../../src/components/ui/TextField";
 import { SelectField } from "../../../../src/components/ui/SelectField";
 import { BottomSheet } from "../../../../src/components/ui/BottomSheet";
 import { DateField } from "../../../../src/components/form/DateField";
-import { LoadingState, ErrorState } from "../../../../src/components/states";
+import { LoadingState } from "../../../../src/components/states";
+import { LoadError } from "../../../../src/features/investors/LoadError";
+import { asArray } from "../../../../src/features/investors/safe";
 import { confirmDelete } from "../../../../src/lib/confirm";
 import {
   useGoalFull, usePatchGoal, useDeleteGoal, useRecomputeGoal,
@@ -49,7 +51,7 @@ export default function GoalDetail() {
   const [pdfBusy, setPdfBusy] = useState(false);
 
   if (isLoading) return <View style={styles.screen}><ScreenHeader title="Goal" onBack={() => router.back()} /><LoadingState /></View>;
-  if (isError || !data) return <View style={styles.screen}><ScreenHeader title="Goal" onBack={() => router.back()} /><ErrorState message={(error as any)?.message} onRetry={() => refetch()} /></View>;
+  if (isError || !data) return <View style={styles.screen}><ScreenHeader title="Goal" onBack={() => router.back()} /><LoadError error={error} what="goal" onRetry={() => refetch()} /></View>;
 
   const g = data.goal;
   const inv = data.investor;
@@ -61,7 +63,10 @@ export default function GoalDetail() {
   // 0% inflation is a real assumption (a goal kept in future rupees), not a blank.
   const infl = num(g.inflationPct, 6);
   const stepUp = num(g.stepUpPct, 0);
-  const monthsLeft = monthsBetween(new Date(), new Date(g.targetDate));
+  // A goal with no readable target date plans for none left, never NaN.
+  const target = new Date(g.targetDate as any);
+  const targetYear = Number.isNaN(target.getTime()) ? null : target.getFullYear();
+  const monthsLeft = targetYear == null ? 0 : monthsBetween(new Date(), target) || 0;
 
   // Plain computations, not hooks: this runs only after the early returns above,
   // and a hook there changes the hook count between the loading render and this
@@ -73,22 +78,22 @@ export default function GoalDetail() {
   const sens = sensitivitySipRates(targetAmt, currentVal, calc.months);
   const years = projectYearly({ currentValue: currentVal, initialMonthlySip: calc.requiredStepUpInitialSip || calc.requiredMonthlySipTotal, annualReturnPct: ret, stepUpPct: stepUp, months: calc.months });
 
-  const pct = Math.min(100, Math.round(num(g.progressPct)));
-  const expPct = Math.min(100, Math.round(num(g.expectedProgressPct)));
+  const pct = Math.max(0, Math.min(100, Math.round(num(g.progressPct)))) || 0;
+  const expPct = Math.max(0, Math.min(100, Math.round(num(g.expectedProgressPct)))) || 0;
 
   const doShare = () => {
     const phone = inv?.whatsappPhone || inv?.phone || "";
-    const msg = `${g.name} — target ${inr(targetAmt)} by ${new Date(g.targetDate).getFullYear()}. Suggested SIP ${inr(calc.requiredMonthlySipTotal)}/mo.`;
+    const msg = `${g.name || "Goal"} — target ${inr(targetAmt)}${targetYear ? ` by ${targetYear}` : ""}. Suggested SIP ${inr(calc.requiredMonthlySipTotal)}/mo.`;
     // With a client we record the share; without one it's a plain share sheet.
-    if (phone) openWhatsApp({ phone, text: msg, subjectType: "investor", subjectId: inv?.id ?? null, name: inv?.name, purpose: `Goal — ${g.name}` });
+    if (phone) openWhatsApp({ phone, text: msg, subjectType: "investor", subjectId: inv?.id ?? null, name: inv?.name, purpose: `Goal — ${g.name || "Goal"}` });
     else Linking.openURL(`https://wa.me/?text=${encodeURIComponent(msg)}`).catch(() => {});
   };
   const doRecompute = () => { setBanner(null); recompute.mutate(undefined, { onSuccess: () => setBanner("Recomputed from linked investments."), onError: (e: any) => setBanner(e?.message ?? "Recompute failed.") }); };
-  const doDelete = () => confirmDelete({ title: `Archive ${g.name}?`, message: "The goal is archived (status → abandoned).", confirmLabel: "Archive" }, () => del.mutate(g.id, { onSuccess: () => router.back() }));
+  const doDelete = () => confirmDelete({ title: `Archive ${g.name || "this goal"}?`, message: "The goal is archived (status → abandoned).", confirmLabel: "Archive" }, () => del.mutate(g.id, { onSuccess: () => router.back() }));
 
   return (
     <View style={styles.screen}>
-      <ScreenHeader title={g.name} subtitle={categoryLabel(g.category)} onBack={() => router.back()} />
+      <ScreenHeader title={g.name || categoryLabel(g.category)} subtitle={categoryLabel(g.category)} onBack={() => router.back()} />
       <ScrollView contentContainerStyle={{ padding: spacing.lg, paddingBottom: spacing["4xl"] }} showsVerticalScrollIndicator={false}>
         <Animated.View entering={FadeInUp.duration(240)}>
           {/* Header / progress */}
@@ -97,8 +102,8 @@ export default function GoalDetail() {
               <View style={styles.icon}><Feather name="target" size={22} color={palette.violet} /></View>
               <View style={{ flex: 1 }}>
                 <Text variant="title" numberOfLines={1}>{inr(targetAmt)}</Text>
-                <Pressable onPress={() => inv && router.push(`/m/investors/${inv.id}` as any)}>
-                  <Text variant="caption" tone="muted" numberOfLines={1}>{inv?.name ?? "—"}{ownPan(inv?.pan) ? ` · ${ownPan(inv?.pan)}` : ""} · by {new Date(g.targetDate).getFullYear()}</Text>
+                <Pressable onPress={() => inv && router.push(`/m/investors/${inv.id}` as any)} disabled={!inv} accessibilityRole="link" hitSlop={8}>
+                  <Text variant="caption" tone={inv ? "brand" : "muted"} numberOfLines={1}>{[inv?.name ?? "—", ownPan(inv?.pan) || null, targetYear ? `by ${targetYear}` : null].filter(Boolean).join(" · ")}</Text>
                 </Pressable>
               </View>
               <StatusPill label={st.label} tone={st.tone} />
@@ -172,10 +177,10 @@ export default function GoalDetail() {
           <Card style={{ marginTop: spacing.lg }}>
             <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: spacing.sm }}>
               <Text variant="subtitle">Linked investments</Text>
-              <Pressable onPress={() => setLinkOpen(true)} hitSlop={8}><Text variant="caption" style={{ color: palette.brand, fontWeight: fontWeight.semibold }}>Manage</Text></Pressable>
+              <Pressable onPress={() => setLinkOpen(true)} hitSlop={14} accessibilityRole="button" accessibilityLabel="Manage linked investments"><Text variant="caption" style={{ color: palette.brand, fontWeight: fontWeight.semibold }}>Manage</Text></Pressable>
             </View>
             <Text variant="caption" tone="muted">
-              {(g.linkedFolios?.length ?? 0)} folio{(g.linkedFolios?.length ?? 0) === 1 ? "" : "s"} · {(g.linkedSips?.length ?? 0)} SIP{(g.linkedSips?.length ?? 0) === 1 ? "" : "s"} linked. Recompute pulls current value + SIP from them.
+              {asArray(g.linkedFolios).length} folio{asArray(g.linkedFolios).length === 1 ? "" : "s"} · {asArray(g.linkedSips).length} SIP{asArray(g.linkedSips).length === 1 ? "" : "s"} linked. Recompute pulls current value + SIP from them.
             </Text>
             <Button label="Recompute from linked" variant="secondary" loading={recompute.isPending} onPress={doRecompute} icon={<Feather name="refresh-cw" size={15} color={palette.ink} />} style={{ marginTop: spacing.md }} />
           </Card>
@@ -251,7 +256,8 @@ function EditGoalSheet({ visible, onClose, id, goal }: { visible: boolean; onClo
     setName(goal.name ?? "");
     setMode(m);
     setAmount(String(m === "today" && goal.presentTargetAmount != null ? toNumber(goal.presentTargetAmount) : toNumber(goal.targetAmount)));
-    setYear(String(new Date(goal.targetDate).getFullYear()));
+    const ty = new Date(goal.targetDate as any).getFullYear();
+    setYear(Number.isFinite(ty) ? String(ty) : "");
     setCurrentValue(String(toNumber(goal.currentValue)));
     setExistingSip(String(toNumber(goal.existingMonthlySip ?? goal.monthlyContribution)));
     setRet(String(toNumber(goal.expectedReturn) || 12));
@@ -325,7 +331,9 @@ function LinkInvestmentsSheet({ visible, onClose, id, data }: { visible: boolean
   const [sipIds, setSipIds] = useState<string[]>([]);
   const [err, setErr] = useState<string | null>(null);
 
-  useEffect(() => { if (visible) { setFolios(data.goal.linkedFolios ?? []); setSipIds(data.goal.linkedSips ?? []); setErr(null); } }, [visible]);
+  useEffect(() => { if (visible) { setFolios(asArray<string>(data.goal.linkedFolios).map(String)); setSipIds(asArray<string>(data.goal.linkedSips).map(String)); setErr(null); } }, [visible]);
+  const folioRows = asArray<GoalFolio>(data.folios);
+  const sipRows = asArray<GoalSip>(data.sips);
 
   const toggleFolio = (fid: string) => setFolios((p) => p.includes(fid) ? p.filter((x) => x !== fid) : [...p, fid]);
   const toggleSip = (sid: string) => setSipIds((p) => p.includes(sid) ? p.filter((x) => x !== sid) : [...p, sid]);
@@ -345,11 +353,11 @@ function LinkInvestmentsSheet({ visible, onClose, id, data }: { visible: boolean
     <BottomSheet visible={visible} onClose={onClose} title="Link investments">
       <ScrollView style={{ maxHeight: 440 }} showsVerticalScrollIndicator={false}>
         <Text variant="label" tone="muted" style={{ marginBottom: spacing.sm }}>FOLIOS</Text>
-        {data.folios.length === 0 ? <Text variant="caption" tone="muted">No folios for this client.</Text> : data.folios.map((f: GoalFolio) => (
-          <PickRow key={f.id} selected={folios.includes(f.id)} title={f.amcName || "Folio"} sub={`${f.folioNumber ?? ""} · ${inr(f.aum)}`} onToggle={() => toggleFolio(f.id)} />
+        {folioRows.length === 0 ? <Text variant="caption" tone="muted">No folios for this client.</Text> : folioRows.map((f: GoalFolio) => (
+          <PickRow key={f.id} selected={folios.includes(f.id)} title={f.amcName || "Folio"} sub={[f.folioNumber, f.aum != null && f.aum !== "" ? inr(f.aum) : null].filter(Boolean).join(" · ") || "—"} onToggle={() => toggleFolio(f.id)} />
         ))}
         <Text variant="label" tone="muted" style={{ marginTop: spacing.lg, marginBottom: spacing.sm }}>ACTIVE SIPS</Text>
-        {data.sips.length === 0 ? <Text variant="caption" tone="muted">No active SIPs for this client.</Text> : data.sips.map((s: GoalSip) => (
+        {sipRows.length === 0 ? <Text variant="caption" tone="muted">No active SIPs for this client.</Text> : sipRows.map((s: GoalSip) => (
           <PickRow key={s.id} selected={sipIds.includes(s.id)} title={s.schemeName || s.amcName || "SIP"} sub={`${inr(s.amount)}/mo · ${s.frequency ?? "monthly"}`} onToggle={() => toggleSip(s.id)} />
         ))}
         {err ? <Text variant="caption" tone="danger" style={{ marginTop: spacing.sm }}>{err}</Text> : null}
@@ -384,5 +392,5 @@ const styles = StyleSheet.create({
   thead: { flexDirection: "row", paddingBottom: spacing.xs, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: palette.line },
   trow: { flexDirection: "row", alignItems: "center", paddingVertical: spacing.sm, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: palette.lineSoft },
   tnum: { width: 92, textAlign: "right" },
-  pickRow: { flexDirection: "row", alignItems: "center", gap: spacing.md, paddingVertical: spacing.sm },
+  pickRow: { flexDirection: "row", alignItems: "center", gap: spacing.md, minHeight: 48, paddingVertical: spacing.sm },
 });

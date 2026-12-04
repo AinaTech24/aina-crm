@@ -50,7 +50,7 @@ function ActivityCard({ a, onPress, onLong }: { a: Activity; onPress: () => void
   const km = kindMeta(a.kind);
   const { fg, bg } = toneColors(km.tone);
   const ob = a.status ? outcomeBadge(a.status) : null;
-  const dur = a.duration_sec == null ? "" : a.duration_sec >= 60 ? `${Math.floor(a.duration_sec / 60)}m ${a.duration_sec % 60}s` : `${a.duration_sec}s`;
+  const dur = !a.duration_sec ? "" : a.duration_sec >= 60 ? `${Math.floor(a.duration_sec / 60)}m ${a.duration_sec % 60}s` : `${a.duration_sec}s`;
   return (
     <Card onPress={onPress} onLongPress={onLong} style={{ marginBottom: spacing.md }}>
       <View style={{ flexDirection: "row", gap: spacing.md }}>
@@ -78,14 +78,14 @@ function ActivityCard({ a, onPress, onLong }: { a: Activity; onPress: () => void
   );
 }
 
-function StatTile({ icon, tone, label, value }: { icon: string; tone: string; label: string; value: number }) {
+function StatTile({ icon, tone, label, value }: { icon: string; tone: string; label: string; value: number | null }) {
   return (
     <View style={styles.statTile}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
         <Feather name={asIcon(icon)} size={13} color={tone} />
         <Text variant="caption" tone="muted" numberOfLines={1}>{label}</Text>
       </View>
-      <Text style={{ fontSize: 20, fontWeight: fontWeight.bold }}>{value}</Text>
+      <Text style={{ fontSize: 20, fontWeight: fontWeight.bold, color: value == null || value === 0 ? palette.faint : palette.ink }}>{value == null ? "—" : value}</Text>
     </View>
   );
 }
@@ -123,10 +123,10 @@ export default function ActivitiesList({ embedded = false }: { embedded?: boolea
       <CallLoggingCard />
       {stats ? (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.strip}>
-          {!embedded ? <StatTile icon="activity" tone={palette.brand} label="Activities" value={stats.total ?? 0} /> : null}
-          <StatTile icon="phone" tone={palette.info} label="Calls today" value={stats.calls_today ?? 0} />
-          {!embedded ? <StatTile icon="map-pin" tone={palette.violet} label="Visits (7d)" value={stats.visits_week ?? 0} /> : null}
-          <StatTile icon="corner-up-right" tone={palette.warning} label="Follow-ups due" value={stats.followups_due ?? 0} />
+          {!embedded ? <StatTile icon="activity" tone={palette.brand} label="Activities" value={stats.total} /> : null}
+          <StatTile icon="phone" tone={palette.info} label="Calls today" value={stats.calls_today} />
+          {!embedded ? <StatTile icon="map-pin" tone={palette.violet} label="Visits (7d)" value={stats.visits_week} /> : null}
+          <StatTile icon="corner-up-right" tone={palette.warning} label="Follow-ups due" value={stats.followups_due} />
         </ScrollView>
       ) : null}
       <SearchBar value={search} onChangeText={setSearch} placeholder="Search name, summary, notes…" />
@@ -162,8 +162,11 @@ export default function ActivitiesList({ embedded = false }: { embedded?: boolea
           <View style={{ paddingHorizontal: spacing.lg }}>{header}</View>
           <SkeletonList count={6} />
         </>
-      ) : isError ? (
-        <ErrorState message={(error as any)?.message} onRetry={() => refetch()} />
+      ) : isError && !data ? (
+        <>
+          <View style={{ paddingHorizontal: spacing.lg }}>{header}</View>
+          <ErrorState message={(error as any)?.message} onRetry={() => refetch()} />
+        </>
       ) : (
         <FlashList
           data={rows}

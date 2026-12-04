@@ -15,11 +15,12 @@ import { Skeleton } from "../../../../src/components/ui/Skeleton";
 import { ScreenHeader } from "../../../../src/components/ui/ScreenHeader";
 import { SearchBar } from "../../../../src/components/ui/SearchBar";
 import { FAB } from "../../../../src/components/ui/FAB";
-import { ErrorState } from "../../../../src/components/states";
+import { LoadError } from "../../../../src/features/investors/LoadError";
+import { numOrNull, safeTitle } from "../../../../src/features/investors/safe";
 import { useDiscoveries, STATUS_TONE, type DiscoveryRow } from "../../../../src/features/discovery/api";
 import { NewDiscoverySheet } from "../../../../src/features/discovery/NewDiscoverySheet";
 import { scoreColor } from "../../../../src/features/discovery/HealthSnapshot";
-import { timeAgo, titleCase } from "../../../../src/lib/format";
+import { timeAgo } from "../../../../src/lib/format";
 import { spacing, palette, radius, fontWeight } from "../../../../src/theme/tokens";
 
 /** Every word must match the title (the client / lead's name) or the review type. */
@@ -32,8 +33,8 @@ export default function DiscoveryList() {
   const router = useRouter();
   const [search, setSearch] = useState("");
   const [starting, setStarting] = useState(false);
-  const { data, isLoading, isError, refetch, isRefetching } = useDiscoveries();
-  const all = data ?? [];
+  const { data, isLoading, isError, error, refetch, isRefetching } = useDiscoveries();
+  const all = useMemo(() => (Array.isArray(data) ? data.filter((r) => r && r.id) : []), [data]);
   const q = search.trim().toLowerCase();
   const rows = useMemo(() => {
     const words = q.split(/\s+/).filter(Boolean).slice(0, 6);
@@ -58,7 +59,7 @@ export default function DiscoveryList() {
   return (
     <View style={{ flex: 1, backgroundColor: palette.surfaceAlt }}>
       <ScreenHeader title="Discovery (Fact-find)" />
-      {isError && !data ? <ErrorState onRetry={refetch} /> : isLoading && !data ? (
+      {isError && !data ? <LoadError error={error} onRetry={refetch} what="list" /> : isLoading && !data ? (
         <View style={{ padding: spacing.lg }}><Skeleton width="100%" height={72} /><Skeleton width="100%" height={72} style={{ marginTop: spacing.sm }} /></View>
       ) : (
         <FlashList
@@ -87,6 +88,8 @@ export default function DiscoveryList() {
 }
 
 function Row({ r, onPress }: { r: DiscoveryRow; onPress: () => void }) {
+  const raw = numOrNull(r.healthScore);
+  const score = raw == null ? null : Math.round(raw);
   return (
     <Pressable onPress={onPress} accessibilityRole="button">
       <Card style={{ marginBottom: spacing.sm }}>
@@ -96,14 +99,14 @@ function Row({ r, onPress }: { r: DiscoveryRow; onPress: () => void }) {
             {r.reviewType ? <Text variant="caption" tone="muted" numberOfLines={1}>{r.reviewType}</Text> : null}
           </View>
           <View style={{ alignItems: "flex-end" }}>
-            <Text style={{ fontSize: 18, fontWeight: fontWeight.bold, color: r.healthScore != null ? scoreColor(r.healthScore) : palette.faint }}>
-              {r.healthScore != null ? r.healthScore : "—"}
+            <Text style={{ fontSize: 18, fontWeight: fontWeight.bold, color: score != null ? scoreColor(score) : palette.faint }}>
+              {score != null ? score : "—"}
             </Text>
             <Text variant="caption" tone="faint">Health</Text>
           </View>
         </View>
         <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm, marginTop: spacing.sm }}>
-          <StatusPill label={titleCase(r.status)} tone={STATUS_TONE[r.status] ?? "neutral"} size="sm" />
+          <StatusPill label={safeTitle(r.status) || "Draft"} tone={STATUS_TONE[String(r.status)] ?? "neutral"} size="sm" />
           <Text variant="caption" tone="muted">{r.subjectType === "lead" ? "Lead" : "Client"}</Text>
           <Text variant="caption" tone="faint" style={{ marginLeft: "auto" }}>{timeAgo(r.updatedAt)}</Text>
         </View>

@@ -19,6 +19,7 @@ import { palette, radius, spacing, fontSize, fontWeight } from "../../theme/toke
 import { toMobileRoute } from "../command-center/api";
 import { useCalendar, shiftMonth, currentMonth, kindIcon, kindColor, kindLabel, calendarItemRoute, CALENDAR_KINDS, type CalendarItem } from "./api";
 import { asIcon } from "../../lib/icons";
+import { fmtTime, parseDate } from "../../lib/format";
 
 const WEEKDAYS = ["S", "M", "T", "W", "T", "F", "S"];
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -26,13 +27,12 @@ const isoOf = (y: number, m: number, d: number) => `${y}-${pad(m)}-${pad(d)}`;
 const todayStr = () => { const d = new Date(); return isoOf(d.getFullYear(), d.getMonth() + 1, d.getDate()); };
 
 function dayHeader(date: string): string {
-  const d = new Date(date + "T00:00:00");
-  return d.toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" });
+  // A calendar day (UTC midnight is the same day in India), never shifted by the phone's zone.
+  const d = parseDate(date.slice(0, 10));
+  return d ? d.toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }) : date;
 }
 function timeLabel(at: string | null): string | null {
-  if (!at) return null;
-  const d = new Date(at);
-  return isNaN(d.getTime()) ? null : d.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
+  return fmtTime(at) || null;
 }
 
 export function CalendarScreen() {

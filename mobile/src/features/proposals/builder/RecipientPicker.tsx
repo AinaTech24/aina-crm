@@ -83,7 +83,7 @@ export function RecipientPicker({ value, onChange, familyMemberId, onFamilyMembe
             {mode === "family" ? (families.data ?? []).map((f) => (
               <ResultRow key={f.id} name={f.name} sub={`Head · ${f.head ?? "—"}`} onPress={() => pick({ type: "family", id: f.id, name: f.name })} />
             )) : null}
-            {mode !== "family" && q.trim().length >= 2 && !search.isFetching && (mode === "investor" ? search.data?.investors.length : search.data?.leads.length) === 0 ? (
+            {mode !== "family" && q.trim().length >= 2 && !search.isFetching && (mode === "investor" ? search.data?.investors?.length ?? 0 : search.data?.leads?.length ?? 0) === 0 ? (
               <Text variant="caption" tone="muted" style={{ textAlign: "center", padding: spacing.md }}>No matches.</Text>
             ) : null}
             {mode === "family" && !families.isFetching && families.data?.length === 0 ? (

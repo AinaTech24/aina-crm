@@ -30,6 +30,10 @@ import { Text } from "../../../src/components/ui/Text";
 import { useMe } from "../../../src/api/me";
 import { setSentryUser } from "../../../src/lib/sentry";
 import { useTabBadges, badgeLabel } from "../../../src/features/dashboard/badges";
+import { ScreenErrorBoundary } from "../../../src/components/ErrorBoundaries";
+
+/** A crash in the tab shell (header, tab bar) — caught here, below the app shell. */
+export const ErrorBoundary = ScreenErrorBoundary;
 
 /** Item padding (5 top + 5 bottom, the navigator's own) + icon box (28) + one
  *  12px label line at the dense font-scale cap (~19) + slack. */
@@ -68,7 +72,7 @@ export default function TabsLayout() {
   const insets = useSafeAreaInsets();
   const { t } = useTranslation();
   // Only mounted once signed in — tag crash reports with the (opaque) user id.
-  const userId = useMe().data?.user.id ?? null;
+  const userId = useMe().data?.user?.id ?? null;
   React.useEffect(() => { setSentryUser(userId); }, [userId]);
   const badges = useTabBadges();
 

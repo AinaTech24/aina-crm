@@ -9,11 +9,12 @@ import { View, ScrollView, StyleSheet } from "react-native";
 import { Text } from "../../../components/ui/Text";
 import { Chip } from "../../../components/ui/Chip";
 import { palette, spacing, fontWeight } from "../../../theme/tokens";
-import { inr, titleCase } from "../../../lib/format";
+import { safeTitle, moneyOrDash, textOf } from "../safe";
 import { Section, Badge, Empty } from "./primitives";
 import { defaultSipFilter, filterSips, sipStatusCounts, sipStatusLabel } from "../../sips/status-filter";
 
-export function ClientSips({ sips }: { sips: any[] }) {
+export function ClientSips({ sips: input }: { sips: any[] }) {
+  const sips = (Array.isArray(input) ? input : []).filter((s) => s != null && typeof s === "object");
   const [filter, setFilter] = useState(() => defaultSipFilter(sips));
   const counts = sipStatusCounts(sips);
   const shown = filterSips(sips, filter);
@@ -34,13 +35,13 @@ export function ClientSips({ sips }: { sips: any[] }) {
           ) : shown.map((s, i) => (
             <View key={s.id ?? i} style={styles.row}>
               <View style={{ flex: 1 }}>
-                <Text variant="caption" style={{ fontWeight: fontWeight.medium }} numberOfLines={1}>{s.schemeName ?? s.schemeCode ?? "SIP"}</Text>
+                <Text variant="caption" style={{ fontWeight: fontWeight.medium }} numberOfLines={1}>{textOf(s.schemeName) || textOf(s.schemeCode) || "SIP"}</Text>
                 <Text variant="caption" tone="faint" numberOfLines={1}>
-                  {[s.frequency ? titleCase(s.frequency) : null, s.sipDate != null && s.sipDate !== "" ? `day ${s.sipDate}` : null].filter(Boolean).join(" · ") || "—"}
+                  {[safeTitle(s.frequency) || null, textOf(s.sipDate) ? `day ${textOf(s.sipDate)}` : null].filter(Boolean).join(" · ") || "—"}
                 </Text>
               </View>
               <View style={{ alignItems: "flex-end", gap: 2 }}>
-                <Text variant="caption" style={{ fontWeight: fontWeight.semibold }}>{s.amount != null ? inr(s.amount) : "—"}</Text>
+                <Text variant="caption" style={{ fontWeight: fontWeight.semibold }}>{moneyOrDash(s.amount)}</Text>
                 <Badge label={sipStatusLabel(s.status)} tone={s.status === "active" ? palette.success : palette.muted} />
               </View>
             </View>

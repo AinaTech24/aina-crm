@@ -21,6 +21,7 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
+import { normalizeCanAdvance } from "./normalize";
 
 export type JourneyBehaviour =
   /** Log the call / the meeting that happened (POST /api/leads/[id]/notes);
@@ -178,14 +179,14 @@ export function useLeadBlueprint(id: string | undefined) {
 export function useLeadProposal(id: string | undefined, enabled: boolean) {
   return useQuery({
     queryKey: ["lead-proposal", id],
-    queryFn: () => api.get<{ proposal: LeadProposal | null }>(`/api/leads/${id}/proposal`).then((r) => r.proposal),
+    queryFn: () => api.get<{ proposal: LeadProposal | null }>(`/api/leads/${id}/proposal`).then((r) => (r?.proposal && r.proposal.id ? r.proposal : null)),
     enabled: !!id && enabled,
     staleTime: 15_000,
   });
 }
 
 export const canAdvance = (id: string, to: string) =>
-  api.get<{ ok: boolean; items: Prereq[]; missingFields?: MissingField[] }>(`/api/leads/${id}/blueprint/can-advance`, { to });
+  api.get<unknown>(`/api/leads/${id}/blueprint/can-advance`, { to }).then(normalizeCanAdvance);
 
 export const advanceLead = (id: string, body: { toStageKey: string; remarks?: string; fields?: Record<string, unknown>; callBackAt?: string }) =>
   api.post<{ ok?: boolean }>(`/api/leads/${id}/blueprint/advance`, body);
@@ -215,7 +216,7 @@ export function proposalAware(action: JourneyAction, p: LeadProposal | null | un
 
 /** A server CTA (/dashboard/…) as the app's own screen, or null when there is none. */
 export function ctaToMobile(href: string, leadId: string): string | null {
-  if (!href.startsWith("/dashboard/")) return null;
+  if (typeof href !== "string" || !href.startsWith("/dashboard/")) return null;
   if (href.split("?")[0] === `/dashboard/leads/${leadId}`) return null; // this screen
   return href.replace(/^\/dashboard\//, "/m/");
 }

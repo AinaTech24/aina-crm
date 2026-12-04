@@ -13,6 +13,7 @@
  * "Update the app to watch" instead of crashing — the steps and quiz still work.
  */
 
+import { SafeSection } from "../../components/ErrorBoundaries";
 import React, { useEffect, useRef, useState } from "react";
 import { View, StyleSheet } from "react-native";
 import { Feather } from "@expo/vector-icons";
@@ -64,7 +65,8 @@ export function LessonVideo({
   if (!ExpoVideo) {
     return <Placeholder icon="download" title="Update the app to watch" message="This version of the app cannot play lesson videos." />;
   }
-  if (link.isError) {
+  // A reply without a link is a failure too — never "Loading…" forever.
+  if (link.isError || (link.isSuccess && typeof link.data?.url !== "string")) {
     return (
       <View style={[styles.box, styles.center]}>
         <Feather name="alert-circle" size={24} color={palette.faint} />
@@ -74,7 +76,11 @@ export function LessonVideo({
     );
   }
   if (!link.data?.url) return <View style={[styles.box, styles.center]}><Text variant="caption" tone="muted">Loading video…</Text></View>;
-  return <Player key={link.data.url} url={link.data.url} lessonKey={lessonKey} title={title} startAt={startAt} onDone={onDone} />;
+  return (
+    <SafeSection label="the video">
+      <Player key={link.data.url} url={link.data.url} lessonKey={lessonKey} title={title} startAt={Number(startAt) || 0} onDone={onDone} />
+    </SafeSection>
+  );
 }
 
 function Player({ url, lessonKey, title, startAt, onDone }: { url: string; lessonKey: string; title: string; startAt: number; onDone?: () => void }) {

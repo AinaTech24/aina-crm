@@ -81,18 +81,18 @@ export default function LeadsList() {
   const open = (id: string) => router.push(`/m/leads/${id}`);
   const doDelete = (l: Lead) => {
     setRowAction(null);
-    confirmDelete({ title: `Delete ${l.name}?`, message: "The lead is archived and hidden from the pipeline.", confirmLabel: "Delete" }, () => del.mutate(l.id));
+    confirmDelete({ title: `Delete ${l.name ?? "this lead"}?`, message: "The lead is archived and hidden from the pipeline.", confirmLabel: "Delete" }, () => del.mutate(l.id));
   };
 
   const toolbar = (
     <View style={{ gap: spacing.md, paddingBottom: spacing.sm }}>
       <SearchBar value={search} onChangeText={setSearch} placeholder="Search name, phone, email…" />
       <View style={styles.toolbarRow}>
-        <Pressable style={styles.filterBtn} onPress={() => setSheetOpen(true)}>
+        <Pressable style={styles.filterBtn} onPress={() => setSheetOpen(true)} accessibilityRole="button" accessibilityLabel={activeCount ? `Filter and sort, ${activeCount} applied` : "Filter and sort"}>
           <Feather name="sliders" size={15} color={activeCount ? palette.brand : palette.ink} />
           <Text style={{ fontWeight: fontWeight.medium, color: activeCount ? palette.brand : palette.ink }}>Filter & sort{activeCount ? ` · ${activeCount}` : ""}</Text>
         </Pressable>
-        {activeCount > 0 ? <Pressable onPress={() => setFilters({ ...EMPTY_LEAD_FILTERS })} hitSlop={8}><Text variant="caption" style={{ color: palette.danger }}>Clear</Text></Pressable> : null}
+        {activeCount > 0 ? <Pressable onPress={() => setFilters({ ...EMPTY_LEAD_FILTERS })} style={styles.clearBtn} accessibilityRole="button" accessibilityLabel="Clear filters"><Text variant="caption" style={{ color: palette.danger, fontWeight: fontWeight.medium }}>Clear</Text></Pressable> : null}
       </View>
     </View>
   );
@@ -149,7 +149,7 @@ export default function LeadsList() {
             {toolbar}
             {boardTotal > boardLeads.length ? (
               <Text variant="caption" tone="muted" style={{ marginBottom: spacing.sm }}>
-                Showing {boardLeads.length} of {boardTotal} — filter to narrow, or use the list.
+                Showing {boardLeads.length} of {boardTotal}
               </Text>
             ) : null}
           </View>
@@ -162,6 +162,7 @@ export default function LeadsList() {
                   <View style={styles.countBadge}><Text variant="caption" tone="muted">{col.leads.length}</Text></View>
                 </View>
                 <ScrollView showsVerticalScrollIndicator={false}>
+                  {col.leads.length === 0 ? <Text variant="caption" tone="faint" style={{ padding: spacing.sm }}>None</Text> : null}
                   {col.leads.map((l) => <LeadCard key={l.id} lead={l} compact onPress={() => open(l.id)} onLongPress={() => setRowAction(l)} />)}
                 </ScrollView>
               </View>
@@ -189,7 +190,8 @@ function toneColor(t: string): string {
 const styles = StyleSheet.create({
   controls: { paddingHorizontal: spacing.lg, paddingTop: spacing.sm, paddingBottom: spacing.md },
   toolbarRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  filterBtn: { flexDirection: "row", alignItems: "center", gap: spacing.xs, backgroundColor: palette.surface, borderWidth: 1, borderColor: palette.line, borderRadius: radius.md, paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
+  filterBtn: { flexDirection: "row", alignItems: "center", gap: spacing.xs, backgroundColor: palette.surface, borderWidth: 1, borderColor: palette.line, borderRadius: radius.md, paddingHorizontal: spacing.md, minHeight: 44 },
+  clearBtn: { minHeight: 44, minWidth: 44, paddingHorizontal: spacing.sm, alignItems: "center", justifyContent: "center" },
   board: { paddingHorizontal: spacing.lg, paddingBottom: 96, gap: spacing.md },
   column: { width: 230, backgroundColor: palette.surfaceSunken, borderRadius: 14, padding: spacing.sm, marginRight: spacing.md },
   colHeader: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingHorizontal: spacing.xs, paddingVertical: spacing.sm },

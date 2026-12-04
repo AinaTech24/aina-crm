@@ -19,7 +19,9 @@ import { Text } from "../../../../src/components/ui/Text";
 import { Button } from "../../../../src/components/ui/Button";
 import { Segmented } from "../../../../src/components/ui/Segmented";
 import { BottomSheet } from "../../../../src/components/ui/BottomSheet";
-import { LoadingState, ErrorState } from "../../../../src/components/states";
+import { LoadingState } from "../../../../src/components/states";
+import { LoadError } from "../../../../src/features/investors/LoadError";
+import { asObject, moneyOrDash, textOf } from "../../../../src/features/investors/safe";
 import { useMe, hasCap, hasAnyCap } from "../../../../src/api/me";
 import { SavedCopyBanner } from "../../../../src/components/SavedCopyBanner";
 import { useConnectivity } from "../../../../src/state/connectivity";
@@ -35,7 +37,7 @@ import { valuationCards, pctText } from "../../../../src/features/investors/valu
 import { avatarUri, useAvatarHeaders, useUploadAvatar } from "../../../../src/features/investors/detail/subfeatures";
 import { useInvestorFull, useVerifyContact, useSendStatement, useDeleteInvestor, useSetClientStatus } from "../../../../src/features/investors/api";
 import { confirmDelete } from "../../../../src/lib/confirm";
-import { inr, initials, fmtDate } from "../../../../src/lib/format";
+import { initials, fmtDate } from "../../../../src/lib/format";
 import { investorStatusBadge, kycBadge } from "../../../../src/lib/status";
 import { palette, radius, spacing, fontWeight } from "../../../../src/theme/tokens";
 import { startCall } from "../../../../src/features/activities/callAndLog";
@@ -64,7 +66,7 @@ export default function InvestorDetail() {
   const router = useRouter();
   const { brand } = useBrand();
   const caps = useMe().data?.capabilities;
-  const { data: d, isLoading, isError, refetch, isRefetching, dataUpdatedAt } = useInvestorFull(id);
+  const { data: d, isLoading, isError, error, refetch, isRefetching, dataUpdatedAt } = useInvestorFull(id);
   // No signal: show the copy saved on this phone (persisted cache, 24 h) instead of an error.
   const offline = useConnectivity((s) => !s.online);
   const verify = useVerifyContact(id!);
@@ -97,10 +99,13 @@ export default function InvestorDetail() {
   };
 
   if (isLoading) return <View style={styles.screen}><ScreenHeader title="Client" /><LoadingState label="Loading client…" /></View>;
-  if (!d?.investor) return <View style={styles.screen}><ScreenHeader title="Client" /><ErrorState onRetry={refetch} /></View>;
+  if (!d?.investor) return <View style={styles.screen}><ScreenHeader title="Client" /><LoadError error={error} what="client" onRetry={() => refetch()} /></View>;
   const savedCopy = isError || offline;
 
-  const i = d.investor;
+  // The record's name and the jsonb blocks are read defensively: an import can
+  // leave the name blank and a jsonb column holding the wrong shape.
+  const i = { ...d.investor, name: textOf(d.investor.name).trim() || "Client" };
+  const addr = asObject(i.address);
   const status = investorStatusBadge(i.status);
   const kyc = kycBadge(i.kycStatus);
   const phone = i.phone as string | null;
@@ -179,7 +184,7 @@ export default function InvestorDetail() {
     <View style={styles.screen}>
       <ScreenHeader
         title={i.name}
-        right={<Pressable accessibilityRole="button" accessibilityLabel="More actions" onPress={() => setActions(true)} hitSlop={10}><Feather name="more-vertical" size={20} color={palette.ink} /></Pressable>}
+        right={<Pressable accessibilityRole="button" accessibilityLabel="More actions" onPress={() => setActions(true)} hitSlop={6} style={styles.headerBtn}><Feather name="more-vertical" size={20} color={palette.ink} /></Pressable>}
       />
       {savedCopy ? <SavedCopyBanner savedAt={dataUpdatedAt} style={{ marginHorizontal: spacing.lg, marginTop: spacing.sm }} /> : null}
       <ScrollView
@@ -203,21 +208,22 @@ export default function InvestorDetail() {
             <View style={{ flex: 1 }}>
               <Text variant="caption" tone="muted">{ownPan(i.pan) || "PAN —"}</Text>
               <View style={styles.badgeRow}>
-                {i.segmentTag ? <Badge label={i.segmentTag} tone={palette.violet} /> : null}
+                {i.segmentTag ? <Badge label={textOf(i.segmentTag)} tone={palette.violet} /> : null}
                 <Badge label={status.label} tone={status.tone === "success" ? palette.success : status.tone === "danger" ? palette.danger : palette.muted} />
                 <Badge label={kyc.label} tone={kyc.tone === "success" ? palette.success : palette.warning} />
               </View>
               <Text variant="caption" tone="faint" style={{ marginTop: 2 }}>
-                {i.onboardedAt ? `Onboarded ${fmtDate(i.onboardedAt)}` : ""}{i.address?.city ? ` · ${i.address.city}` : ""}
+                {i.onboardedAt ? `Onboarded ${fmtDate(i.onboardedAt)}` : ""}{addr.city ? ` · ${textOf(addr.city)}` : ""}
               </Text>
             </View>
           </View>
 
           {/* KPI rail */}
           <View style={styles.rail}>
-            <Rail label="AUM" value={inr(i.aum)} />
-            <Rail label="Active SIP" value={inr(i.activeSipAmount)} />
-            <Rail label="Inflow" value={inr(i.lifetimeInflow)} />
+            {/* A null is not a zero: a figure the record does not have reads "—". */}
+            <Rail label="AUM" value={moneyOrDash(i.aum)} />
+            <Rail label="Active SIP" value={moneyOrDash(i.activeSipAmount)} />
+            <Rail label="Inflow" value={moneyOrDash(i.lifetimeInflow)} />
             {/* A fraction on the valuation; "≈" over the schemes with a complete history when the book's is unknown. */}
             <Rail label="XIRR" value={pctText(valuationCards(v).xirr)} />
           </View>
@@ -295,7 +301,7 @@ function Rail({ label, value }: { label: string; value: string }) {
 }
 function VerifyPill({ label, verified, onPress, disabled }: { label: string; verified: boolean; onPress: () => void; disabled: boolean }) {
   return (
-    <Pressable onPress={onPress} disabled={disabled} style={[styles.verifyPill, verified && { backgroundColor: palette.successBg, borderColor: palette.success }, disabled && { opacity: 0.5 }]}>
+    <Pressable onPress={onPress} disabled={disabled} hitSlop={8} accessibilityRole="button" accessibilityLabel={verified ? `${label} verified. Tap to unmark` : `Mark ${label.toLowerCase()} verified`} style={[styles.verifyPill, verified && { backgroundColor: palette.successBg, borderColor: palette.success }, disabled && { opacity: 0.5 }]}>
       <Feather name={verified ? "check-circle" : "shield"} size={12} color={verified ? palette.success : palette.muted} />
       <Text style={{ fontSize: 11, color: verified ? palette.success : palette.muted, fontWeight: fontWeight.medium }}>{label}{verified ? " verified" : ""}</Text>
     </Pressable>
@@ -303,7 +309,7 @@ function VerifyPill({ label, verified, onPress, disabled }: { label: string; ver
 }
 function ContactBtn({ icon, label, onPress, disabled }: { icon: string; label: string; onPress: () => void; disabled: boolean }) {
   return (
-    <Pressable onPress={onPress} disabled={disabled} style={[styles.contactBtn, disabled && { opacity: 0.4 }]}>
+    <Pressable onPress={onPress} disabled={disabled} accessibilityRole="button" accessibilityLabel={label} style={[styles.contactBtn, disabled && { opacity: 0.4 }]}>
       <Feather name={asIcon(icon)} size={16} color={palette.brand} />
       <Text variant="caption" style={{ color: palette.brand, fontWeight: fontWeight.medium }}>{label}</Text>
     </Pressable>
@@ -313,6 +319,7 @@ function ContactBtn({ icon, label, onPress, disabled }: { icon: string; label: s
 const styles = StyleSheet.create({
   deceased: { marginTop: spacing.md, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: palette.danger + "4D", backgroundColor: palette.danger + "0D", gap: 2 },
   screen: { flex: 1, backgroundColor: palette.surfaceAlt },
+  headerBtn: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
   hero: { backgroundColor: palette.surface, borderWidth: 1, borderRadius: radius.lg, padding: spacing.lg, marginBottom: spacing.sm },
   heroTop: { flexDirection: "row", gap: spacing.md },
   avatar: { width: 52, height: 52, borderRadius: 26, alignItems: "center", justifyContent: "center", overflow: "visible" },
@@ -326,6 +333,6 @@ const styles = StyleSheet.create({
   verifyRow: { flexDirection: "row", gap: spacing.sm, marginTop: spacing.md },
   verifyPill: { flexDirection: "row", alignItems: "center", gap: 4, borderWidth: 1, borderColor: palette.line, borderRadius: radius.pill, paddingHorizontal: spacing.sm, paddingVertical: 4 },
   contactRow: { flexDirection: "row", gap: spacing.sm, marginTop: spacing.md },
-  contactBtn: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing.xs, backgroundColor: palette.brandLight, borderRadius: radius.md, paddingVertical: spacing.sm },
+  contactBtn: { flex: 1, minHeight: 44, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing.xs, backgroundColor: palette.brandLight, borderRadius: radius.md, paddingVertical: spacing.sm },
   tabBar: { backgroundColor: palette.surfaceAlt, paddingVertical: spacing.sm },
 });

@@ -18,6 +18,7 @@ import { ErrorState } from "../../components/states";
 import { palette, spacing, radius, fontWeight } from "../../theme/tokens";
 import { usePayslip, type PayLine } from "./api";
 import { monthName, rupees } from "./format";
+import { num } from "../../lib/format";
 
 export function PayslipScreen() {
   const { runId } = useLocalSearchParams<{ runId: string }>();
@@ -40,8 +41,8 @@ export function PayslipScreen() {
           </View>
 
           <View style={styles.tiles}>
-            <Tile label="Paid days" value={`${data.payableDays} of ${data.baseDays}`} />
-            <Tile label="Days without pay" value={String(data.lopDays)} />
+            <Tile label="Paid days" value={data.payableDays == null ? "—" : `${num(data.payableDays)} of ${num(data.baseDays)}`} />
+            <Tile label="Days without pay" value={num(data.lopDays)} />
           </View>
 
           <Section title="Earnings" lines={data.earnings} totalLabel="Gross pay" total={data.gross} />

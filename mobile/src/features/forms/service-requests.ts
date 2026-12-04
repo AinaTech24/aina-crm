@@ -125,7 +125,7 @@ export const serviceRequestForm: FormSpec = {
           type: "lookup",
           lookupEndpoint: "/api/employees",
           lookupEnvelope: "rows",
-          lookupLabel: (e) => e.name + (Array.isArray(e.roles) && e.roles.length ? ` · ${e.roles[0]}` : ""),
+          lookupLabel: (e) => `${e.name ?? "—"}${Array.isArray(e.roles) && e.roles.length ? ` · ${e.roles[0]}` : ""}`,
           placeholder: "Assign to myself",
           clearable: true,
         },

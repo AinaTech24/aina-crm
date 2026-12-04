@@ -65,7 +65,7 @@ export default function ProposalPage() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const pid = String(id);
-  const { data: p, isLoading, isError, refetch, isRefetching } = useProposal(pid);
+  const { data: p, isLoading, isError, error, refetch, isRefetching } = useProposal(pid);
   const { data: me } = useMe();
   const all = useProposals();
   const update = useUpdateProposal(pid);
@@ -84,10 +84,17 @@ export default function ProposalPage() {
   const presenter = usePresenter();
 
   if (isLoading || !p) {
+    const status = (error as any)?.status;
+    const gone = status === 404 || status === 403;
     return (
       <View style={{ flex: 1, backgroundColor: palette.surfaceAlt }}>
         <ScreenHeader title="Proposal" />
-        {isError ? <ErrorState message="This proposal could not be loaded." onRetry={() => refetch()} /> : (
+        {isError || !isLoading ? (
+          <ErrorState
+            message={status === 404 ? "This proposal was removed, or it isn't yours to see." : status === 403 ? "You don't have access to proposals." : "This proposal could not be loaded."}
+            onRetry={gone ? undefined : () => refetch()}
+          />
+        ) : (
           <View style={{ padding: spacing.lg }}><Skeleton width="100%" height={120} /><Skeleton width="100%" height={80} style={{ marginTop: spacing.md }} /></View>
         )}
       </View>

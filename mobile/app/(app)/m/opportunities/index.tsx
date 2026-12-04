@@ -69,17 +69,17 @@ export default function OpportunitiesList() {
     () => oppBoardColumns(active.f.status, rows).map((c) => ({ ...c, color: columnColor(c.key) })),
     [active.f.status, rows],
   );
-  const openRow = (r: BoardRow) => router.push(`/m/opportunities/${r.id}?name=${encodeURIComponent(r.investorName)}` as any);
+  const openRow = (r: BoardRow) => router.push(`/m/opportunities/${r.id}?name=${encodeURIComponent(r.investorName ?? "")}` as any);
 
   const header = (
     <View>
       {k ? (
         <View style={styles.ribbon}>
-          <Metric label="Open" value={String(k.open)} sub={k.openValue ? inr(k.openValue) : undefined} />
-          <Metric label="Overdue" value={String(k.overdue)} alarm={k.overdue > 0} />
-          <Metric label="Today" value={String(k.dueToday)} />
-          <Metric label="Later" value={String(k.later)} />
-          <Metric label="Won (month)" value={String(k.wonThisMonth)} />
+          <Metric label="Open" value={fig(k.open)} sub={k.openValue ? inr(k.openValue) : undefined} />
+          <Metric label="Overdue" value={fig(k.overdue)} alarm={(k.overdue ?? 0) > 0} />
+          <Metric label="Today" value={fig(k.dueToday)} />
+          <Metric label="Later" value={fig(k.later)} />
+          <Metric label="Won (month)" value={fig(k.wonThisMonth)} />
         </View>
       ) : null}
       <SearchBar value={search} onChangeText={setSearch} placeholder="Search client or product…" />
@@ -127,7 +127,7 @@ export default function OpportunitiesList() {
           contentContainerStyle={{ padding: spacing.lg, paddingBottom: 120 }}
           onRefresh={refetch}
           refreshing={isRefetching}
-          ListEmptyComponent={<Text variant="body" tone="muted" style={{ textAlign: "center", marginTop: spacing["2xl"] }}>No opportunities here.</Text>}
+          ListEmptyComponent={<Text variant="body" tone="muted" style={{ textAlign: "center", marginTop: spacing["2xl"] }}>{q ? "No opportunities match this search." : "No opportunities here."}</Text>}
           renderItem={({ item }) => <Row r={item} onPress={() => openRow(item)} />}
         />
       )}
@@ -140,7 +140,7 @@ export default function OpportunitiesList() {
 
 function Row({ r, onPress }: { r: BoardRow; onPress: () => void }) {
   const today = istDay();
-  const due = r.followUpAt ? istDayOf(r.followUpAt) : null;
+  const due = istDayOf(r.followUpAt);
   const col = BOARD_COLUMNS.find((c) => c.key === r.column)?.label ?? r.stageName;
   return (
     <Pressable onPress={onPress} accessibilityRole="button">
@@ -156,7 +156,7 @@ function Row({ r, onPress }: { r: BoardRow; onPress: () => void }) {
         </Text>
         <View style={{ flexDirection: "row", justifyContent: "space-between", marginTop: spacing.xs }}>
           <Text variant="caption" style={{ color: r.status !== "open" ? palette.muted : r.later ? palette.muted : !due ? palette.warning : due < today ? palette.danger : due === today ? palette.warning : palette.muted }}>
-            {r.status === "won" ? `Won ${fmtDate(r.closedAt)}` : r.status === "lost" ? (r.lostReason ?? "Lost") : r.later ? `Revisit ${fmtDate(r.later.revisitOn)}` : due ? `Follow up ${fmtDate(due)}` : "No follow-up set"}
+            {r.status === "won" ? (r.closedAt ? `Won ${fmtDate(r.closedAt)}` : "Won") : r.status === "lost" ? (r.lostReason ?? "Lost") : r.later ? (r.later.revisitOn ? `Revisit ${fmtDate(r.later.revisitOn)}` : "Later") : due ? `Follow up ${fmtDate(due)}` : "No follow-up set"}
           </Text>
           {r.ownerName ? <Text variant="caption" tone="faint" numberOfLines={1}>{r.ownerName}</Text> : null}
         </View>
@@ -169,7 +169,7 @@ function Row({ r, onPress }: { r: BoardRow; onPress: () => void }) {
  *  the step inside a multi-step column, the revisit date of a parked one, then
  *  the follow-up, the days in this step and the owner. */
 function BoardCard({ r, today }: { r: BoardRow; today: string }) {
-  const fu = followUpChip(r, r.followUpAt ? istDayOf(r.followUpAt) : null, today);
+  const fu = followUpChip(r, istDayOf(r.followUpAt), today);
   const days = r.status === "open" ? daysInStep(r.stageEnteredAt) : null;
   const value = r.expectedValue != null ? `${inr(r.expectedValue)}${r.investmentMode === "sip" ? "/mo" : ""}` : null;
   return (
@@ -181,7 +181,7 @@ function BoardCard({ r, today }: { r: BoardRow; today: string }) {
       </View>
       {r.status === "open" && !r.later && MULTI_STEP_COLUMNS.has(r.column) ? <Text variant="caption" tone="muted" numberOfLines={1}>{r.stageName}</Text> : null}
       {r.later ? (
-        <Text variant="caption" tone="muted" numberOfLines={1}>Back {fmtDate(r.later.revisitOn)}{r.later.reason ? ` · ${r.later.reason}` : ""}</Text>
+        <Text variant="caption" tone="muted" numberOfLines={1}>{[r.later.revisitOn ? `Back ${fmtDate(r.later.revisitOn)}` : null, r.later.reason].filter(Boolean).join(" · ") || "Later"}</Text>
       ) : null}
       {r.status === "lost" && r.lostReason ? <Text variant="caption" tone="muted" numberOfLines={1}>{r.lostReason}</Text> : null}
       <View style={styles.cardFoot}>
@@ -243,10 +243,13 @@ function NewForClient({ investorId, onClose, onCreated }: { investorId: string; 
   return <NewOpportunitySheet investorId={investorId} visible onClose={onClose} assignees={assigneeList(q.data?.assignees)} me={q.data?.me} onCreated={onCreated} openProducts={open} />;
 }
 
+/** A count as the ribbon shows it; a figure the server did not send is "—", not 0. */
+const fig = (n: number | null | undefined) => (n == null ? "—" : String(n));
+
 function Metric({ label, value, sub, alarm }: { label: string; value: string; sub?: string; alarm?: boolean }) {
   return (
     <View style={{ flex: 1, alignItems: "center" }}>
-      <Text style={{ fontSize: 17, fontWeight: fontWeight.bold, color: alarm ? palette.danger : value === "0" ? palette.faint : palette.ink }}>{value}</Text>
+      <Text style={{ fontSize: 17, fontWeight: fontWeight.bold, color: alarm ? palette.danger : value === "0" || value === "—" ? palette.faint : palette.ink }}>{value}</Text>
       <Text variant="caption" tone="muted" numberOfLines={1}>{label}</Text>
       {sub ? <Text variant="caption" tone="faint" numberOfLines={1}>{sub}</Text> : null}
     </View>
@@ -260,7 +263,7 @@ const styles = StyleSheet.create({
   cardFoot: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: spacing.sm, marginTop: 4 },
   days: { flexDirection: "row", alignItems: "center", gap: 3 },
   fuPill: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 6, paddingVertical: 2, borderRadius: radius.pill },
-  chip: { paddingHorizontal: spacing.lg, paddingVertical: 7, borderRadius: radius.pill, backgroundColor: palette.surface, borderWidth: 1, borderColor: palette.line },
+  chip: { paddingHorizontal: spacing.lg, minHeight: 36, justifyContent: "center", borderRadius: radius.pill, backgroundColor: palette.surface, borderWidth: 1, borderColor: palette.line },
   chipOn: { backgroundColor: palette.brand, borderColor: palette.brand },
-  pick: { paddingVertical: spacing.md, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: palette.lineSoft },
+  pick: { paddingVertical: spacing.md, minHeight: 48, justifyContent: "center", borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: palette.lineSoft },
 });

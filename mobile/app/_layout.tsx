@@ -20,7 +20,7 @@
 import "react-native-gesture-handler";
 import React, { useEffect, useMemo } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { View, Pressable, ActivityIndicator, StyleSheet } from "react-native";
+import { View, ActivityIndicator, StyleSheet } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider, initialWindowMetrics } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
@@ -32,8 +32,9 @@ import * as SplashScreen from "expo-splash-screen";
 import * as SystemUI from "expo-system-ui";
 import { queryClient } from "../src/api/queryClient";
 import { ME_KEY } from "../src/api/me";
-import { createQueryPersister, shouldPersistQuery, CACHE_MAX_AGE_MS } from "../src/api/queryPersist";
-import { initSentry, captureException, withSentry } from "../src/lib/sentry";
+import { createQueryPersister, shouldPersistQuery, CACHE_MAX_AGE_MS, CACHE_SCHEMA } from "../src/api/queryPersist";
+import { initSentry, withSentry } from "../src/lib/sentry";
+import { RootErrorBoundary } from "../src/components/ErrorBoundaries";
 import { initI18n, setLanguage } from "../src/i18n";
 import { useSession } from "../src/state/session";
 import { usePrefs } from "../src/state/prefs";
@@ -145,7 +146,7 @@ function RootLayout() {
             persister,
             maxAge: CACHE_MAX_AGE_MS,
             // A new app version invalidates the snapshot — shapes may have changed.
-            buster: `${VERSION}.${owner}`,
+            buster: `${VERSION}.${CACHE_SCHEMA}.${owner}`,
             dehydrateOptions: { shouldDehydrateQuery: shouldPersistQuery },
           }}
           // The saved copy is on screen now. Anything older than its freshness
@@ -163,38 +164,20 @@ function RootLayout() {
 export default withSentry(RootLayout);
 
 /**
- * Last line of defence: a render crash anywhere below the root used to take the
- * whole app down (release builds just close). expo-router mounts this around
- * the tree instead, so the user gets a way back — and the crash is reported.
- * Deliberately built from RN primitives only — anything fancier could be the
- * thing that just crashed.
+ * Last line of defence: a render crash in the root layout itself (every screen
+ * also has its own boundary — see (app)/_layout.tsx). The user gets Try again /
+ * Go home / Share details / Report problem, and the crash is recorded.
  */
-export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
+export function ErrorBoundary(props: ErrorBoundaryProps) {
   useEffect(() => {
-    captureException(error, { where: "root-error-boundary" });
     // A crash before the root layout hid the native splash must not leave it up.
     SplashScreen.hideAsync().catch(() => {});
-  }, [error]);
-
-  return (
-    <View style={styles.crash}>
-      <BrandLogo size={64} />
-      <Text variant="title" center style={{ marginTop: spacing.lg }}>Something went wrong</Text>
-      <Text variant="body" tone="muted" center style={{ marginTop: spacing.sm }}>
-        The screen hit an error it couldn't recover from. Your data is safe — try again, or restart the app if it keeps happening.
-      </Text>
-      {__DEV__ ? <Text variant="caption" tone="danger" center style={{ marginTop: spacing.md }} selectable>{String(error?.message ?? error)}</Text> : null}
-      <Pressable onPress={retry} style={styles.retryBtn} accessibilityRole="button">
-        <Text style={{ color: palette.white, fontWeight: fontWeight.semibold }}>Try again</Text>
-      </Pressable>
-    </View>
-  );
+  }, [props.error]);
+  return <RootErrorBoundary {...props} />;
 }
 
 const styles = StyleSheet.create({
   splash: { flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: palette.surface },
-  crash: { flex: 1, alignItems: "center", justifyContent: "center", padding: spacing["2xl"], backgroundColor: palette.surfaceAlt },
-  retryBtn: { marginTop: spacing.xl, backgroundColor: palette.brand, paddingHorizontal: spacing["2xl"], paddingVertical: spacing.md, borderRadius: 12 },
   brandWrap: { alignItems: "center" },
   wordmark: { fontSize: 30, fontWeight: fontWeight.bold, color: palette.ink, letterSpacing: -0.5, marginTop: spacing.md },
   underline: { width: 92, height: 3, borderRadius: 2, backgroundColor: palette.brand, marginTop: spacing.sm },

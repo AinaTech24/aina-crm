@@ -28,7 +28,7 @@ import { CallSummary } from "../../../../src/features/activities/CallSummary";
 import { openWhatsApp } from "../../../../src/features/activities/whatsapp";
 import { confirmDelete } from "../../../../src/lib/confirm";
 import { toast } from "../../../../src/lib/toast";
-import { fmtDate, timeAgo, titleCase } from "../../../../src/lib/format";
+import { fmtDate, fmtDateTime, timeAgo, titleCase } from "../../../../src/lib/format";
 import { spacing, palette, radius, fontWeight } from "../../../../src/theme/tokens";
 import { toneColors } from "../../../../src/theme";
 import { asIcon } from "../../../../src/lib/icons";
@@ -36,14 +36,15 @@ import { asIcon } from "../../../../src/lib/icons";
 /** Opens WhatsApp and records the touch against the same client. */
 const openWa = (p?: string | null, subject?: { type: "investor" | "lead" | "family"; id: string | null; name?: string | null }) =>
   openWhatsApp({ phone: p, subjectType: subject?.type, subjectId: subject?.id, name: subject?.name });
-function whenLabel(at?: string | null): string { if (!at) return "—"; const d = new Date(at); return isNaN(d.getTime()) ? "—" : d.toLocaleString("en-IN", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" }); }
+/** India time, whatever zone the phone is in; Postgres text dates parse too. */
+function whenLabel(at?: string | null): string { return fmtDateTime(at) || "—"; }
 function durationLabel(sec?: number | null): string | null { if (!sec || sec <= 0) return null; const m = Math.floor(sec / 60), s = sec % 60; return m > 0 ? `${m}m ${s}s` : `${s}s`; }
 
 export default function ActivityDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const aid = String(id);
-  const { data: a, isLoading, isError, refetch } = useActivity(aid);
+  const { data: a, isLoading, isError, error, refetch } = useActivity(aid);
   const update = useUpdateActivity(aid);
   const del = useDeleteActivity();
   const timeline = useActivityTimeline(a?.subject_type, a?.subject_id);
@@ -57,7 +58,7 @@ export default function ActivityDetail() {
       <View style={{ flex: 1, backgroundColor: palette.surfaceAlt }}>
         <ScreenHeader title="Activity" />
         {/* A deleted / out-of-scope entry (404) used to leave the skeleton up for good. */}
-        {isError || !isLoading ? <ErrorState message="This activity could not be loaded." onRetry={() => refetch()} /> : (
+        {isError || !isLoading ? <ErrorState message={(error as any)?.message ?? "This activity could not be loaded."} onRetry={() => refetch()} /> : (
           <View style={{ padding: spacing.lg }}><Skeleton width="100%" height={120} /><Skeleton width="100%" height={80} style={{ marginTop: spacing.md }} /></View>
         )}
       </View>
@@ -107,7 +108,7 @@ export default function ActivityDetail() {
             <View style={[styles.kindIcon, { backgroundColor: toneColors(meta.tone).bg }]}><Feather name={asIcon(meta.icon)} size={18} color={toneColors(meta.tone).fg} /></View>
             <Pressable style={{ flex: 1 }} onPress={openClient}>
               <Text variant="body" style={{ fontWeight: fontWeight.semibold }} numberOfLines={1}>{a.subject_name ?? "—"}</Text>
-              <Text variant="caption" tone="muted">{a.subject_type ? titleCase(a.subject_type) : ""}{a.direction ? ` · ${titleCase(a.direction)}` : ""}</Text>
+              <Text variant="caption" tone="muted">{[a.subject_type ? titleCase(a.subject_type) : null, a.direction ? titleCase(a.direction) : null].filter(Boolean).join(" · ")}</Text>
             </Pressable>
             {a.status ? <StatusPill label={badge.label} tone={badge.tone} size="sm" /> : null}
           </View>

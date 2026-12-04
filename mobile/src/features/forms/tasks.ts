@@ -14,6 +14,7 @@
 
 import type { FormSpec } from "./types";
 import { istToIso, splitDue } from "../../components/form/due";
+import { parseDate } from "../../lib/format";
 
 const IST_MS = 330 * 60_000;
 const DAY_MS = 86_400_000;
@@ -21,7 +22,7 @@ const DAY_MS = 86_400_000;
 /** The India calendar day of a stored timestamp ("" when none). */
 export function istDay(v: unknown): string {
   if (!v) return "";
-  const t = new Date(String(v)).getTime();
+  const t = parseDate(String(v))?.getTime() ?? NaN;
   if (isNaN(t)) return /^\d{4}-\d{2}-\d{2}/.test(String(v)) ? String(v).slice(0, 10) : "";
   return new Date(t + IST_MS).toISOString().slice(0, 10);
 }
@@ -29,7 +30,7 @@ export function istDay(v: unknown): string {
 /** `day` at the original timestamp's India time of day; with none, UTC midnight (the web's `new Date(day)`). */
 export function onIstDay(day: string, original?: unknown): string {
   const base = Date.parse(`${day}T00:00:00Z`);
-  const orig = original ? new Date(String(original)).getTime() : NaN;
+  const orig = original ? parseDate(String(original))?.getTime() ?? NaN : NaN;
   if (isNaN(orig)) return new Date(base).toISOString();
   const intoIstDay = (((orig + IST_MS) % DAY_MS) + DAY_MS) % DAY_MS;
   return new Date(base - IST_MS + intoIstDay).toISOString();
@@ -68,7 +69,7 @@ export const taskForm: FormSpec = {
         { key: "priority", label: "Priority", type: "select", options: [{ value: "low", label: "Low" }, { value: "normal", label: "Normal" }, { value: "high", label: "High" }, { value: "urgent", label: "Urgent" }] },
         {
           key: "assigneeId", label: "Assigned to", type: "lookup", lookupEndpoint: "/api/employees", lookupEnvelope: "rows",
-          lookupLabel: (e) => e.name + (Array.isArray(e.roles) && e.roles.length ? ` · ${e.roles[0]}` : ""),
+          lookupLabel: (e) => `${e.name ?? "—"}${Array.isArray(e.roles) && e.roles.length ? ` · ${e.roles[0]}` : ""}`,
           lookupFilter: (e) => (e.status ?? "active") === "active",
         },
         { key: "entryDate", label: "Entry date", type: "date" },

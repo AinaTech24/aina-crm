@@ -23,6 +23,7 @@ import { Text } from "../ui/Text";
 import { BottomSheet } from "../ui/BottomSheet";
 import { palette, radius, spacing, fontWeight } from "../../theme/tokens";
 import { toast } from "../../lib/toast";
+import { SafeSection } from "../ErrorBoundaries";
 import { CountChip, CountChipRow } from "../../features/lists/CountChips";
 import {
   KANBAN_GAP, KANBAN_PAD, hideEmptyByDefault, kanbanColumnWidth, kanbanEndPadding, kanbanIndexAt, visibleKanbanColumns,
@@ -38,7 +39,7 @@ function isOutcome(v: unknown): v is KanbanMoveOutcome {
   return !!v && typeof v === "object" && typeof (v as KanbanMoveOutcome).message === "string";
 }
 
-export function KanbanBoard<T>({ columns, items, columnOf, keyOf, renderCard, onOpen, onMove, canMove, emptyText = "Nothing here", hideEmpty: hideEmptyProp }: {
+export function KanbanBoard<T>({ columns: columnsProp, items: itemsProp, columnOf, keyOf, renderCard, onOpen, onMove, canMove, emptyText = "Nothing here", hideEmpty: hideEmptyProp, fallbackColumn }: {
   columns: KanbanColumn[];
   items: T[];
   columnOf: (item: T) => string;
@@ -51,7 +52,13 @@ export function KanbanBoard<T>({ columns, items, columnOf, keyOf, renderCard, on
   emptyText?: string;
   /** Start with empty columns hidden. Default: when there are more than six. */
   hideEmpty?: boolean;
+  /** Where a card whose column key is unknown (a new / legacy server enum)
+   *  goes, so no card silently disappears. Default: the first column. */
+  fallbackColumn?: string;
 }) {
+  // A board must survive a server that omits its lists.
+  const columns = Array.isArray(columnsProp) ? columnsProp : [];
+  const items = Array.isArray(itemsProp) ? itemsProp : [];
   const [moving, setMoving] = useState<T | null>(null);
   // Cards moved but not yet confirmed by fresh data: key → column.
   const [pending, setPending] = useState<Record<string, string>>({});
@@ -64,8 +71,13 @@ export function KanbanBoard<T>({ columns, items, columnOf, keyOf, renderCard, on
   const chipsRef = useRef<ScrollView>(null);
   const chipX = useRef<Record<string, number>>({});
 
-  const colOf = (it: T) => pending[keyOf(it)] ?? columnOf(it);
   const byColumn = new Map<string, T[]>(columns.map((c) => [c.key, []]));
+  const fallbackKey = fallbackColumn && byColumn.has(fallbackColumn) ? fallbackColumn : columns[0]?.key;
+  const colOf = (it: T) => {
+    let k: unknown;
+    try { k = pending[keyOf(it)] ?? columnOf(it); } catch { k = undefined; }
+    return typeof k === "string" && byColumn.has(k) ? k : fallbackKey ?? "";
+  };
   for (const it of items) byColumn.get(colOf(it))?.push(it);
   const counts: Record<string, number> = {};
   for (const c of columns) counts[c.key] = byColumn.get(c.key)?.length ?? 0;
@@ -204,7 +216,7 @@ export function KanbanBoard<T>({ columns, items, columnOf, keyOf, renderCard, on
                       onAccessibilityAction={(e) => { if (e.nativeEvent.actionName === "move") startMove(it); }}
                     >
                       <View style={styles.card}>
-                        <View style={{ flex: 1 }}>{renderCard(it)}</View>
+                        <View style={{ flex: 1 }}><SafeSection label="this card">{renderCard(it)}</SafeSection></View>
                         {movable(it) ? (
                           <Pressable onPress={() => startMove(it)} hitSlop={8} accessibilityRole="button" accessibilityLabel="Move" style={styles.moveBtn}>
                             <Feather name="more-vertical" size={16} color={palette.faint} />

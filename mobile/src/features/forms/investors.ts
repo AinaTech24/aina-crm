@@ -819,9 +819,8 @@ export const investorForm: FormSpec = {
         investorId: json.id,
         familyRole: params.familyRole || undefined,
       });
-      router.replace(`/m/families/${familyId}` as any);
-    } else {
-      router.replace(`/m/investors/${json.id}` as any);
     }
+    // The app has no family screen: the new client's own page is where to land.
+    router.replace(`/m/investors/${json.id}` as any);
   },
 };

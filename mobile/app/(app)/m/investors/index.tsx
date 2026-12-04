@@ -22,7 +22,8 @@ import { Text } from "../../../../src/components/ui/Text";
 import { Button } from "../../../../src/components/ui/Button";
 import { BottomSheet } from "../../../../src/components/ui/BottomSheet";
 import { SkeletonList } from "../../../../src/components/ui/Skeleton";
-import { EmptyState, SearchEmptyState, ErrorState, NetworkErrorState } from "../../../../src/components/states";
+import { EmptyState, SearchEmptyState } from "../../../../src/components/states";
+import { LoadError } from "../../../../src/features/investors/LoadError";
 import { SavedCopyBanner } from "../../../../src/components/SavedCopyBanner";
 import { useConnectivity } from "../../../../src/state/connectivity";
 import { SwipeableClientRow } from "../../../../src/features/lists/SwipeableClientRow";
@@ -42,7 +43,6 @@ import { toast } from "../../../../src/lib/toast";
 import { inr } from "../../../../src/lib/format";
 import { useTeam } from "../../../../src/features/team/api";
 import { confirmDelete } from "../../../../src/lib/confirm";
-import { ApiError } from "../../../../src/api/client";
 import { palette, radius, spacing, fontWeight } from "../../../../src/theme/tokens";
 
 function useDebounced<T>(value: T, delay = 350): T {
@@ -102,7 +102,7 @@ export default function InvestorsList() {
   const offline = useConnectivity((s) => !s.online);
   const { rows, total } = flattenInvestors(query.data);
   const board = useInvestorBoard(apiFilters, isKanban);
-  const boardRows = board.data?.rows ?? [];
+  const boardRows = (Array.isArray(board.data?.rows) ? board.data!.rows : []).filter((r) => r && r.id);
   const stageLabel = (key: string) => CLIENT_PHASE_STAGES.find((s) => s.key === key)?.label ?? key;
   const moveClient = async (inv: Investor, toStageKey: string): Promise<KanbanMoveOutcome | undefined> => {
     if (!inv.leadId || moveStage.isPending) return undefined;
@@ -137,8 +137,8 @@ export default function InvestorsList() {
   const doDelete = (inv: Investor) => {
     setRowAction(null);
     confirmDelete(
-      { title: `Delete ${inv.name}?`, message: "The client moves to Trash and can be restored within 30 days. A client who has left but may come back is better marked as exited (open the client → More).", confirmLabel: "Delete" },
-      () => del.mutate(inv.id, { onSuccess: () => toast.success(`${inv.name} moved to Trash`) })
+      { title: `Delete ${inv.name || "this client"}?`, message: "The client moves to Trash and can be restored within 30 days. A client who has left but may come back is better marked as exited (open the client → More).", confirmLabel: "Delete" },
+      () => del.mutate(inv.id, { onSuccess: () => toast.success(`${inv.name || "Client"} moved to Trash`) })
     );
   };
 
@@ -181,7 +181,7 @@ export default function InvestorsList() {
   const renderBody = () => {
     if (isKanban) {
       if (board.isLoading) return (<><View style={{ paddingHorizontal: spacing.lg }}>{header}</View><SkeletonList count={6} /></>);
-      if (board.isError) return <ErrorState message={(board.error as any)?.message} onRetry={() => board.refetch()} />;
+      if (board.isError) return <LoadError error={board.error} onRetry={() => board.refetch()} />;
       return (
         <View style={{ flex: 1 }}>
           <View style={{ paddingHorizontal: spacing.lg }}>{header}</View>
@@ -198,7 +198,7 @@ export default function InvestorsList() {
               const money = [Number(inv.aum) > 0 ? `AUM ${inr(inv.aum)}` : null, Number(inv.activeSipAmount) > 0 ? `SIP ${inr(inv.activeSipAmount)}` : null].filter(Boolean).join(" · ");
               return (
                 <View style={{ gap: 2 }}>
-                  <Text variant="caption" style={{ fontWeight: fontWeight.semibold }} numberOfLines={1}>{inv.name}</Text>
+                  <Text variant="caption" style={{ fontWeight: fontWeight.semibold }} numberOfLines={1}>{inv.name || "Unnamed client"}</Text>
                   {ownPan(inv.pan) ? <Text variant="caption" tone="muted" numberOfLines={1}>{ownPan(inv.pan)}</Text> : null}
                   {money ? <Text variant="caption" tone="muted" numberOfLines={1}>{money}</Text> : null}
                   {!inv.leadId ? <Text variant="caption" tone="faint" numberOfLines={1}>No onboarding journey</Text> : null}
@@ -215,8 +215,7 @@ export default function InvestorsList() {
     // Rows already on the phone stay on screen when a refresh fails (no signal);
     // the banner in the header says so.
     if (query.isError && !rows.length) {
-      const net = query.error instanceof ApiError && query.error.kind !== "http";
-      return net ? <NetworkErrorState onRetry={() => query.refetch()} /> : <ErrorState message={(query.error as any)?.message} onRetry={() => query.refetch()} />;
+      return <LoadError error={query.error} onRetry={() => query.refetch()} />;
     }
     // The header floats over the list and slides away on scroll down.
     return (
@@ -269,7 +268,7 @@ export default function InvestorsList() {
         rmOptions={rmOptions}
       />
 
-      <BottomSheet visible={!!rowAction} onClose={() => setRowAction(null)} title={rowAction?.name ?? "Client"}>
+      <BottomSheet visible={!!rowAction} onClose={() => setRowAction(null)} title={rowAction?.name || "Client"}>
         {/* Reach the client without opening the record: Call arms the after-call
             prompt (outcome, notes, next follow-up); WhatsApp is logged on the
             client's timeline. */}
@@ -307,7 +306,7 @@ export default function InvestorsList() {
           icon={<Feather name="corner-up-right" size={15} color={palette.ink} />}
           onPress={() => {
             const inv = rowAction; setRowAction(null);
-            if (inv) router.push({ pathname: "/m/tasks/new", params: { relatedInvestorId: inv.id, title: "Follow up with " + inv.name } } as any);
+            if (inv) router.push({ pathname: "/m/tasks/new", params: { relatedInvestorId: inv.id, title: "Follow up with " + (inv.name || "client") } } as any);
           }}
           style={{ marginBottom: spacing.sm }}
         />
@@ -335,5 +334,5 @@ export default function InvestorsList() {
 const styles = StyleSheet.create({
   controls: { paddingTop: spacing.sm, paddingBottom: spacing.sm, gap: spacing.sm },
   toolbar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  filterBtn: { flexDirection: "row", alignItems: "center", gap: spacing.xs, backgroundColor: palette.surface, borderWidth: 1, borderColor: palette.line, borderRadius: radius.md, paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
+  filterBtn: { flexDirection: "row", alignItems: "center", gap: spacing.xs, minHeight: 44, backgroundColor: palette.surface, borderWidth: 1, borderColor: palette.line, borderRadius: radius.md, paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
 });

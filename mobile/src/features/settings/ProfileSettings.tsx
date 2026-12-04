@@ -30,7 +30,7 @@ import { errorMessage } from "../../lib/errors";
 
 export function ProfileSettings() {
   const router = useRouter();
-  const { data, isLoading, isError, refetch, isRefetching } = useProfile();
+  const { data, isLoading, isError, error, refetch, isRefetching } = useProfile();
   const signOutLocal = useSession((s) => s.signOut);
   const updateProfile = useUpdateProfile();
   const changePw = useChangePassword();
@@ -71,7 +71,7 @@ export function ProfileSettings() {
   };
 
   if (isLoading) return <View style={styles.screen}><ScreenHeader title="My profile" /><LoadingState label="Loading profile…" /></View>;
-  if (isError || !data) return <View style={styles.screen}><ScreenHeader title="My profile" /><ErrorState onRetry={refetch} /></View>;
+  if (isError || !data) return <View style={styles.screen}><ScreenHeader title="My profile" /><ErrorState message={errorMessage(error, "Couldn't load your profile.")} onRetry={refetch} /></View>;
 
   const u = data.user;
   const nameVal = name ?? u.name;
@@ -190,7 +190,7 @@ export function ProfileSettings() {
             <View key={l.type} style={styles.leaveTile}>
               <Text variant="caption" tone="muted">{l.label}</Text>
               <Text style={{ fontSize: fontSize.lg, fontWeight: fontWeight.bold, color: palette.ink, marginTop: 2 }}>
-                {l.entitlement == null ? "Unpaid" : `${l.remaining}/${l.entitlement}`}
+                {l.entitlement == null ? "Unpaid" : `${l.remaining ?? "—"}/${l.entitlement}`}
               </Text>
               {l.entitlement != null ? <Text variant="caption" tone="muted">{l.used} used</Text> : null}
             </View>

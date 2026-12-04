@@ -67,7 +67,8 @@ export function computeHoldingsTotals(src: readonly TotalsHolding[]): HoldingsTo
 
 /** The open holdings the client page totals (a fully redeemed scheme is not one). */
 export function openHoldings<T extends { netUnits: number; currentValue: number | null }>(holdings: readonly T[] | null | undefined): T[] {
-  return (holdings ?? []).filter((h) => Number(h.netUnits) > 0.0005 || (Number(h.currentValue) || 0) > 0);
+  // A jsonb-shaped surprise (an object, a null row) is no holdings, never a crash.
+  return (Array.isArray(holdings) ? holdings : []).filter((h) => h != null && (Number(h.netUnits) > 0.0005 || (Number(h.currentValue) || 0) > 0));
 }
 
 export interface ValuationLike {
@@ -87,7 +88,7 @@ export interface PercentCard { pct: number | null; approx: boolean; sub: string 
 export const pct1 = (n: number) => `${n.toFixed(1)}%`;
 
 export function valuationCards(v: ValuationLike | null | undefined): { invested: Card; gain: Card; xirr: PercentCard } {
-  const val = v ?? {};
+  const val: ValuationLike = v && typeof v === "object" ? v : {};
   const part = computeHoldingsTotals(openHoldings((val.holdings ?? []) as any));
   const partNote = `Covers ${part.costRows} of ${part.rows} schemes whose cost is on record`;
   const num = (x: number | null | undefined) => (x == null || !Number.isFinite(Number(x)) ? null : Number(x));

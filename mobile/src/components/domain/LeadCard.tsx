@@ -22,7 +22,7 @@ import { leadAmountLabel, leadFollowUp, leadStagePill, leadSubLine } from "../..
 const BAND_TONE: Record<string, string> = { hot: palette.danger, warm: palette.warning, cold: palette.muted };
 
 function BandChip({ band }: { band?: string | null }) {
-  if (!band) return null;
+  if (!band || typeof band !== "string") return null;
   const c = BAND_TONE[band] ?? palette.muted;
   return (
     <View style={[styles.band, { backgroundColor: c + "1A" }]}>

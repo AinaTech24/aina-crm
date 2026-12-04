@@ -20,6 +20,8 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
+import { parseDate } from "../../lib/format";
+import { normalizeBoard, normalizeOpportunities, normalizeOpportunity } from "./normalize";
 
 export type Pipeline = "mf" | "insurance" | "general";
 
@@ -142,7 +144,11 @@ export const BOARD_COLUMNS: Array<{ key: string; label: string; insurance?: bool
 
 /** YYYY-MM-DD in India, n days from today. */
 export const istDay = (n = 0) => new Date(Date.now() + 5.5 * 36e5 + n * 864e5).toISOString().slice(0, 10);
-export const istDayOf = (iso: string) => new Date(new Date(iso).getTime() + 5.5 * 36e5).toISOString().slice(0, 10);
+/** The India day of a moment, or null when it is not a date (a bad value never throws). */
+export const istDayOf = (iso: string | null | undefined): string | null => {
+  const d = parseDate(iso);
+  return d ? new Date(d.getTime() + 5.5 * 36e5).toISOString().slice(0, 10) : null;
+};
 
 /** stage: a board column key, e.g. "later" for the parked ones (lib/opportunities/board.ts). */
 export interface BoardFilters { status?: string; q?: string; fu?: string; mine?: boolean; stage?: string }
@@ -150,9 +156,9 @@ export interface BoardFilters { status?: string; q?: string; fu?: string; mine?:
 export function useOpportunityBoard(f: BoardFilters) {
   return useQuery({
     queryKey: ["opportunities", f],
-    queryFn: () => api.get<{ rows: BoardRow[]; kpis: BoardKpis; canWork: boolean }>("/api/opportunities", {
+    queryFn: () => api.get<unknown>("/api/opportunities", {
       status: f.status || undefined, q: f.q?.trim() || undefined, fu: f.fu || undefined, mine: f.mine ? "1" : undefined, stage: f.stage || undefined,
-    }),
+    }).then(normalizeBoard),
     placeholderData: (prev) => prev,
   });
 }
@@ -161,7 +167,7 @@ export function useOpportunity(id?: string) {
   return useQuery({
     queryKey: ["opportunity", id],
     enabled: !!id,
-    queryFn: () => api.get<{ opportunity: OpportunityView }>(`/api/opportunities/${id}`).then((r) => r.opportunity),
+    queryFn: () => api.get<{ opportunity?: unknown }>(`/api/opportunities/${id}`).then((r) => normalizeOpportunity(r?.opportunity)),
   });
 }
 
@@ -169,16 +175,27 @@ export function useClientOpportunities(investorId?: string) {
   return useQuery({
     queryKey: ["client-opportunities", investorId],
     enabled: !!investorId,
-    queryFn: () => api.get<{ items: OpportunityView[]; assignees: Staff[] | { list?: Staff[] }; staff: Staff[]; me: string; canWork: boolean }>(`/api/investors/${investorId}/opportunities`),
+    queryFn: () => api.get<{ items?: unknown; assignees?: Staff[] | { list?: Staff[] }; staff?: unknown; me?: string; canWork?: boolean }>(`/api/investors/${investorId}/opportunities`)
+      .then((r) => ({
+        items: normalizeOpportunities(r?.items),
+        assignees: r?.assignees ?? [],
+        staff: staffList(r?.staff),
+        me: typeof r?.me === "string" ? r.me : undefined,
+        canWork: !!r?.canWork,
+      })),
   });
 }
 
 /** Who an opportunity of this client can be given to (GET's `assignees`). */
-export const assigneeList = (a: unknown): Staff[] => (Array.isArray(a) ? a : Array.isArray((a as any)?.list) ? (a as any).list : []);
+export const assigneeList = (a: unknown): Staff[] => staffList(Array.isArray(a) ? a : (a as any)?.list);
+/** People with an id and a name; anything else dropped. */
+export const staffList = (a: unknown): Staff[] =>
+  (Array.isArray(a) ? a : []).filter((s) => s && typeof s.id === "string").map((s) => ({ id: s.id, name: typeof s.name === "string" && s.name.trim() ? s.name : "—" }));
 
 function useRefresh() {
   const qc = useQueryClient();
-  return (v?: OpportunityView) => {
+  return (raw?: unknown) => {
+    const v = raw ? normalizeOpportunity(raw) : null;
     if (v) qc.setQueryData(["opportunity", v.id], v);
     qc.invalidateQueries({ queryKey: ["opportunities"] });
     qc.invalidateQueries({ queryKey: ["client-opportunities"] });

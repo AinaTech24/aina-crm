@@ -13,7 +13,7 @@ import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { Text } from "../../../components/ui/Text";
 import { palette, spacing, fontWeight } from "../../../theme/tokens";
-import { fmtDate, fmtDateTime, titleCase } from "../../../lib/format";
+import { fmtDate, fmtDateTime } from "../../../lib/format";
 import { toast } from "../../../lib/toast";
 import { api } from "../../../api/client";
 import { queuedPatch } from "../../../lib/offlineQueue";
@@ -21,6 +21,7 @@ import { useMe } from "../../../api/me";
 import { statusMessage, statusUndo } from "../../lists/taskUndo";
 import { Section, Empty } from "./primitives";
 import { canCompleteTask, isOverdue, openClientTasks, upcomingMeetings } from "../client-work";
+import { safeTitle, textOf } from "../safe";
 
 const SHOW = 6;
 
@@ -79,8 +80,8 @@ export function ClientWork({ d, id }: { d: any; id: string }) {
           const can = !pending && canCompleteTask(t, me?.user?.id, me?.capabilities);
           return (
             <View key={t.id} style={styles.row}>
-              <Pressable style={{ flex: 1 }} onPress={() => router.push(`/m/tasks/${t.id}` as any)} accessibilityRole="button" accessibilityLabel={`Open task ${t.title ?? ""}`}>
-                <Text style={{ fontWeight: fontWeight.medium, color: palette.ink }} numberOfLines={2}>{t.title ?? "Task"}</Text>
+              <Pressable style={{ flex: 1 }} onPress={() => router.push(`/m/tasks/${t.id}` as any)} accessibilityRole="button" accessibilityLabel={`Open task ${textOf(t.title)}`}>
+                <Text style={{ fontWeight: fontWeight.medium, color: palette.ink }} numberOfLines={2}>{textOf(t.title) || "Task"}</Text>
                 <Text variant="secondary" style={late ? { color: palette.danger } : undefined} numberOfLines={1}>
                   {pending ? "Awaiting approval" : t.dueAt ? `${late ? "Overdue · " : ""}${fmtDate(t.dueAt)}` : "No due date"}
                 </Text>
@@ -92,7 +93,7 @@ export function ClientWork({ d, id }: { d: any; id: string }) {
                   hitSlop={6}
                   style={styles.done}
                   accessibilityRole="button"
-                  accessibilityLabel={`Complete ${t.title ?? "task"}`}
+                  accessibilityLabel={`Complete ${textOf(t.title) || "task"}`}
                 >
                   {busy === t.id ? <ActivityIndicator size="small" color={palette.brand} /> : <Feather name="check-circle" size={22} color={busy ? palette.faint : palette.success} />}
                 </Pressable>
@@ -112,8 +113,8 @@ export function ClientWork({ d, id }: { d: any; id: string }) {
           <Pressable key={m.id} style={styles.row} onPress={() => router.push(`/m/review-meetings/${m.id}` as any)} accessibilityRole="button">
             <Feather name="calendar" size={16} color={palette.brand} />
             <View style={{ flex: 1 }}>
-              <Text style={{ fontWeight: fontWeight.medium, color: palette.ink }} numberOfLines={1}>{m.subject || titleCase(m.meetingType) || "Meeting"}</Text>
-              <Text variant="secondary" numberOfLines={1}>{[fmtDateTime(m.meetingDate), m.meetingMode ? titleCase(m.meetingMode) : null].filter(Boolean).join(" · ")}</Text>
+              <Text style={{ fontWeight: fontWeight.medium, color: palette.ink }} numberOfLines={1}>{textOf(m.subject) || safeTitle(m.meetingType) || "Meeting"}</Text>
+              <Text variant="secondary" numberOfLines={1}>{[fmtDateTime(m.meetingDate), safeTitle(m.meetingMode) || null].filter(Boolean).join(" · ")}</Text>
             </View>
             <Feather name="chevron-right" size={16} color={palette.faint} />
           </Pressable>
