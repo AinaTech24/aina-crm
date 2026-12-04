@@ -238,6 +238,20 @@ describe("Zoho Meetings → review meeting", () => {
     expect(m.skip).toBe("Linked to a lead or deal, not a contact");
   });
 
+  it("parity: keeps a past Scheduled meeting scheduled and takes lead / no-contact meetings", () => {
+    const past = mapZohoMeeting({ ...base, "Meeting Status": "Scheduled" }, NOW, { parity: true });
+    expect(past.status).toBe("scheduled");
+    expect(past.closedAsPast).toBe(false);
+    const lead = mapZohoMeeting({ ...base, "Contact Name.id": "", "Contact Name": "", "Related To": "Some Lead", "Related To.id": "zcrm_77" }, NOW, { parity: true });
+    expect(lead.skip).toBeNull();
+    expect(lead.noContact).toBe("Linked to a lead or deal, not a contact");
+    expect(lead.relatedZohoId).toBe("77");
+    expect(lead.relatedName).toBe("Some Lead");
+    const nobody = mapZohoMeeting({ ...base, "Contact Name.id": "", "Contact Name": "" }, NOW, { parity: true });
+    expect(nobody.skip).toBeNull();
+    expect(nobody.noContact).toBe("No contact on the meeting");
+  });
+
   it("puts an all-day meeting at 10:00 IST for an hour", () => {
     const m = mapZohoMeeting({ ...base, From: "2026-03-15", To: "2026-03-15", "All day": "true" }, NOW);
     expect(m.start?.toISOString()).toBe("2026-03-15T04:30:00.000Z");
