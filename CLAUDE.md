@@ -654,6 +654,9 @@ One rule, in India time: `lib/tasks/due.ts` (pure) and its SQL twins `lib/tasks/
 - **Alerts about lateness wait for the working day**: the overdue alert goes from 10:00 the morning after
   (`TASK_OVERDUE_ALERT_BEFORE`), and the escalation ladder runs only from 10:00 (`workingDayStarted()`), counting its hours
   from the end of the due date (`dueEndSql`).
+- **Never print a time for a date-only due** (2026-12-04): it is stored at midnight UTC, which reads as 5:30 am. Use
+  `lib/tasks/due-label.ts` — dashboards (Top actions, Upcoming 7 days) and alerts show the task's reminder instead,
+  or the date alone.
 
 ## Tasks — entry date and closed date
 
