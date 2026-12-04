@@ -17,7 +17,7 @@ import { History, ListFilter, Loader2, Pencil, ClipboardCheck, Check, MessageSqu
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/Dialog";
 import type { ChangeLine } from "@/lib/tasks/history-format";
 
-type Entry = { id: string; at: string; actorName: string | null; event: string; changes: ChangeLine[] };
+type Entry = { id: string; at: string; actorName: string | null; event: string; changes: ChangeLine[]; note?: string };
 type Timeline = { entries: Entry[]; earlierEditsNotItemised: boolean };
 
 type Item = {
@@ -28,6 +28,8 @@ type Item = {
   topic: string;
   created: boolean;
   change?: ChangeLine;
+  /** A second line under the sentence. */
+  note?: string | null;
 };
 
 const TZ = "Asia/Kolkata";
@@ -45,11 +47,11 @@ function flatten(t: Timeline): Item[] {
   for (const e of t.entries) {
     const actor = e.actorName ?? "System";
     if (e.event === "created") {
-      out.push({ key: e.id, at: e.at, actor, topic: "Created", created: true });
+      out.push({ key: e.id, at: e.at, actor, topic: "Created", created: true, note: e.note });
       continue;
     }
     for (const c of e.changes) {
-      out.push({ key: `${e.id}:${c.field}`, at: e.at, actor, topic: topicOf(c), created: false, change: c });
+      out.push({ key: `${e.id}:${c.field}`, at: e.at, actor, topic: topicOf(c), created: false, change: c, note: c.note });
     }
   }
   return out;
@@ -232,7 +234,7 @@ export function TimelineButton({ url, createdLabel, description, unavailable, ea
                           </div>
                           <div className="min-w-0 flex-1 pt-1 text-sm text-muted-foreground">
                             <Sentence item={i} createdLabel={createdLabel} />
-                            {i.change?.note && <div className="mt-1 break-words border-l-2 pl-3">{i.change.note}</div>}
+                            {i.note && <div className="mt-1 break-words border-l-2 pl-3">{i.note}</div>}
                             <div className="mt-0.5 text-xs text-muted-foreground/80">
                               by <span className="font-medium text-foreground/80">{i.actor}</span> · {fmtDay(i.at)}
                             </div>

@@ -15,6 +15,7 @@ import type { ChangeLine, RawChange } from "@/lib/tasks/history-format";
 import {
   describeOpportunityChanges, describeStageMove, describeTaskChanges, describeTaskCreated, type OpportunityLookups,
 } from "./history-format";
+import { OPPORTUNITY_SOURCE_LABELS, type OpportunitySource } from "./products";
 
 export type OpportunityTimelineEntry = {
   id: string;
@@ -24,6 +25,8 @@ export type OpportunityTimelineEntry = {
   actorName: string | null;
   event: "created" | "updated";
   changes: ChangeLine[];
+  /** Under the opening line: how it was opened. */
+  note?: string;
 };
 
 export type OpportunityTimeline = {
@@ -42,9 +45,9 @@ const cleanName = (n: string) => n.replace(/\s*\([^)]*\)\s*$/, "") || n;
 
 export async function loadOpportunityTimeline(tx: Tx, tenantId: string, id: string): Promise<OpportunityTimeline | null> {
   const opp = (await tx.execute(sql`
-    SELECT created_at, updated_at, created_by FROM client_opportunities
+    SELECT created_at, updated_at, created_by, source FROM client_opportunities
      WHERE id = ${id}::uuid AND tenant_id = ${tenantId}::uuid
-  `)).rows[0] as { created_at: string | Date; updated_at: string | Date; created_by: string | null } | undefined;
+  `)).rows[0] as { created_at: string | Date; updated_at: string | Date; created_by: string | null; source: string } | undefined;
   if (!opp) return null;
 
   const own = (await tx.execute(sql`
@@ -125,6 +128,7 @@ export async function loadOpportunityTimeline(tx: Tx, tenantId: string, id: stri
     actorName: nameOf(created ? created.actor_user_id : opp.created_by),
     event: "created",
     changes: [],
+    note: `Came from: ${OPPORTUNITY_SOURCE_LABELS[opp.source as OpportunitySource] ?? opp.source}`,
   });
   for (const r of own) {
     if (r.event !== "updated") continue;

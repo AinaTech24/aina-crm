@@ -450,7 +450,8 @@ the client page's Overview tab.
   wording in `history-format.ts`; access = the opportunity's). It merges the opportunity's own creation and edits
   (`opportunity_history`, written by the `client_opportunities_record_history` trigger — never by application code),
   every stage move with its remark (`blueprint_stage_history`) and its tasks' creation / status / due date / assignee
-  changes (`task_history`; never comments or remarks). To track another column add it to the trigger in a NEW migration
+  changes (`task_history`; never comments or remarks). "Opportunity Opened" says where it came from (`source`;
+  the new-lead form's link carries `from=enquiry`, else a link with a product reads as the Cross-sell card). To track another column add it to the trigger in a NEW migration
   and to `history-format.ts`. Field edits made before 0312 are not itemised; the popup says so. A write path with no
   signed-in `app.user_id` reads as "System" (`actAs`).
 - **Delete** (2026-11-25, `lib/opportunities/delete.ts`, `DELETE /api/opportunities/[id]`, `POST /api/opportunities/bulk`):

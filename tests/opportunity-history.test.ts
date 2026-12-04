@@ -98,6 +98,12 @@ describe("wiring", () => {
     expect(sql).toContain("RAISE WARNING"); // a history failure never fails the save
   });
 
+  it("the opening line says where the opportunity came from", () => {
+    expect(read("src/lib/opportunities/history.ts")).toContain("note: `Came from: ${OPPORTUNITY_SOURCE_LABELS");
+    expect(read("src/app/dashboard/leads/new/page.tsx")).toContain("?opportunity=new&from=enquiry");
+    expect(read("src/components/opportunities/OpportunitiesPanel.tsx")).toContain('fromEnquiry ? "lead_match"');
+  });
+
   it("the page has the button and the route checks access to the opportunity", () => {
     expect(read("src/app/dashboard/opportunities/[id]/page.tsx")).toContain("<OpportunityTimelineButton");
     const route = read("src/app/api/opportunities/[id]/history/route.ts");
