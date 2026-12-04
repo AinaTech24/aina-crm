@@ -51,7 +51,7 @@ export interface OpportunityView {
   gate: Prerequisite[];
   canSync: boolean;
   meeting: { id: string; at: string; status: string; mode: string | null } | null;
-  stepTasks: Array<{ stage: string; title: string; assigneeName: string | null; dueAt: string | null }>;
+  stepTasks?: Array<{ stage: string; title: string; assigneeName: string | null; dueAt: string | null }>;
   /** The insurance journey it was opened on (general & health, or life), else null.
    *  Optional: an older CRM server does not send it. */
   journey?: InsuranceJourney | null;

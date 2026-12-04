@@ -169,9 +169,9 @@ export function OpportunityCard({ o, canWork, staff, showClient, clientName }: {
         </View>
       ) : null}
 
-      {open && o.stepTasks.length > 0 ? (
+      {open && (o.stepTasks?.length ?? 0) > 0 ? (
         <View style={{ marginTop: spacing.sm }}>
-          {o.stepTasks.map((t, i) => (
+          {(o.stepTasks ?? []).map((t, i) => (
             <Text key={i} variant="caption" tone="muted">• {t.title}{t.assigneeName ? ` — ${t.assigneeName}` : ""}{t.dueAt ? `, due ${fmtDate(t.dueAt)}` : ""}</Text>
           ))}
         </View>
