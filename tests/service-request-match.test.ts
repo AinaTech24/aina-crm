@@ -35,9 +35,15 @@ describe("pickFormClient", () => {
     expect(pickFormClient([c("a", "Asha", { nameAsPerPan: "Asha Ramesh Mehta" })], "Asha Ramesh Mehta")?.id).toBe("a");
   });
 
-  it("never links by part of a name, one word, or a shared name", () => {
+  it("links a one-word name that is the client's whole name", () => {
+    expect(pickFormClient([c("a", "Test"), c("b", "Test Two")], "test")).toMatchObject({ id: "a", nameOnly: true });
+  });
+
+  it("never links by part of a name or a shared name", () => {
     expect(pickFormClient([c("a", "Asha R Mehta")], "Asha Mehta")).toBeNull();
-    expect(pickFormClient([c("a", "Test")], "Test")).toBeNull();
+    expect(pickFormClient([c("a", "Asha Mehta")], "Asha")).toBeNull();
+    expect(pickFormClient([c("a", "Test"), c("b", "TEST")], "Test")).toBeNull();
+    expect(pickFormClient([c("a", "Dr")], "Dr")).toBeNull();
     expect(pickFormClient([c("a", "Asha Mehta"), c("b", "Mehta Asha")], "Asha Mehta")).toBeNull();
     expect(pickFormClient([], "Asha Mehta")).toBeNull();
   });

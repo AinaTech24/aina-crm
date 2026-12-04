@@ -7,7 +7,8 @@
  *   2. several share it (a family) → the one whose name was typed, else the one
  *      holding BOTH the email and the mobile;
  *   3. nobody has either → the one client with exactly that full name (any word
- *      order, honorifics ignored; at least two words).
+ *      order, honorifics ignored). A one-word name counts when it is the
+ *      client's whole name (the firm's decision of 2026-12-04).
  * Anything still ambiguous stays unlinked: a wrong client is worse than none.
  */
 import { nameMatchKey } from "@/lib/rta/client-match";
@@ -45,9 +46,7 @@ export function pickFormClient(candidates: MatchCandidate[], typedName: string):
   const contact = candidates.filter((c) => c.byEmail || c.byPhone);
   const picked = contact.length
     ? only(contact) ?? only(contact.filter(sameName)) ?? only(contact.filter(hasWords)) ?? only(contact.filter((c) => c.byEmail && c.byPhone))
-    : words.length >= 2
-      ? only(candidates.filter(sameName))
-      : null;
+    : only(candidates.filter(sameName));
   if (!picked) return null;
   return { id: picked.id, rmId: picked.rmId, byEmail: picked.byEmail, nameOnly: !picked.byEmail && !picked.byPhone };
 }

@@ -1140,7 +1140,8 @@ off, or replace the link).
 - **Linking** (2026-12-04, `match-client.ts`, pure): the one live client with
   the mobile (any of their numbers) or email typed; several sharing it → the one
   whose name was typed, else the one with both; nobody has either → the one
-  client with exactly that full name (two words at least). Ambiguous stays
+  client with exactly that full name (one word counts when it is the whole
+  name — the firm's decision of 2026-12-04). Ambiguous stays
   unlinked, and the list shows the typed name with "(not linked)". A name-only
   link says so on the timeline and in the notification, and only an identical
   resend is answered with an existing service ID. It then goes to that client's

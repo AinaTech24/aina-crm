@@ -116,7 +116,7 @@ async function matchClient(tx: Tx, tenantId: string, s: Pick<ServiceSubmission, 
   const words = nameMatchKey(s.name).split(" ").filter(Boolean);
   const holds = (column: ReturnType<typeof sql.raw>) =>
     sql.join(words.map((w) => sql`upper(coalesce(${column}, '')) LIKE ${"%" + w + "%"}`), sql` AND `);
-  const byName = words.length >= 2 ? sql`(${holds(sql.raw("name"))}) OR (${holds(sql.raw("name_as_per_pan"))})` : sql`false`;
+  const byName = words.length ? sql`(${holds(sql.raw("name"))}) OR (${holds(sql.raw("name_as_per_pan"))})` : sql`false`;
 
   const r = await tx.execute(sql`
     SELECT id::text AS id, rm_id::text AS "rmId", name, name_as_per_pan AS "nameAsPerPan",
