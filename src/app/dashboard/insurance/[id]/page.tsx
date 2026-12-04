@@ -25,6 +25,8 @@ import { RecordProvenance } from "@/components/common/RecordProvenance";
 import { cellText, policyDetailLines, policyDetailTables } from "@/lib/insurance/extra-fields";
 import { insuranceExtraFieldsOn } from "@/lib/insurance/extra-fields-server";
 import { registerHref, SEGMENT_LABEL, segmentOfType, withSegment } from "@/lib/insurance/segment";
+import { loadTenantLicense } from "@/lib/auth/license";
+import { PREMIUM_YEARS_FLAG, PREMIUM_YEARS_LABEL, usesPremiumYears } from "@/lib/insurance/premium-years";
 
 const TYPE_LABEL: Record<string, string> = {
   term: "Term Life",
@@ -100,6 +102,8 @@ export default async function InsuranceDetailPage({
   try { requireFamilyView(session); familyLink = true; } catch { /* no access to the Families pages: show the name only */ }
   const familyName = fam ? (fam.name || (fam.head ? `${fam.head} Family` : "Family")) : null;
   const side = segmentOfType(p.policyType);
+  const license = await loadTenantLicense(session.tenantId, session.roles);
+  const premiumYears = usesPremiumYears(license.featureFlags?.[PREMIUM_YEARS_FLAG] === true, p.policyType);
   const dueSoon =
     p.status === "active" &&
     p.nextPremiumDueDate &&
@@ -232,7 +236,7 @@ export default async function InsuranceDetailPage({
         <div className="grid grid-cols-4 gap-3 text-xs">
           <KV label="Policy start" value={p.policyStartDate ? formatDate(p.policyStartDate) : "—"} />
           <KV
-            label="Policy term"
+            label={premiumYears ? PREMIUM_YEARS_LABEL : "Policy term"}
             value={p.policyTermYears != null ? `${p.policyTermYears} yrs` : "—"}
           />
           <KV

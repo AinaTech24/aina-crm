@@ -91,6 +91,7 @@ import { ProfileMenu } from "@/components/layout/ProfileMenu";
 import { ToastProvider } from "@/components/ui/Toast";
 import { FirmFlagsProvider } from "@/components/common/FirmFlags";
 import { NOMINEE_IDENTITY_FLAG } from "@/lib/investors/nominee-identity";
+import { PREMIUM_YEARS_FLAG } from "@/lib/insurance/premium-years";
 import { ConfirmProvider } from "@/components/ui/ConfirmProvider";
 import { buildTenantThemeCss } from "@/lib/branding/theme";
 import { overdueTaskSql } from "@/lib/metrics/tasks";
@@ -760,7 +761,10 @@ export default async function DashboardLayout({ children }: { children: React.Re
   return (
     <ToastProvider>
     <ConfirmProvider>
-    <FirmFlagsProvider flags={{ [NOMINEE_IDENTITY_FLAG]: license.featureFlags?.[NOMINEE_IDENTITY_FLAG] === true }}>
+    <FirmFlagsProvider flags={{
+      [NOMINEE_IDENTITY_FLAG]: license.featureFlags?.[NOMINEE_IDENTITY_FLAG] === true,
+      [PREMIUM_YEARS_FLAG]: license.featureFlags?.[PREMIUM_YEARS_FLAG] === true,
+    }}>
       {/* Per-tenant theme override — re-declares the brand CSS variables on
           :root. Rendered after globals.css in document order, so it wins. */}
       {themeCss && (

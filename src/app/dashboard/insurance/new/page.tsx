@@ -39,7 +39,10 @@ import {
 import { InvestorLookup } from "@/components/common/InvestorLookup";
 import { PolicyFamilyPanel } from "@/components/insurance/PolicyFamilyPanel";
 import { ageFromDob } from "@/lib/insurance/family-panel";
-import { expiryFromTerm } from "@/lib/insurance/term";
+import {
+  followTerm, NO_TERM_DATES, PREMIUM_YEARS_FLAG, PREMIUM_YEARS_LABEL, termDates, usesPremiumYears, type TermDates,
+} from "@/lib/insurance/premium-years";
+import { useFirmFlag } from "@/components/common/FirmFlags";
 import {
   DEFAULT_TYPE, parseSegment, registerHref, SEGMENT_LABEL, SEGMENTS, segmentOfType, withSegment, type Segment,
 } from "@/lib/insurance/segment";
@@ -229,6 +232,13 @@ function NewInsuranceForm() {
   const side = segmentOfType(form.policyType);
   const sideRef = useRef<Segment>(side);
   sideRef.current = side;
+  // A firm that reads the term as "No of Years Premium Paid" on General policies.
+  const premiumYearsFirm = useFirmFlag(PREMIUM_YEARS_FLAG);
+  const premiumYears = usesPremiumYears(premiumYearsFirm, form.policyType);
+  /** The dates last filled from start + years; a date still equal to one follows. */
+  const autoDates = useRef<TermDates>(NO_TERM_DATES);
+  /** A saved policy's start and years, under that rule: opening it changes no date. */
+  const savedBasis = useRef<string | null>(null);
   /** Someone (the link, the saved policy, the person or a document) has chosen
    *  the side; a document of the other side then asks before switching. */
   const sideChosen = useRef(Boolean(opened || editId));
@@ -268,6 +278,16 @@ function NewInsuranceForm() {
         const data = await res.json();
         if (!active) return;
         setInvestor({ id: data.investorId, name: data.investorName || "Unknown Client" });
+        if (usesPremiumYears(premiumYearsFirm, data.policyType || "term")) {
+          const start = toYmd(data.policyStartDate);
+          const years = data.policyTermYears != null ? String(data.policyTermYears) : "";
+          savedBasis.current = `${start}|${years}`;
+          // An expiry saved under the ordinary rule was filled automatically too:
+          // it follows once start or years are changed.
+          const ordinary = termDates(start, years, false).maturityDate;
+          const filled = termDates(start, years, true);
+          autoDates.current = toYmd(data.maturityDate) === ordinary ? { ...filled, maturityDate: ordinary } : filled;
+        }
         setForm({
           policyNumber: data.policyNumber || "",
           insurer: data.insurer || "",
@@ -552,25 +572,31 @@ function NewInsuranceForm() {
     return amt ? annualFrom(amt, form.premiumFrequency) : null;
   }, [form.premiumAmount, form.premiumFrequency]);
 
-  // The expiry follows start + term (the day before the anniversary) until the
-  // person types an expiry of their own — a typed or read-off date is never overwritten.
-  const autoExpiry = useRef<string>("");
+  // The expiry — and, under "No of Years Premium Paid", the next premium due —
+  // follows start + term until the person types a date of their own: a typed or
+  // read-off date is never overwritten (lib/insurance/premium-years.ts).
   useEffect(() => {
-    const next = expiryFromTerm(form.policyStartDate, form.policyTermYears);
-    if (!next) return;
-    setForm((f) => {
-      const free = f.maturityDate === "" || f.maturityDate === autoExpiry.current;
-      if (!free || f.maturityDate === next) { if (f.maturityDate === next) autoExpiry.current = next; return f; }
-      autoExpiry.current = next;
-      return { ...f, maturityDate: next };
-    });
-  }, [form.policyStartDate, form.policyTermYears]);
+    if (savedBasis.current !== null) {
+      if (premiumYears && savedBasis.current === `${form.policyStartDate}|${form.policyTermYears}`) return;
+      savedBasis.current = null;
+    }
+    const { dates, auto } = followTerm(
+      { maturityDate: form.maturityDate, nextPremiumDueDate: form.nextPremiumDueDate },
+      autoDates.current,
+      { startISO: form.policyStartDate, years: form.policyTermYears, premiumYears },
+    );
+    autoDates.current = auto;
+    if (dates.maturityDate !== form.maturityDate || dates.nextPremiumDueDate !== form.nextPremiumDueDate) {
+      setForm((f) => ({ ...f, ...dates }));
+    }
+  }, [form.policyStartDate, form.policyTermYears, premiumYears]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  function autoMaturity() {
-    const next = expiryFromTerm(form.policyStartDate, form.policyTermYears);
+  /** The "Auto from …" links: put the worked-out date back over a typed one. */
+  function autoFill(field: keyof TermDates) {
+    const next = termDates(form.policyStartDate, form.policyTermYears, premiumYears)[field];
     if (!next) return;
-    autoExpiry.current = next;
-    set("maturityDate", next);
+    autoDates.current = { ...autoDates.current, [field]: next };
+    set(field, next);
   }
 
   async function save() {
@@ -864,7 +890,7 @@ function NewInsuranceForm() {
             setValue={(v) => set("policyStartDate", v)}
           />
           <Field
-            label="Policy term (years)"
+            label={premiumYears ? PREMIUM_YEARS_LABEL : "Policy term (years)"}
             type="number"
             placeholder={isLife ? "30" : "1"}
             value={form.policyTermYears}
@@ -884,17 +910,28 @@ function NewInsuranceForm() {
             <DateField label={side === "life" ? "Maturity date" : "Expiry date"} value={form.maturityDate} setValue={(v) => set("maturityDate", v)} />
             <button
               type="button"
-              onClick={autoMaturity}
+              onClick={() => autoFill("maturityDate")}
               className="text-2xs text-brand-cyan-deep hover:underline mt-1 text-left"
             >
-              ⤷ Auto from start + term
+              {premiumYears ? "⤷ Auto from start + years paid" : "⤷ Auto from start + term"}
             </button>
           </div>
-          <DateField
-            label="Next premium / renewal due"
-            value={form.nextPremiumDueDate}
-            setValue={(v) => set("nextPremiumDueDate", v)}
-          />
+          <div className="flex flex-col">
+            <DateField
+              label="Next premium / renewal due"
+              value={form.nextPremiumDueDate}
+              setValue={(v) => set("nextPremiumDueDate", v)}
+            />
+            {premiumYears && (
+              <button
+                type="button"
+                onClick={() => autoFill("nextPremiumDueDate")}
+                className="text-2xs text-brand-cyan-deep hover:underline mt-1 text-left"
+              >
+                ⤷ Auto from start + years paid − 1 day
+              </button>
+            )}
+          </div>
         </div>
       </Section>
 

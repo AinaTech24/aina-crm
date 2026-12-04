@@ -1037,6 +1037,15 @@ twin `segment-sql.ts` are the only definition — never list the life types agai
   before switching.
 - Dashboards, reports and the client page are unchanged (both sides).
 
+## "No of Years Premium Paid" — a per-firm switch (2026-12-04)
+
+Ahpal Financial Services. Firm switch `insurancePremiumYearsPaid` (group Insurance; on for ARN-320014 by migration
+0314), **General policy types only** (`lib/insurance/premium-years.ts`, pure and tested). The stored field is still
+`policy_term_years`; the form and the policy page call it "No of Years Premium Paid", and the form fills next premium /
+renewal due = start + N years − 1 day and expiry = start + N years (no minus one, unlike the ordinary rule). A typed or
+document-read date is kept; opening a saved policy changes no date until its start or years are changed. Life policies and
+other firms are unchanged. Exports, the import sheet and "Mark renewed" are unchanged.
+
 ## Policy upload → auto-fill (2026-11-05)
 
 `POST /api/insurance/extract` reads a policy PDF / photo (`lib/insurance/extract/`:
