@@ -1311,6 +1311,16 @@ catalog — Payroll is gated by its capabilities, My pay is self-only.
   number) and the PF ECR v2 / ESIC files (`lib/payroll/filings.ts`, approved
   runs, `payroll.manage`, audited). Every result carries `statutory` wages.
 
+## Schemes: Regular Plan, Growth option only — a per-firm switch (2026-12-04)
+
+Shah Financial Services. Firm switch `regularGrowthSchemesOnly` (group Schemes; on for ARN-173086 by migration 0311).
+The rule is `isRegularGrowth` and its SQL twin in `lib/schemes/regular-growth.ts`; `regularGrowthOnly(session)`
+(`regular-growth-server.ts`) says whether it applies. It filters on READ — the Scheme Master page, export and
+shortlisted report, both sources of `/api/mf/schemes`, the AMC counts, the MF Scheme Catalog — and Sync from AMFI
+and manual add / edit take only such schemes. No row is deleted; holdings, transactions and the Zoho import's
+matching are not filtered. A new reader of `scheme_master` must apply it. Because every picker is filtered, a
+"switch from" or redemption of a Direct / IDCW holding cannot pick that scheme.
+
 ## Families made by the CRM itself — a per-firm switch (2026-11-23)
 
 Shah Financial Services keeps its families by hand. The ONLY automatic creator is the RTA
