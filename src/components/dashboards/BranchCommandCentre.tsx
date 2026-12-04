@@ -347,7 +347,7 @@ export async function BranchCommandCentre({
 
         {/* Analysis · data quality + risk profile */}
         <Suspense fallback={<Loading order="rest" />}>
-          <QualityBand run={run} w={w} ledgerP={ledgerP} voice={voice} rmHref={rmHref} />
+          <QualityBand run={run} w={w} ledgerP={ledgerP} voice={voice} rmHref={rmHref} tenantId={session.tenantId} />
         </Suspense>
 
         {/* Reviews · month on month */}
@@ -613,13 +613,14 @@ async function ServiceBand({
 }
 
 async function QualityBand({
-  run, w, ledgerP, voice, rmHref,
+  run, w, ledgerP, voice, rmHref, tenantId,
 }: {
-  run: Run; w: MyWindow; ledgerP: Promise<RmLedgerRow[]>; voice: Voice; rmHref: (id: string) => string;
+  run: Run; w: MyWindow; ledgerP: Promise<RmLedgerRow[]>; voice: Voice; rmHref: (id: string) => string; tenantId: string;
 }) {
-  const ledger = await ledgerP;
+  // We Care (2026-12-04): Category / Profession / Company gaps count heads and individuals only — their flag.
+  const [ledger, headsOnly] = await Promise.all([ledgerP, zohoImportEnabled(tenantId).catch(() => false)]);
   const [quality, risk] = await run(async (tx) => [
-    await loadDataQuality(tx, w),
+    await loadDataQuality(tx, w, { headsAndIndividualsOnly: headsOnly }),
     await loadRiskDesk(tx, w),
   ] as const);
   const scope = w.scope as Extract<BookScope, { kind: "branch" }>;
