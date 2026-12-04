@@ -367,8 +367,16 @@ export async function runMatrix(
   const res = await tx.execute(bindCompiled(text, q.params));
   const raw = res.rows as Array<{ row_key: string | null; col_key?: string | null; val: unknown }>;
   const rowLabel = (k: string) => groupDef.labelOf(k);
-  const sortRows = <T extends { total: number }>(rows: T[]) =>
-    opts.matrix.rowSort === "total" ? [...rows].sort((a, b) => b.total - a.total) : rows;
+  const rank = (k: string) => {
+    const i = groupDef.order?.indexOf(k) ?? -1;
+    return i < 0 ? Number.MAX_SAFE_INTEGER : i;
+  };
+  const sortRows = <T extends { key: string; total: number }>(rows: T[]) =>
+    opts.matrix.rowSort === "total"
+      ? [...rows].sort((a, b) => b.total - a.total)
+      : groupDef.order
+        ? [...rows].sort((a, b) => rank(a.key) - rank(b.key))
+        : rows;
 
   if (pivotDef) {
     const colSet = new Set<string>();

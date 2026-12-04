@@ -54,6 +54,8 @@ export interface FieldDef {
   branch?: true;
   /** The NAME of the desk a row belongs to (a sub-team inside a branch, e.g. Anand 1) — the Branch picker lists desks too. One per subject. */
   desk?: true;
+  /** A report grouped by this enum lists its rows in `enumValues` order, not A–Z (a sheet's fixed row order). */
+  ordered?: true;
 }
 
 export interface SubjectCatalog {
@@ -492,6 +494,17 @@ export const taskCatalog: SubjectCatalog = {
     // Zoho Task Tracker's own request fields, kept in tasks.meta by the import (We Care Back Office report, 2026-11-21).
     { key: "request_for", label: "Request for", type: "string", sql: "NULLIF(btrim(tk.meta->>'zohoRequest'), '')", ops: COMMON_STRING_OPS },
     { key: "request_type", label: "Request type", type: "string", sql: "NULLIF(btrim(tk.meta->>'zohoType'), '')", ops: COMMON_STRING_OPS },
+    // The rows of We Care's "BACK-OFFICE Work - Other Services" sheet, in the sheet's order (2026-12-04):
+    // Zoho Task Tracker's "Request for" values gathered under each row. Any other request reads blank.
+    {
+      key: "back_office_service",
+      label: "Back-office service",
+      type: "enum",
+      sql: "(SELECT CASE WHEN r = 'ucc/iin' THEN 'No. of IIN' WHEN r = 'can' THEN 'No. of CAN' WHEN r IN ('bank details change', 'bank details change & add') THEN 'Bank Change' WHEN r = 'name change' THEN 'Name Change' WHEN r = 'email change' THEN 'Email Change' WHEN r = 'mobile change' THEN 'Mobile Change' WHEN r = 'switch' THEN 'Switch' WHEN r = 'swp' THEN 'SWP' WHEN r = 'swp stop' THEN 'SWP Stop' WHEN r IN ('nominee change', 'nominee update', 'nomination') THEN 'Nominee Change' WHEN r = 'physical kyc' THEN 'Physical KYC' WHEN r = 'video kyc' THEN 'Video KYC' WHEN r = 'file' THEN 'File' WHEN r IN ('stp', 'normal weekly stp', 'flex weekly stp', 'normal fortnightly stp', 'flex fortnightly stp') THEN 'STP' WHEN r = 'stp stop' THEN 'STP Stop' WHEN r = 'e-mandate - nse' THEN 'E-Mandate-NSE' WHEN r = 'e-mandate - mfu' THEN 'E-Mandate-MFU' WHEN r IN ('transmission', 'transmission case (death)') THEN 'Transmission' WHEN r = 'outside sip stop' THEN 'Outside SIP Stop' WHEN r = 'outside bank add' THEN 'Outside Bank Add' WHEN r = 'outside redemption' THEN 'Outside Redemption' WHEN r = 'outside switch' THEN 'Outside Switch' WHEN r IN ('minor to major.', 'minor to major') THEN 'Minor To Major' WHEN r = 'sip pause' THEN 'SIP Pause' WHEN r = 'tax status change' THEN 'Tax Status Change' END FROM (SELECT lower(btrim(tk.meta->>'zohoRequest')) AS r) q)",
+      ops: COMMON_ENUM_OPS,
+      enumValues: ["No. of IIN", "No. of CAN", "Bank Change", "Name Change", "Email Change", "Mobile Change", "Switch", "SWP", "SWP Stop", "Nominee Change", "Physical KYC", "Video KYC", "File", "STP", "STP Stop", "E-Mandate-NSE", "E-Mandate-MFU", "Transmission", "Outside SIP Stop", "Outside Bank Add", "Outside Redemption", "Outside Switch", "Minor To Major", "SIP Pause", "Tax Status Change"],
+      ordered: true,
+    },
     { key: "request_count", label: "Number of (request)", type: "number", sql: "(CASE WHEN tk.meta->>'count' ~ '^[0-9]+([.][0-9]+)?$' THEN (tk.meta->>'count')::numeric END)", ops: COMMON_NUMBER_OPS },
     { key: "created_on", label: "Created on", type: "date", sql: "(tk.created_at AT TIME ZONE 'Asia/Kolkata')::date", ops: COMMON_DATE_OPS },
     { key: "completed_on", label: "Completed on", type: "date", sql: "(tk.completed_at AT TIME ZONE 'Asia/Kolkata')::date", ops: COMMON_DATE_OPS },
