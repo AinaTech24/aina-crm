@@ -33,6 +33,11 @@ export type MeetingImportResult = {
   dryRun: boolean;
   totalRows: number;
   created: number;
+  /** Parity mode: meetings already in the CRM brought in line with Zoho. */
+  updated: number;
+  /** Parity mode: meetings linked to a lead / recorded by who they were with. */
+  withLead: number;
+  withName: number;
   closedAsPast: number;
   hosts: Array<Omit<OwnerLine, "clients"> & { meetings: number }>;
   skippedByReason: Array<{ reason: string; count: number }>;
@@ -57,16 +62,32 @@ const TYPE_LABEL = (t: string) => t.replace(/_/g, " ").replace(/^\w/, (c) => c.t
 export async function importZohoMeetings(
   actor: ImportActor,
   rows: Record<string, unknown>[],
-  opts: { dryRun: boolean; unmatchedHostsToMe: boolean; now?: Date; /** Run inside this transaction (tenant already set) — tests. */ tx?: Tx }
+  opts: {
+    dryRun: boolean;
+    unmatchedHostsToMe: boolean;
+    now?: Date;
+    /**
+     * Match Zoho (We Care, 2026-12-04): keep Zoho's status, bring in meetings
+     * with a lead (linked to the CRM lead with that Zoho id) or with nobody
+     * (recorded by name), and REFRESH a meeting already imported — status,
+     * New / Existing, type and host — unless someone changed it in the CRM.
+     */
+    parity?: boolean;
+    /** Run inside this transaction (tenant already set) — tests. */
+    tx?: Tx;
+  }
 ): Promise<MeetingImportResult> {
   const now = opts.now ?? new Date();
-  const mapped = rows.map((r) => mapZohoMeeting(r, now));
+  const mapped = rows.map((r) => mapZohoMeeting(r, now, { parity: opts.parity }));
 
   const run = async (tx: Tx): Promise<MeetingImportResult> => {
     const result: MeetingImportResult = {
       dryRun: opts.dryRun,
       totalRows: rows.length,
       created: 0,
+      updated: 0,
+      withLead: 0,
+      withName: 0,
       closedAsPast: 0,
       hosts: [],
       skippedByReason: [],
@@ -94,15 +115,47 @@ export async function importZohoMeetings(
     for (const m of mapped) if (m.contactZohoId && m.contactName && !fileNames.has(m.contactZohoId)) fileNames.set(m.contactZohoId, m.contactName);
     const matcher = await loadClientMatcher(tx, actor.tenantId, fileNames);
 
-    // Meetings already in the CRM, so a second run adds only the new ones.
-    const already = new Set(
-      ((await tx.execute(sql`
-        SELECT investor_id, meeting_date, COALESCE(subject, '') AS subject FROM review_meetings
-         WHERE tenant_id = ${actor.tenantId}::uuid AND investor_id IS NOT NULL
-      `)).rows as Array<{ investor_id: string; meeting_date: string | Date; subject: string }>).map(
-        (r) => `${r.investor_id}|${new Date(r.meeting_date).getTime()}|${r.subject}`
-      )
-    );
+    // Who a meeting is with, as a key: the client, the lead, or the typed name.
+    const withKey = (w: { investorId?: string | null; leadId?: string | null; withName?: string | null }) =>
+      w.investorId ? w.investorId : w.leadId ? `lead:${w.leadId}` : `name:${(w.withName ?? "").trim().toLowerCase()}`;
+
+    // Meetings already in the CRM, so a second run adds only the new ones
+    // (and, in parity mode, refreshes them).
+    type Existing = { id: string; status: string; category: string; meeting_type: string; rm_id: string | null };
+    const existingRows = (await tx.execute(sql`
+      SELECT id, investor_id, lead_id, with_name, meeting_date, COALESCE(subject, '') AS subject,
+             status, category, meeting_type, rm_id
+        FROM review_meetings
+       WHERE tenant_id = ${actor.tenantId}::uuid
+    `)).rows as Array<Existing & { investor_id: string | null; lead_id: string | null; with_name: string | null; meeting_date: string | Date; subject: string }>;
+    const already = new Map<string, Existing>();
+    for (const r of existingRows) {
+      already.set(`${withKey({ investorId: r.investor_id, leadId: r.lead_id, withName: r.with_name })}|${new Date(r.meeting_date).getTime()}|${r.subject}`, r);
+    }
+    // Meetings a person changed in the CRM — a refresh never undoes their work.
+    const editedInCrm = new Set<string>();
+    if (opts.parity) {
+      const edited = (await tx.execute(sql`
+        SELECT entity_id::text AS id FROM audit_log
+         WHERE tenant_id = ${actor.tenantId}::uuid AND entity_type = 'review_meeting' AND entity_id IS NOT NULL
+           AND action NOT IN ('review_meeting.bulk_import', 'review_meeting.create')
+        UNION
+        SELECT jsonb_array_elements_text(after->'ids') FROM audit_log
+         WHERE tenant_id = ${actor.tenantId}::uuid AND entity_type = 'review_meeting'
+           AND action LIKE 'review_meeting.bulk_%' AND action <> 'review_meeting.bulk_import'
+           AND jsonb_typeof(after->'ids') = 'array'
+      `)).rows as Array<{ id: string }>;
+      for (const e of edited) editedInCrm.add(e.id);
+    }
+    // Leads by Zoho id (the Leads import stamps it), for a meeting with a lead.
+    const leadOf = new Map<string, string>();
+    if (opts.parity) {
+      const leadRows = (await tx.execute(sql`
+        SELECT id, custom_fields->>'cf_zoho_record_id' AS zoho_id FROM leads
+         WHERE tenant_id = ${actor.tenantId}::uuid AND custom_fields->>'cf_zoho_record_id' IS NOT NULL
+      `)).rows as Array<{ id: string; zoho_id: string }>;
+      for (const l of leadRows) leadOf.set(l.zoho_id, l.id);
+    }
 
     // Hosts: only for the meetings that would be imported.
     const hostCounts = new Map<string, number>();
@@ -125,13 +178,15 @@ export async function importZohoMeetings(
     const modeCounts = new Map<string, number>();
     const lastMet = new Map<string, number>();
 
-    type Pending = { rowNo: number; label: string; m: (typeof mapped)[number]; clientId: string; values: typeof reviewMeetings.$inferInsert };
+    type Pending = { rowNo: number; label: string; m: (typeof mapped)[number]; clientId: string | null; values: typeof reviewMeetings.$inferInsert };
     let pending: Pending[] = [];
     const saved = (p: Pending) => {
       result.created++;
       if (p.m.closedAsPast) result.closedAsPast++;
       modeCounts.set(p.m.meetingMode, (modeCounts.get(p.m.meetingMode) ?? 0) + 1);
-      if (p.m.status === "completed") lastMet.set(p.clientId, Math.max(lastMet.get(p.clientId) ?? 0, p.m.start!.getTime()));
+      if (p.values.leadId) result.withLead++;
+      else if (p.values.withName) result.withName++;
+      if (p.clientId && p.m.status === "completed") lastMet.set(p.clientId, Math.max(lastMet.get(p.clientId) ?? 0, p.m.start!.getTime()));
     };
     // 500 at a time; a batch that fails is retried row by row so one bad row loses only itself.
     const flush = async () => {
@@ -170,30 +225,58 @@ export async function importZohoMeetings(
         continue;
       }
       if (m.zohoId) seen.add(m.zohoId);
-      const client = matcher.resolve(m.contactZohoId);
-      if (!client) {
-        skip(rowNo, label, `Client not matched: ${matcher.why(m.contactZohoId)}`);
-        continue;
+      // Who it is with: the client; else (parity) the lead, else the name Zoho shows.
+      let client: ReturnType<typeof matcher.resolve> = undefined;
+      let leadId: string | null = null;
+      let withName: string | null = null;
+      if (!m.noContact) {
+        client = matcher.resolve(m.contactZohoId);
+        if (!client) {
+          skip(rowNo, label, `Client not matched: ${matcher.why(m.contactZohoId)}`);
+          continue;
+        }
+      } else {
+        leadId = (m.relatedZohoId && leadOf.get(m.relatedZohoId)) || null;
+        if (!leadId) withName = (m.relatedName || m.subject || "Not recorded in Zoho").slice(0, 200);
       }
-      const key = `${client.id}|${m.start!.getTime()}|${m.subject ?? ""}`;
-      if (already.has(key)) {
-        skip(rowNo, label, "Already imported");
-        continue;
-      }
-      already.add(key);
-
+      const key = `${withKey({ investorId: client?.id, leadId, withName })}|${m.start!.getTime()}|${m.subject ?? ""}`;
       const host = m.hostText ? userByKey.get(ownerKey(m.hostText)) : undefined;
-      const rmId = host?.id ?? (m.hostText ? actor.userId : client.rm_id ?? actor.userId);
+      const rmId = host?.id ?? (m.hostText ? actor.userId : client?.rm_id ?? actor.userId);
+
+      const existing = already.get(key);
+      if (existing) {
+        const differs =
+          existing.status !== m.status || existing.category !== m.category || existing.meeting_type !== m.meetingType || existing.rm_id !== rmId;
+        if (!opts.parity || !existing.id || !differs) {
+          skip(rowNo, label, "Already imported");
+        } else if (editedInCrm.has(existing.id)) {
+          skip(rowNo, label, "Already imported — changed in the CRM, left as it is");
+        } else {
+          // Quietly, like the import itself: no reminder, notification or event.
+          await tx.execute(sql`
+            UPDATE review_meetings
+               SET status = ${m.status}, category = ${m.category}, meeting_type = ${m.meetingType},
+                   rm_id = ${rmId}::uuid, updated_at = now()
+             WHERE id = ${existing.id}::uuid AND tenant_id = ${actor.tenantId}::uuid
+          `);
+          Object.assign(existing, { status: m.status, category: m.category, meeting_type: m.meetingType, rm_id: rmId });
+          result.updated++;
+        }
+        continue;
+      }
+      already.set(key, { id: "", status: m.status, category: m.category, meeting_type: m.meetingType, rm_id: rmId });
+
       pending.push({
         rowNo,
         label,
         m,
-        clientId: client.id,
+        clientId: client?.id ?? null,
         values: {
           id: uuid(),
           tenantId: actor.tenantId,
-          investorId: client.id,
-          leadId: null,
+          investorId: client?.id ?? null,
+          leadId,
+          withName,
           rmId,
           category: m.category,
           meetingType: m.meetingType,
@@ -236,7 +319,7 @@ export async function importZohoMeetings(
       action: "review_meeting.bulk_import",
       entityType: "review_meeting",
       entityId: null,
-      meta: { source: "zoho_meetings", totalRows: rows.length, created: result.created, closedAsPast: result.closedAsPast, matchedById: result.matchedById, matchedByName: result.matchedByName, skipped: result.skippedByReason },
+      meta: { source: "zoho_meetings", parity: !!opts.parity, totalRows: rows.length, created: result.created, updated: result.updated, withLead: result.withLead, withName: result.withName, closedAsPast: result.closedAsPast, matchedById: result.matchedById, matchedByName: result.matchedByName, skipped: result.skippedByReason },
     });
 
     if (opts.dryRun) throw new Rollback(result);
