@@ -276,15 +276,35 @@ export async function importZohoModule(
         noteOwner(m.assignee);
       }
       finishOwners();
-      const done = new Set(
+      // A task already in the CRM is REFRESHED from Zoho (status, dates, remarks…) —
+      // Zoho stays in use until the cutover — unless a person changed it in the CRM
+      // (a task.update audit row) or it was deleted there; those are left alone.
+      type Existing = {
+        id: string; z: string; status: string; title: string; description: string | null; remarks: string | null;
+        due_at: string | null; assignee_id: string | null; related_investor_id: string | null;
+        zoho_status: string | null; deleted: boolean; edited: boolean;
+      };
+      const existing = new Map(
         ((await tx.execute(sql`
-          SELECT meta->>'zohoId' AS z FROM tasks WHERE tenant_id = ${actor.tenantId}::uuid AND meta ? 'zohoTask'
-        `)).rows as Array<{ z: string }>).map((r) => r.z)
+          SELECT t.id, t.meta->>'zohoId' AS z, t.status, t.title, t.description, t.remarks,
+                 t.due_at, t.assignee_id, t.related_investor_id, t.meta->>'zohoStatus' AS zoho_status,
+                 (t.deleted_at IS NOT NULL) AS deleted,
+                 EXISTS (SELECT 1 FROM audit_log a
+                          WHERE a.tenant_id = t.tenant_id AND a.entity_type = 'task' AND a.entity_id = t.id
+                            AND a.action IN ('task.update', 'task.bulk_delete', 'task.restore')) AS edited
+            FROM tasks t WHERE t.tenant_id = ${actor.tenantId}::uuid AND t.meta ? 'zohoTask'
+        `)).rows as Existing[]).map((r) => [r.z, r])
       );
+      const iso = (d: Date | string | null | undefined) => (d ? new Date(d).toISOString() : "");
       const rows: Array<typeof tasks.$inferInsert> = [];
       for (const m of mapped) {
         if (!m.zohoId) { skip("No Zoho id"); continue; }
-        if (done.has(m.zohoId)) { result.already++; continue; }
+        const had = existing.get(m.zohoId);
+        if (had && (had.deleted || had.edited)) {
+          result.already++;
+          count(had.deleted ? "Deleted in the CRM — kept as is" : "Changed in the CRM — kept as is");
+          continue;
+        }
         const client = m.clientZohoId ? clientOf.get(m.clientZohoId) : undefined;
         const lead = m.leadZohoId ? leadOf.get(m.leadZohoId) : undefined;
         const created = m.created ?? m.start ?? now;
@@ -298,9 +318,11 @@ export async function importZohoModule(
         const status = stale ? "cancelled" : m.status;
         const finished = status === "completed" || status === "cancelled";
         const remarks = stale ? [`Closed at the move from Zoho — it was "${m.statusText || "no status"}" there`, m.remarks].filter(Boolean).join(" · ") : m.remarks;
-        count(stale ? `${m.statusText || "(blank)"}, older than 30 days → closed` : `${m.statusText || "(blank)"} → ${status.replace("_", " ")}`);
-        if (m.clientZohoId && !client) count("Client not found (kept, unlinked)");
-        rows.push({
+        if (!had) {
+          count(stale ? `${m.statusText || "(blank)"}, older than 30 days → closed` : `${m.statusText || "(blank)"} → ${status.replace("_", " ")}`);
+          if (m.clientZohoId && !client) count("Client not found (kept, unlinked)");
+        }
+        const row = {
           tenantId: actor.tenantId,
           subjectType: client ? "investor" : lead ? "lead" : "internal",
           subjectId: client?.id ?? lead?.id ?? null,
@@ -331,8 +353,37 @@ export async function importZohoModule(
           tags: ["zoho"],
           createdAt: created,
           updatedAt: now,
-        } as any);
-        result.created++;
+        };
+        if (!had) {
+          rows.push(row as any);
+          result.created++;
+          continue;
+        }
+        const changed =
+          had.status !== row.status || had.title !== row.title || (had.description ?? null) !== (row.description ?? null) ||
+          (had.remarks ?? null) !== (row.remarks ?? null) || iso(had.due_at) !== iso(row.dueAt) ||
+          had.assignee_id !== row.assigneeId || (had.related_investor_id ?? null) !== (row.relatedInvestorId ?? null) ||
+          (had.zoho_status ?? null) !== (m.statusText || null);
+        if (!changed) { result.already++; continue; }
+        count(had.status !== row.status ? `Refreshed: ${had.status.replace("_", " ")} → ${status.replace("_", " ")}` : "Refreshed: details changed in Zoho");
+        // Quiet, like the import: no event, no notification; a finished task stays finished.
+        await tx.execute(sql`
+          UPDATE tasks SET
+                 subject_type = ${row.subjectType}, subject_id = ${row.subjectId}::uuid,
+                 related_investor_id = ${row.relatedInvestorId}::uuid, related_lead_id = ${row.relatedLeadId}::uuid,
+                 department = ${row.department}, title = ${row.title}, description = ${row.description},
+                 remarks = ${row.remarks}, priority = ${row.priority}, status = ${row.status},
+                 assignee_id = ${row.assigneeId}::uuid,
+                 due_at = ${row.dueAt ? iso(row.dueAt) : null}::timestamptz,
+                 started_at = ${row.startedAt ? iso(row.startedAt) : null}::timestamptz,
+                 completed_at = ${row.completedAt ? iso(row.completedAt) : null}::timestamptz,
+                 reminder_fired_at = ${row.reminderFiredAt ? iso(row.reminderFiredAt) : null}::timestamptz,
+                 overdue_notified_at = ${row.overdueNotifiedAt ? iso(row.overdueNotifiedAt) : null}::timestamptz,
+                 meta = COALESCE(meta, '{}'::jsonb) || ${JSON.stringify(row.meta)}::jsonb,
+                 updated_at = now()
+           WHERE tenant_id = ${actor.tenantId}::uuid AND id = ${had.id}::uuid
+        `);
+        result.updated++;
       }
       await insertAll(tasks, rows);
     }
