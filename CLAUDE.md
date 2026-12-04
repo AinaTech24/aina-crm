@@ -1137,9 +1137,15 @@ off, or replace the link).
   `openServiceRequest`, so each has its own service ID (`SR-YYYY-NNNNN`), shown
   on the thank-you page. The same client re-sending the same service within a
   day gets the open request's ID back, not a second ticket.
-- **Linked to a client only when the email or mobile typed matches exactly one
-  live client**; it then goes to that client's RM, else the owner (both
-  notified). The acknowledgement is sent only when the EMAIL matched. The form
+- **Linking** (2026-12-04, `match-client.ts`, pure): the one live client with
+  the mobile (any of their numbers) or email typed; several sharing it → the one
+  whose name was typed, else the one with both; nobody has either → the one
+  client with exactly that full name (two words at least). Ambiguous stays
+  unlinked, and the list shows the typed name with "(not linked)". A name-only
+  link says so on the timeline and in the notification, and only an identical
+  resend is answered with an existing service ID. It then goes to that client's
+  RM, else the owner (both notified). The acknowledgement is sent only when the
+  EMAIL matched. The complaint form still links by email / mobile only. The form
   asks no PAN or folio. "Other" opens a box for what the client needs. Abuse controls as the
   complaint form: 20/hour per IP, 120/hour per link, honeypot.
 - **Incoming email does NOT open a service request** (the firm's decision of
