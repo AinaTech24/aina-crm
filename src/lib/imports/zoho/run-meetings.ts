@@ -128,10 +128,17 @@ export async function importZohoMeetings(
         FROM review_meetings
        WHERE tenant_id = ${actor.tenantId}::uuid
     `)).rows as Array<Existing & { investor_id: string | null; lead_id: string | null; with_name: string | null; meeting_date: string | Date; subject: string }>;
-    const already = new Map<string, Existing>();
+    // Several per key: Zoho logs a joint meeting once per host (same client,
+    // time and title), and counts it for each of them.
+    const already = new Map<string, Existing[]>();
     for (const r of existingRows) {
-      already.set(`${withKey({ investorId: r.investor_id, leadId: r.lead_id, withName: r.with_name })}|${new Date(r.meeting_date).getTime()}|${r.subject}`, r);
+      const k = `${withKey({ investorId: r.investor_id, leadId: r.lead_id, withName: r.with_name })}|${new Date(r.meeting_date).getTime()}|${r.subject}`;
+      const list = already.get(k);
+      if (list) list.push(r);
+      else already.set(k, [r]);
     }
+    // CRM meetings this run has already paired with a Zoho row.
+    const claimed = new Set<Existing>();
     // Meetings a person changed in the CRM — a refresh never undoes their work.
     const editedInCrm = new Set<string>();
     if (opts.parity) {
@@ -243,8 +250,15 @@ export async function importZohoMeetings(
       const host = m.hostText ? userByKey.get(ownerKey(m.hostText)) : undefined;
       const rmId = host?.id ?? (m.hostText ? actor.userId : client?.rm_id ?? actor.userId);
 
-      const existing = already.get(key);
+      // Pair the row with a CRM meeting: without parity any match means "already
+      // imported"; with parity each Zoho row takes its own (the same host's
+      // first), so a joint meeting keeps one per host and a re-run changes nothing.
+      const same = already.get(key) ?? [];
+      const existing = !opts.parity
+        ? same[0]
+        : same.find((e) => !claimed.has(e) && e.rm_id === rmId) ?? same.find((e) => !claimed.has(e));
       if (existing) {
+        claimed.add(existing);
         const differs =
           existing.status !== m.status || existing.category !== m.category || existing.meeting_type !== m.meetingType || existing.rm_id !== rmId;
         if (!opts.parity || !existing.id || !differs) {
@@ -264,7 +278,14 @@ export async function importZohoMeetings(
         }
         continue;
       }
-      already.set(key, { id: "", status: m.status, category: m.category, meeting_type: m.meetingType, rm_id: rmId });
+      // In the file twice with the same host = the same meeting; another host = theirs too.
+      if (!opts.parity && same.length) {
+        skip(rowNo, label, "Already imported");
+        continue;
+      }
+      const placeholder: Existing = { id: "", status: m.status, category: m.category, meeting_type: m.meetingType, rm_id: rmId };
+      claimed.add(placeholder);
+      already.set(key, [...same, placeholder]);
 
       pending.push({
         rowNo,
