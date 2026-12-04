@@ -125,6 +125,14 @@ describe("Zoho Contacts → client", () => {
     expect(odd.custom.cf_zoho_review_type).toBe("As needed");
   });
 
+  it("keeps Zoho's PAN text when it is not a PAN, and only then", () => {
+    expect(mapZohoContact(base, NOW).custom.cf_zoho_pan_text).toBeUndefined();
+    const na = mapZohoContact({ ...base, "Pan Card No": "Minor" }, NOW);
+    expect(na.pan).toBeNull();
+    expect(na.custom.cf_zoho_pan_text).toBe("Minor");
+    expect(mapZohoContact({ ...base, "Pan Card No": "" }, NOW).custom.cf_zoho_pan_text).toBeUndefined();
+  });
+
   it("never imports Zoho's money figures", () => {
     const m = mapZohoContact(base, NOW) as any;
     expect(JSON.stringify(m)).not.toContain("5000000");

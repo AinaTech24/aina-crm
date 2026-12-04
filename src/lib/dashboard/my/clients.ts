@@ -37,6 +37,7 @@ import {
   taskIsAbout,
 } from "./window";
 import { missingAdultTextSql, missingDobSql, needsNomineeSql } from "@/lib/investors/type-rules";
+import { ZOHO_PAN_TEXT_KEY } from "@/lib/imports/zoho/contacts";
 
 /* ────────────────────────── §5 + §6 the book ────────────────────────── */
 
@@ -496,9 +497,15 @@ export async function loadDataQuality(
     ? sql` AND (family_id IS NULL OR EXISTS (SELECT 1 FROM families f WHERE f.id = investors.family_id AND f.primary_investor_id = investors.id))`
     : sql``;
   const ownQs = opts.headsAndIndividualsOnly ? "&ctype=head,individual" : "";
+  // ...and, as in Zoho, a PAN is missing only when nothing at all was written:
+  // "NA", "Minor" or a passport number kept from Zoho counts as filled.
+  const noPan = opts.headsAndIndividualsOnly
+    ? sql`(pan IS NULL OR btrim(pan) = '') AND COALESCE(btrim(custom_fields->>${ZOHO_PAN_TEXT_KEY}), '') = ''`
+    : sql`(pan IS NULL OR btrim(pan) = '')`;
+  const panQs = opts.headsAndIndividualsOnly ? "gaps=pan_zoho" : "gaps=pan";
   const r = (await tx.execute(sql`
     SELECT COUNT(*)::int AS clients,
-      COUNT(*) FILTER (WHERE pan IS NULL OR btrim(pan) = '')::int                        AS no_pan,
+      COUNT(*) FILTER (WHERE ${noPan})::int AS no_pan,
       COUNT(*) FILTER (WHERE ${missingDobSql("")})::int                                   AS no_dob,
       COUNT(*) FILTER (WHERE email IS NULL OR btrim(email) = '')::int                      AS no_email,
       COUNT(*) FILTER (WHERE phone IS NULL OR btrim(phone) = '')::int                      AS no_phone,
@@ -510,7 +517,7 @@ export async function loadDataQuality(
       COUNT(*) FILTER (WHERE ${missingAdultTextSql("", "employer_name")}${own})::int           AS no_company,
       COUNT(*) FILTER (WHERE risk_profile IS NULL)::int                                    AS no_risk,
       COUNT(*) FILTER (WHERE notes IS NULL OR btrim(notes) = '')::int                    AS no_remarks,
-      COUNT(*) FILTER (WHERE (pan IS NOT NULL AND btrim(pan) <> '')
+      COUNT(*) FILTER (WHERE NOT (${noPan})
                          AND NOT ${missingDobSql("")}
                          AND (email IS NOT NULL AND btrim(email) <> '')
                          AND (phone IS NOT NULL AND btrim(phone) <> '')
@@ -529,7 +536,7 @@ export async function loadDataQuality(
     // No clients means no score, not 100%.
     completePct: clients > 0 ? num(r?.complete) / clients : null,
     gaps: [
-      gap("pan", "PAN", num(r?.no_pan), "gaps=pan"),
+      gap("pan", "PAN", num(r?.no_pan), panQs),
       gap("mobile", "Mobile", num(r?.no_phone), "gaps=phone"),
       gap("email", "Email", num(r?.no_email), "gaps=email"),
       gap("dob", "Date of birth", num(r?.no_dob), "gaps=dob"),
