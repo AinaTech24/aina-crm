@@ -706,7 +706,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
   // a single source of truth and never drifts between the two.
   const sidebarInner = (
     <>
-        {/* Brand header — light neutral row; tenant identity carried by the logo tile only. */}
+        {/* Brand header — part of the brand-shaded sidebar; the logo sits on a white tile. */}
         <div className="border-b border-border bg-card">
           <div className="sidebar-brand-row px-5 h-16 flex items-center gap-3">
             {tenant ? (
@@ -716,11 +716,11 @@ export default async function DashboardLayout({ children }: { children: React.Re
                   <img
                     src={sidebarLogo}
                     alt="logo"
-                    className="size-10 rounded-xl ring-1 ring-border object-cover"
+                    className="size-10 rounded-xl bg-white ring-1 ring-border object-cover"
                   />
                 ) : (
                   <div
-                    className="size-10 rounded-xl bg-secondary text-brand-navy grid place-items-center text-lg font-extrabold ring-1 ring-border"
+                    className="size-10 rounded-xl bg-white text-brand-navy grid place-items-center text-lg font-extrabold ring-1 ring-border"
                     style={tenant.primaryColor ? { color: tenant.primaryColor } : {}}
                   >
                     {(tenant.displayName ?? "A").charAt(0).toUpperCase()}
