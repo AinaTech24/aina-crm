@@ -196,7 +196,7 @@ export async function GET(req: NextRequest) {
       // (the same client and lead scopes as those lists).
       const meetings = await group("meetings", sql`
           SELECT m.id, m.subject, m.category, m.meeting_type, m.status, m.meeting_date,
-                 COALESCE(i.name, leads.name) AS person_name, u.name AS rm_name,
+                 COALESCE(i.name, leads.name, m.with_name) AS person_name, u.name AS rm_name,
                  COUNT(*) OVER () AS total
           FROM review_meetings m
           LEFT JOIN investors i ON i.id = m.investor_id AND i.deleted_at IS NULL
@@ -206,7 +206,7 @@ export async function GET(req: NextRequest) {
             AND (m.rm_id = ${session.userId}::uuid
                  OR (i.id IS NOT NULL AND ${invScope})
                  OR (leads.id IS NOT NULL AND ${leadScope}))
-            AND (i.name ILIKE ${like} OR leads.name ILIKE ${like} OR m.subject ILIKE ${like})
+            AND (i.name ILIKE ${like} OR leads.name ILIKE ${like} OR m.with_name ILIKE ${like} OR m.subject ILIKE ${like})
           ORDER BY (m.meeting_date >= now()) DESC,
                    CASE WHEN m.meeting_date >= now() THEN m.meeting_date END ASC,
                    m.meeting_date DESC

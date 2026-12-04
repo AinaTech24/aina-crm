@@ -78,7 +78,7 @@ export async function loadMeetingDesk(tx: Tx, w: MyWindow): Promise<MeetingDesk>
 
   const upcoming = (await tx.execute(sql`
     SELECT m.id, m.meeting_date, m.meeting_type, m.meeting_mode, m.subject, m.status, m.category AS mcat,
-           COALESCE(i.name, l.name, 'Untitled') AS client, i.id AS client_id,
+           COALESCE(i.name, l.name, m.with_name, 'Untitled') AS client, i.id AS client_id,
            upper(NULLIF(btrim(i.client_category), '')) AS client_category,
            (SELECT MAX(pm.meeting_date) FROM review_meetings pm
              WHERE pm.investor_id = m.investor_id AND pm.status = 'completed'

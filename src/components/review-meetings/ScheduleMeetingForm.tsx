@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
-import { Calendar, Loader2, Save, Users, Sparkles, Home, ChevronsUpDown, Video, AlertTriangle } from "lucide-react";
+import { Calendar, Loader2, Save, Users, Sparkles, Home, PenLine, ChevronsUpDown, Video, AlertTriangle } from "lucide-react";
 import { RmSelector } from "@/components/common/RmSelector";
 import { TeamMultiSelect } from "@/components/common/TeamMultiSelect";
 import { SelectField } from "@/components/ui/SelectField";
@@ -65,7 +65,8 @@ const leadOpt = (l: LeadOpt): Opt => ({ value: l.id, label: l.name, sub: `${l.ph
 const familyOpt = (f: FamilyOpt): Opt => ({ value: f.id, label: f.family_name, sub: `Head: ${f.primary_name}` });
 type LeadOpt = { id: string; name: string; phone: string | null; stage: string };
 type FamilyOpt = { id: string; family_name: string; primary_investor_id: string; primary_name: string };
-type Kind = "client" | "lead" | "family";
+/** "other" = someone who is not a client, lead or family: the name is typed. */
+type Kind = "client" | "lead" | "family" | "other";
 type MeetingConflict = {
   id: string;
   subject: string | null;
@@ -76,10 +77,11 @@ type MeetingConflict = {
 };
 
 /**
- * Schedule-meeting form. MFDs meet clients, pre-conversion leads, and whole
- * families — a Client | Lead | Family toggle swaps the (searchable) subject
- * picker. A family meeting attaches to the family's primary investor + familyId
- * and defaults to the Family Review type.
+ * Schedule-meeting form. MFDs meet clients, pre-conversion leads, whole
+ * families and others — a Client | Lead | Family | Other toggle swaps the
+ * (searchable) subject picker, or a text box for Other. A family meeting
+ * attaches to the family's primary investor + familyId and defaults to the
+ * Family Review type.
  */
 export function ScheduleMeetingForm({
   investors,
@@ -126,6 +128,7 @@ export function ScheduleMeetingForm({
     investorId: preselectedInvestorId ?? "",
     leadId: preselectedLeadId ?? "",
     familyId: preselectedFamilyId ?? "",
+    withName: "",
     subject: defaultSubject ?? "",
     category: (["new", "review", "follow_up"].includes(preselectedCategory ?? "") ? preselectedCategory! : "review"),
     meetingDay: def.day,
@@ -149,10 +152,25 @@ export function ScheduleMeetingForm({
     setForm((s) => ({ ...s, [k]: v }));
   }
 
+  // Set when picking Other moved the type off Review, to put it back on leaving.
+  const movedOffReview = useRef(false);
+
   function pickKind(k: Kind) {
     setSubjectKind(k);
+    let category = form.category;
+    if (k !== "other" && movedOffReview.current) {
+      category = "review";
+      movedOffReview.current = false;
+    }
+    // Review meetings count toward review targets, so one with an outsider is a
+    // New Meeting unless the user says otherwise.
+    if (k === "other" && category === "review") {
+      category = "new";
+      movedOffReview.current = true;
+    }
     // Family meetings are reviews.
-    if (k === "family" && form.category !== "review") set("category", "review");
+    if (k === "family") category = "review";
+    if (category !== form.category) set("category", category);
   }
 
   /** Generate a ready-to-use video room (Jitsi — no account/setup needed). */
@@ -185,6 +203,7 @@ export function ScheduleMeetingForm({
       };
       if (subjectKind === "client") body.investorId = form.investorId;
       else if (subjectKind === "lead") body.leadId = form.leadId;
+      else if (subjectKind === "other") body.withName = form.withName.trim();
       else {
         // Family → attach to the primary investor + the familyId.
         const fam = families.find((f) => f.id === form.familyId);
@@ -225,13 +244,14 @@ export function ScheduleMeetingForm({
 
   const canSave =
     !!form.meetingDay && !!form.meetingTime &&
-    (subjectKind === "client" ? !!form.investorId : subjectKind === "lead" ? !!form.leadId : !!form.familyId);
+    !!{ client: form.investorId, lead: form.leadId, family: form.familyId, other: form.withName.trim() }[subjectKind];
   const subjectLocked = !!(preselectedInvestorId || preselectedLeadId || preselectedFamilyId);
 
   const TABS: Array<{ k: Kind; label: string; Icon: any }> = [
     { k: "client", label: "Client", Icon: Users },
     { k: "lead", label: "Lead", Icon: Sparkles },
     { k: "family", label: "Family", Icon: Home },
+    { k: "other", label: "Other", Icon: PenLine },
   ];
 
   return (
@@ -248,7 +268,7 @@ export function ScheduleMeetingForm({
         />
       </Field>
 
-      {/* Subject toggle — Client | Lead | Family */}
+      {/* Subject toggle — Client | Lead | Family | Other */}
       <div>
         <div className="text-xs font-semibold text-foreground/80 mb-1.5">Who is the meeting with?</div>
         <div className="inline-flex rounded-lg border border-border bg-secondary/40 p-1 gap-1">
@@ -316,9 +336,22 @@ export function ScheduleMeetingForm({
         </Field>
       )}
 
+      {subjectKind === "other" && (
+        <Field label="Meeting with">
+          <input
+            autoFocus
+            value={form.withName}
+            onChange={(e) => set("withName", e.target.value)}
+            maxLength={200}
+            placeholder="Name of the person or company"
+            className="input-base"
+          />
+        </Field>
+      )}
+
       <div className="grid grid-cols-2 gap-3">
         <Field label="Meeting type">
-          <SelectField value={form.category} onChange={(e) => set("category", e.target.value)} className="w-full">
+          <SelectField value={form.category} onChange={(e) => { movedOffReview.current = false; set("category", e.target.value); }} className="w-full">
             {CATEGORY_OPTIONS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
           </SelectField>
         </Field>
@@ -350,7 +383,7 @@ export function ScheduleMeetingForm({
           <RmSelector
             value={form.rmId || null}
             onChange={(id) => set("rmId", id ?? "")}
-            placeholder={subjectKind === "lead" ? "Use the lead's owner" : "Use the client's RM"}
+            placeholder={subjectKind === "lead" ? "Use the lead's owner" : subjectKind === "other" ? "Yourself" : "Use the client's RM"}
           />
         </Field>
       </div>
@@ -453,8 +486,8 @@ export function ScheduleMeetingForm({
 
       <p className="text-2xs text-muted-foreground leading-relaxed pt-2 border-t border-border flex items-start gap-1.5">
         <Calendar className="size-3.5 mt-0.5 flex-shrink-0" />
-        A reminder task auto-fires the day before. After completion, action items become tasks and the{" "}
-        {subjectKind === "lead" ? "lead's last-contact date" : "client's next review date"} gets updated.
+        A reminder task auto-fires the day before. After completion, action items become tasks
+        {subjectKind === "other" ? "." : ` and the ${subjectKind === "lead" ? "lead's last-contact date" : "client's next review date"} gets updated.`}
       </p>
     </div>
   );
@@ -475,7 +508,7 @@ function SearchSelect({
   placeholder: string;
   /** Typing searches the whole book the viewer may see on the server (the first
    *  list is capped), instead of filtering only what was loaded. */
-  remote?: { kind: Kind; map: (j: any) => Opt[] };
+  remote?: { kind: Exclude<Kind, "other">; map: (j: any) => Opt[] };
 }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");

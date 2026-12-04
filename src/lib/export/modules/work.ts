@@ -211,7 +211,7 @@ export const meetingsExport: ExportModule = {
     }
     const q = (sp.q ?? "").trim();
     if (q) {
-      conds.push(sql`(i.name ILIKE ${`%${q}%`} OR l.name ILIKE ${`%${q}%`} OR u.name ILIKE ${`%${q}%`} OR m.discussion_points ILIKE ${`%${q}%`} OR m.meeting_notes ILIKE ${`%${q}%`})`);
+      conds.push(sql`(i.name ILIKE ${`%${q}%`} OR l.name ILIKE ${`%${q}%`} OR m.with_name ILIKE ${`%${q}%`} OR u.name ILIKE ${`%${q}%`} OR m.discussion_points ILIKE ${`%${q}%`} OR m.meeting_notes ILIKE ${`%${q}%`})`);
     }
     conds.push(...inFilter(params.get("category"), sql`m.category`));
     conds.push(...inFilter(params.get("status"), sql`m.status`));
@@ -237,8 +237,8 @@ export const meetingsExport: ExportModule = {
     { key: "reschedules", label: "Times rescheduled", group: "Meeting", sql: m("reschedule_count"), kind: "number" },
     { key: "reschedule_reason", label: "Reschedule reason", group: "Meeting", sql: m("reschedule_reason") },
 
-    { key: "party", label: "Client / lead", group: "With", sql: sql`COALESCE(i.name, l.name)`, default: true },
-    { key: "party_kind", label: "Client or lead", group: "With", sql: sql`CASE WHEN i.id IS NOT NULL THEN 'Client' WHEN l.id IS NOT NULL THEN 'Lead' END` },
+    { key: "party", label: "Client / lead", group: "With", sql: sql`COALESCE(i.name, l.name, m.with_name)`, default: true },
+    { key: "party_kind", label: "Client or lead", group: "With", sql: sql`CASE WHEN i.id IS NOT NULL THEN 'Client' WHEN l.id IS NOT NULL THEN 'Lead' WHEN m.with_name IS NOT NULL THEN 'Other' END` },
     { key: "client_phone", label: "Client mobile", group: "With", sql: sql`i.phone`, pii: "phone" },
     { key: "family", label: "Family", group: "With", sql: sql`(SELECT COALESCE(f.family_name, f.head_name) FROM families f WHERE f.id = m.family_id)` },
     { key: "rm", label: "RM", group: "With", sql: sql`u.name`, default: true },

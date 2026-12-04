@@ -121,7 +121,7 @@ export default async function ReviewMeetingsPage({
     const filters: any[] = [sql`m.tenant_id = ${session.tenantId}::uuid`, scope];
     if (q) {
       filters.push(
-        sql`(i.name ILIKE ${`%${q}%`} OR l.name ILIKE ${`%${q}%`} OR u.name ILIKE ${`%${q}%`} OR m.discussion_points ILIKE ${`%${q}%`} OR m.meeting_notes ILIKE ${`%${q}%`})`
+        sql`(i.name ILIKE ${`%${q}%`} OR l.name ILIKE ${`%${q}%`} OR m.with_name ILIKE ${`%${q}%`} OR u.name ILIKE ${`%${q}%`} OR m.discussion_points ILIKE ${`%${q}%`} OR m.meeting_notes ILIKE ${`%${q}%`})`
       );
     }
     if (categoryFilter.length) {
@@ -164,12 +164,13 @@ export default async function ReviewMeetingsPage({
              jsonb_array_length(COALESCE(m.action_items, '[]'::jsonb)) AS action_count,
              jsonb_array_length(COALESCE(m.attachments, '[]'::jsonb)) AS attach_count,
              m.created_at,
-             -- A meeting is tied to EITHER an investor or a lead (pre-conversion).
-             -- Surface whichever name exists so the Client column is never blank.
-             COALESCE(i.name, l.name) AS party_name,
+             -- A meeting is with an investor, a lead (pre-conversion) or someone else
+             -- (with_name). Surface whichever name exists so the Client column is never blank.
+             COALESCE(i.name, l.name, m.with_name) AS party_name,
              COALESCE(i.avatar_url, l.avatar_url) AS party_avatar_url,
              CASE WHEN i.id IS NOT NULL THEN 'investor'
-                  WHEN l.id IS NOT NULL THEN 'lead' END AS party_kind,
+                  WHEN l.id IS NOT NULL THEN 'lead'
+                  WHEN m.with_name IS NOT NULL THEN 'other' END AS party_kind,
              i.pan AS investor_pan, i.segment_tag,
              u.name AS rm_name`;
     const joins = sql`

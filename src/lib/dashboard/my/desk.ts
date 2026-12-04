@@ -525,7 +525,7 @@ export async function loadWorklist(
 
   const meetings = (await tx.execute(sql`
     SELECT m.id, m.meeting_date AS due, m.category AS mcat, m.meeting_type, m.status, m.subject,
-           i.id AS client_id, COALESCE(i.name, l.name, m.subject, 'Untitled') AS client,
+           i.id AS client_id, COALESCE(i.name, l.name, m.with_name, m.subject, 'Untitled') AS client,
            upper(NULLIF(btrim(i.client_category), '')) AS category, i.aum::numeric AS aum,
            COALESCE(i.phone, l.phone) AS phone, COALESCE(i.email, l.email) AS email,
            COALESCE(i.last_contact_at, l.last_contact_at) AS last_touch, l.id AS lead_id
@@ -803,7 +803,7 @@ export async function loadUpcoming(tx: Tx, w: MyWindow, days = 7): Promise<Upcom
     SELECT * FROM (
       SELECT 'meeting' AS kind, m.id::text AS id, m.meeting_date AS at, true AS timed,
              CASE WHEN m.category = 'review' THEN 'Review meeting' ELSE COALESCE(NULLIF(m.subject, ''), 'Meeting') END AS title,
-             COALESCE(i.name, l.name) AS client, i.id::text AS client_id
+             COALESCE(i.name, l.name, m.with_name) AS client, i.id::text AS client_id
         FROM review_meetings m
         LEFT JOIN investors i ON i.id = m.investor_id LEFT JOIN leads l ON l.id = m.lead_id
        WHERE (${staffMatch("rm_id", w, "m")} OR ${attendeeIsAnyUser(w.staff)}) AND m.status IN (${UPCOMING})

@@ -907,6 +907,12 @@ Reports → "Bottlenecks — Where Work Waits" (`/dashboard/reports/bottlenecks`
 
 ## Meetings — attendees and action items
 
+**With "Other"** (2026-12-04, migration 0313): "Who is the meeting with?" also offers Other — someone who is not a
+client, lead or family — with the name typed (`review_meetings.with_name`; exactly one of investor / lead / with_name).
+It raises no `review_meeting.scheduled` event, its tasks are `internal` ones (`meetingTaskSubject`), and it has no prep
+pack, portfolio review or next review date. The form moves the meeting type to New Meeting (Review meetings count toward
+review targets). A new query that names a meeting reads `COALESCE(i.name, l.name, m.with_name)`.
+
 **Statuses a person can pick** (2026-12-02, `lib/review-meetings/status-choices.ts`): the meeting's Status box and
 the list's "Set status" offer Scheduled · Completed · Cancelled, and so does New meeting's Initial status. A meeting
 created Completed or Cancelled is a RECORD, like an import (`isRecordOnlyStatus`, `POST /api/review-meetings`): no reminder

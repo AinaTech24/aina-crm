@@ -140,7 +140,7 @@ export default function MeetingDetail() {
 
   const st = meetingStatusBadge(status);
   const who = m.subject_name ?? m.investor_name ?? m.lead_name ?? "Subject";
-  const subjectKind = m.lead_id ? "Lead" : "Client";
+  const subjectKind = m.lead_id ? "Lead" : m.investor_id ? "Client" : "Other";
   const dateMoved = !!meetingDay && (meetingDay !== origDay || meetingTime !== origTime);
   const prep = m.prep;
   const myId = me?.user?.id ?? team.data?.me ?? null;
