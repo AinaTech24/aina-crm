@@ -24,8 +24,12 @@ export type ChangeLine = {
   from: string | null;
   /** The new value as text; null = now blank. */
   to: string | null;
-  /** "set": plain field; "event": a whole-task event (Trash); "lines": a list diff (action points); "comment": a comment added / edited / deleted. */
-  kind: "set" | "event" | "lines" | "comment" | "attachment";
+  /** "set": plain field; "event": a whole-task event (Trash); "lines": a list diff (action points); "comment": a comment added / edited / deleted; "note": something that happened — the label, with `to` as its detail. */
+  kind: "set" | "event" | "lines" | "comment" | "attachment" | "note";
+  /** A second line under the sentence (the opportunity Timeline: a stage's remark, a task's title). */
+  note?: string | null;
+  /** What the popup's filter calls this line, when not the label. */
+  topic?: string;
   /** Action points: one sentence per item that changed. */
   lines?: string[];
   /** Comments: what happened to it. `from` / `to` carry the text before / after. Attachments: "added" / "removed", the file in `to` / `from`. */

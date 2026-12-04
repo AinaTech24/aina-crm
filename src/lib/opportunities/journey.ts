@@ -63,6 +63,7 @@ import { clientOpportunities, eventsOutbox, tasks, type ClientOpportunity, type 
 import { blueprintStageHistory } from "@/db/schema";
 import { ensureInstanceFor, transitionPoly } from "@/lib/blueprints/poly-engine";
 import { recordAudit } from "@/lib/audit";
+import { actAs } from "@/lib/tasks/history";
 import { isMinorClient } from "@/lib/investors/type-rules";
 import { createNotification } from "@/lib/notifications/create";
 import { formatDate, formatMoney } from "@/lib/format";
@@ -814,6 +815,8 @@ export async function onProposalEvent(
   }
   if (!opp || opp.status !== "open") return null;
   const actor: Actor = { tenantId, userId: actorUserId ?? opp.ownerId ?? opp.createdBy ?? "" };
+  // Only who really did it: a client approving a proposal is not the owner.
+  await actAs(tx, actorUserId);
 
   if (event === "declined") {
     await tx.insert(tasks).values({

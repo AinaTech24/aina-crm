@@ -445,6 +445,14 @@ the client page's Overview tab.
   Each opens `/dashboard/opportunities/[id]`, where the journey runs: the same
   `OpportunityCard` the client page uses, plus history, details (Edit), the
   client and its tasks. "New opportunity" there picks the client.
+- **View Timeline** (2026-12-04, migration 0312): the opportunity page's button opens the same popup as a task's
+  (`components/common/TimelineDialog.tsx`), over `GET /api/opportunities/[id]/history` (`lib/opportunities/history.ts`,
+  wording in `history-format.ts`; access = the opportunity's). It merges the opportunity's own creation and edits
+  (`opportunity_history`, written by the `client_opportunities_record_history` trigger — never by application code),
+  every stage move with its remark (`blueprint_stage_history`) and its tasks' creation / status / due date / assignee
+  changes (`task_history`; never comments or remarks). To track another column add it to the trigger in a NEW migration
+  and to `history-format.ts`. Field edits made before 0312 are not itemised; the popup says so. A write path with no
+  signed-in `app.user_id` reads as "System" (`actAs`).
 - **Delete** (2026-11-25, `lib/opportunities/delete.ts`, `DELETE /api/opportunities/[id]`, `POST /api/opportunities/bulk`):
   the trash button on the opportunity page and the list's selection bar (Business Entries' pattern). It removes the row for good
   and tidies what it left: open tasks cancelled, the expected inflow it waited for cancelled, a proposal kept but unlinked
