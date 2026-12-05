@@ -4,6 +4,7 @@
  * whose status still needs updating. Tap one for its details; + records one.
  */
 
+import { EmptyState, SearchEmptyState } from "../../../../src/components/states";
 import React, { useEffect, useState } from "react";
 import { View, Pressable, ScrollView, StyleSheet } from "react-native";
 import { useRouter } from "expo-router";
@@ -69,7 +70,7 @@ export default function FixedDepositsList() {
           contentContainerStyle={{ padding: spacing.lg, paddingBottom: 120 }}
           onRefresh={refetch}
           refreshing={isRefetching}
-          ListEmptyComponent={<Text variant="body" tone="muted" style={{ textAlign: "center", marginTop: spacing["2xl"] }}>{q.trim() ? `No fixed deposits match “${q.trim()}”.` : "No fixed deposits here."}</Text>}
+          ListEmptyComponent={q.trim() ? <SearchEmptyState query={q.trim()} /> : <EmptyState icon="archive" title="No fixed deposits here" actionLabel="Record FD" onAction={() => router.push("/m/fixed-deposits/new" as any)} />}
           renderItem={({ item }) => <FdRowCard r={item} onPress={() => router.push(`/m/fixed-deposits/${item.id}${item.investorName ? `?name=${encodeURIComponent(item.investorName)}` : ""}` as any)} showClient />}
         />
       )}

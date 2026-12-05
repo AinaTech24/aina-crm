@@ -22,7 +22,7 @@ import { StatusPill } from "../../../../src/components/ui/StatusPill";
 import { Skeleton } from "../../../../src/components/ui/Skeleton";
 import { ScreenHeader } from "../../../../src/components/ui/ScreenHeader";
 import { SearchBar } from "../../../../src/components/ui/SearchBar";
-import { ErrorState } from "../../../../src/components/states";
+import { ErrorState, EmptyState, SearchEmptyState } from "../../../../src/components/states";
 import { FAB } from "../../../../src/components/ui/FAB";
 import { useMe, hasCap } from "../../../../src/api/me";
 import {
@@ -101,10 +101,9 @@ export default function ServiceRequestsList() {
           refreshing={isRefetching}
           onRefresh={() => refetch()}
           ListEmptyComponent={
-            <View style={{ alignItems: "center", paddingTop: spacing["2xl"], gap: spacing.md }}>
-              <Feather name={tab === "breached" ? "check-circle" : "life-buoy"} size={22} color={palette.faint} />
-              <Text variant="body" tone="muted">{term ? `No tickets match “${q.trim()}”.` : tab === "breached" ? "Nothing past its SLA." : "Nothing here."}</Text>
-            </View>
+            term ? <SearchEmptyState query={q.trim()} />
+              : <EmptyState icon={tab === "breached" ? "check-circle" : "life-buoy"} title={tab === "breached" ? "Nothing past its SLA" : "No tickets here"}
+                  actionLabel={canCreate ? "New service request" : undefined} onAction={canCreate ? () => router.push("/m/service-requests/new" as any) : undefined} />
           }
           extraData={now}
           renderItem={({ item }) => <SrRow r={item} now={now} onPress={() => router.push(`/m/service-requests/${item.id}` as any)} />}

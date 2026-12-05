@@ -17,6 +17,7 @@ import { View, Pressable, ScrollView, StyleSheet } from "react-native";
 import { useRouter } from "expo-router";
 import { FlashList } from "@shopify/flash-list";
 import { Feather } from "@expo/vector-icons";
+import { toneColors, type Tone } from "../../../../src/theme";
 import { Card } from "../../../../src/components/ui/Card";
 import { Text } from "../../../../src/components/ui/Text";
 import { StatusPill } from "../../../../src/components/ui/StatusPill";
@@ -25,7 +26,7 @@ import { ScreenHeader } from "../../../../src/components/ui/ScreenHeader";
 import { SearchBar } from "../../../../src/components/ui/SearchBar";
 import { BottomSheet } from "../../../../src/components/ui/BottomSheet";
 import { FAB } from "../../../../src/components/ui/FAB";
-import { ErrorState } from "../../../../src/components/states";
+import { ErrorState, EmptyState, SearchEmptyState } from "../../../../src/components/states";
 import { LayoutSwitch, type Layout } from "../../../../src/components/ui/LayoutSwitch";
 import { KanbanBoard, type KanbanColumn } from "../../../../src/components/domain/KanbanBoard";
 import { oppBoardColumns, followUpChip, daysInStep, MULTI_STEP_COLUMNS, type FollowUpChip } from "../../../../src/features/opportunities/board";
@@ -75,14 +76,17 @@ export default function OpportunitiesList() {
     <View>
       {k ? (
         <View style={styles.ribbon}>
-          <Metric label="Open" value={fig(k.open)} sub={k.openValue ? inr(k.openValue) : undefined} />
-          <Metric label="Overdue" value={fig(k.overdue)} alarm={(k.overdue ?? 0) > 0} />
-          <Metric label="Today" value={fig(k.dueToday)} />
-          <Metric label="Later" value={fig(k.later)} />
-          <Metric label="Won (month)" value={fig(k.wonThisMonth)} />
+          <Metric label="Open" icon="briefcase" tone="brand" value={fig(k.open)} sub={k.openValue ? inr(k.openValue) : undefined} />
+          <Metric label="Overdue" icon="alert-circle" tone="danger" value={fig(k.overdue)} alarm={(k.overdue ?? 0) > 0} />
+          <Metric label="Today" icon="clock" tone="warning" value={fig(k.dueToday)} />
+          <Metric label="Later" icon="pause-circle" tone="violet" value={fig(k.later)} />
+          <Metric label="Won" icon="award" tone="success" value={fig(k.wonThisMonth)} />
         </View>
       ) : null}
-      <SearchBar value={search} onChangeText={setSearch} placeholder="Search client or product…" />
+      <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm }}>
+        <View style={{ flex: 1 }}><SearchBar value={search} onChangeText={setSearch} placeholder="Search client or product…" /></View>
+        <LayoutSwitch compact value={layout} onChange={setLayout} />
+      </View>
       <View style={styles.toolbar}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={styles.chips}>
           {FILTERS.map((x) => (
@@ -91,7 +95,6 @@ export default function OpportunitiesList() {
             </Pressable>
           ))}
         </ScrollView>
-        <LayoutSwitch value={layout} onChange={setLayout} />
       </View>
     </View>
   );
@@ -127,7 +130,7 @@ export default function OpportunitiesList() {
           contentContainerStyle={{ padding: spacing.lg, paddingBottom: 120 }}
           onRefresh={refetch}
           refreshing={isRefetching}
-          ListEmptyComponent={<Text variant="body" tone="muted" style={{ textAlign: "center", marginTop: spacing["2xl"] }}>{q ? "No opportunities match this search." : "No opportunities here."}</Text>}
+          ListEmptyComponent={q ? <SearchEmptyState query={q} /> : <EmptyState icon="briefcase" title="No opportunities here" actionLabel={data?.canWork ? "New opportunity" : undefined} onAction={data?.canWork ? () => setPicking(true) : undefined} />}
           renderItem={({ item }) => <Row r={item} onPress={() => openRow(item)} />}
         />
       )}
@@ -246,9 +249,11 @@ function NewForClient({ investorId, onClose, onCreated }: { investorId: string; 
 /** A count as the ribbon shows it; a figure the server did not send is "—", not 0. */
 const fig = (n: number | null | undefined) => (n == null ? "—" : String(n));
 
-function Metric({ label, value, sub, alarm }: { label: string; value: string; sub?: string; alarm?: boolean }) {
+function Metric({ label, value, sub, alarm, icon, tone }: { label: string; value: string; sub?: string; alarm?: boolean; icon: React.ComponentProps<typeof Feather>["name"]; tone: Tone }) {
+  const tc = toneColors(tone);
   return (
-    <View style={{ flex: 1, alignItems: "center" }}>
+    <View style={{ flex: 1, alignItems: "center", gap: 2 }}>
+      <View style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: tc.bg, alignItems: "center", justifyContent: "center", marginBottom: 2 }}><Feather name={icon} size={13} color={tc.fg} /></View>
       <Text style={{ fontSize: 17, fontWeight: fontWeight.bold, color: alarm ? palette.danger : value === "0" || value === "—" ? palette.faint : palette.ink }}>{value}</Text>
       <Text variant="caption" tone="muted" numberOfLines={1}>{label}</Text>
       {sub ? <Text variant="caption" tone="faint" numberOfLines={1}>{sub}</Text> : null}
