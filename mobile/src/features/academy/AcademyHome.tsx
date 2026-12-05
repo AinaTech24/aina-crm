@@ -4,6 +4,7 @@
  * Academy page's order.
  */
 
+import { SectionHeading } from "../../components/ui/SectionHeading";
 import React, { useState } from "react";
 import { View, StyleSheet } from "react-native";
 import { useRouter } from "expo-router";
@@ -68,7 +69,7 @@ export function AcademyHome() {
 
         {earned.length > 0 ? (
           <View>
-            <Text variant="caption" tone="faint" style={styles.groupTitle}>MY CERTIFICATES</Text>
+            <SectionHeading text="My certificates" icon="award" />
             <Card flat style={{ padding: 0, overflow: "hidden" }}>
               {earned.map((t, i) => {
                 const c = data.certificates.find((x) => x.trackKey === t.key)!;

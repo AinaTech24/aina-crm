@@ -3,6 +3,7 @@
  * incentives and loans — the web My pay page, as a list.
  */
 
+import { SectionHeading } from "../../components/ui/SectionHeading";
 import React from "react";
 import { View, Pressable, StyleSheet } from "react-native";
 import { useRouter } from "expo-router";
@@ -62,7 +63,7 @@ export function PayslipsTab() {
 
       {incentives.length > 0 ? (
         <View style={styles.section}>
-          <Text variant="caption" tone="faint" style={styles.sectionTitle}>INCENTIVES</Text>
+          <SectionHeading text="Incentives" icon="award" tone="success" />
           <Card flat style={{ padding: 0, overflow: "hidden" }}>
             {incentives.map((r, i) => {
               const st = INCENTIVE_STATUS[r.status];
@@ -86,7 +87,7 @@ export function PayslipsTab() {
 
       {loans.length > 0 ? (
         <View style={styles.section}>
-          <Text variant="caption" tone="faint" style={styles.sectionTitle}>LOANS AND ADVANCES</Text>
+          <SectionHeading text="Loans and advances" icon="credit-card" tone="info" />
           <Card flat style={{ padding: 0, overflow: "hidden" }}>
             {loans.map((l, i) => {
               const st = LOAN_STATUS[l.status];

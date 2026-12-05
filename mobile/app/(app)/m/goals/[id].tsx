@@ -6,6 +6,7 @@
  * recompute, WhatsApp share, and archive. Computed with the ported calc engine.
  */
 
+import { SectionHeading } from "../../../../src/components/ui/SectionHeading";
 import { ownPan } from "../../../../src/features/investors/client-types";
 import React, { useEffect, useState } from "react";
 import { View, ScrollView, Pressable, Linking, StyleSheet } from "react-native";
@@ -352,11 +353,11 @@ function LinkInvestmentsSheet({ visible, onClose, id, data }: { visible: boolean
   return (
     <BottomSheet visible={visible} onClose={onClose} title="Link investments">
       <ScrollView style={{ maxHeight: 440 }} showsVerticalScrollIndicator={false}>
-        <Text variant="label" tone="muted" style={{ marginBottom: spacing.sm }}>FOLIOS</Text>
+        <SectionHeading text="Folios" icon="layers" style={{ marginTop: 0 }} />
         {folioRows.length === 0 ? <Text variant="caption" tone="muted">No folios for this client.</Text> : folioRows.map((f: GoalFolio) => (
           <PickRow key={f.id} selected={folios.includes(f.id)} title={f.amcName || "Folio"} sub={[f.folioNumber, f.aum != null && f.aum !== "" ? inr(f.aum) : null].filter(Boolean).join(" · ") || "—"} onToggle={() => toggleFolio(f.id)} />
         ))}
-        <Text variant="label" tone="muted" style={{ marginTop: spacing.lg, marginBottom: spacing.sm }}>ACTIVE SIPS</Text>
+        <SectionHeading text="Active SIPs" icon="repeat" style={{ marginTop: spacing.lg }} />
         {sipRows.length === 0 ? <Text variant="caption" tone="muted">No active SIPs for this client.</Text> : sipRows.map((s: GoalSip) => (
           <PickRow key={s.id} selected={sipIds.includes(s.id)} title={s.schemeName || s.amcName || "SIP"} sub={`${inr(s.amount)}/mo · ${s.frequency ?? "monthly"}`} onToggle={() => toggleSip(s.id)} />
         ))}

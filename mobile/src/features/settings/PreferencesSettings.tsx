@@ -8,6 +8,7 @@
  * "System" takes the phone's setting at each start.
  */
 
+import { SectionHeading } from "../../components/ui/SectionHeading";
 import React, { useEffect, useState } from "react";
 import { View, Pressable, Platform, StyleSheet, Linking, AppState } from "react-native";
 import { Feather } from "@expo/vector-icons";
@@ -101,18 +102,18 @@ export function PreferencesSettings() {
     <View style={{ flex: 1, backgroundColor: palette.surfaceAlt }}>
       <ScreenHeader title={t("prefs.title")} subtitle={t("prefs.subtitle")} />
       <Screen scroll padded contentStyle={{ paddingTop: spacing.lg, paddingBottom: spacing["3xl"] }}>
-        <Text variant="caption" tone="faint" style={styles.label}>APPEARANCE</Text>
+        <SectionHeading text="Appearance" icon="sun" tone="violet" style={{ marginTop: 0 }} />
         <View style={{ marginBottom: spacing.xl }}>
           <Segmented options={APPEARANCE} value={appearance} onChange={chooseAppearance} />
         </View>
 
-        <Text variant="caption" tone="faint" style={styles.label}>{t("prefs.language")}</Text>
+        <SectionHeading text={t("prefs.language")} icon="globe" style={{ marginTop: 0 }} />
         <Card flat style={{ marginBottom: spacing.xl }}>
           <Text>English</Text>
           <Text variant="caption" tone="faint" style={{ marginTop: spacing.sm }}>English, Hindi and Gujarati call recordings can be summarized in English.</Text>
         </Card>
 
-        <Text variant="caption" tone="faint" style={styles.label}>SECURITY</Text>
+        <SectionHeading text="Security" icon="shield" style={{ marginTop: 0 }} />
         <Card flat style={{ marginBottom: spacing.xl }}>
           <Pressable style={styles.row} onPress={toggleLock} disabled={bioOk === null} accessibilityRole="switch" accessibilityState={{ checked: appLock, disabled: bioOk === false }}>
             <View style={{ flex: 1 }}>
@@ -131,7 +132,7 @@ export function PreferencesSettings() {
           </Pressable>
         </Card>
 
-        <Text variant="caption" tone="faint" style={styles.label}>CALL LOGGING</Text>
+        <SectionHeading text="Call logging" icon="phone" style={{ marginTop: 0 }} />
 
         <Card flat>
           <Pressable style={styles.row} onPress={toggleAuto} accessibilityRole="switch" accessibilityState={{ checked: autoLogCalls }}>
