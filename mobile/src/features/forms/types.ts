@@ -15,6 +15,8 @@ export type FieldType =
   | "date"
   | "due" // a due / follow-up date with quick chips; value "YYYY-MM-DD" or "YYYY-MM-DDTHH:MM" (IST)
   | "select"
+  | "chips" // one-tap single choice as pills (tap the chosen one again to clear)
+  | "segmented" // a two/three-way toggle
   | "multiselect"
   | "textarea"
   | "switch"
@@ -56,6 +58,8 @@ export interface FieldSpec {
   defaultTime?: string;
   /** due: day-only chips after the two quick times (e.g. "3 days"). */
   extraChips?: Array<{ label: string; days: number; time?: string }>;
+  /** number / text: one-tap values shown as pills under the box (e.g. call minutes). */
+  quick?: Array<{ value: string; label: string }>;
   /** select: show a search box over the options (long lists, e.g. countries). */
   searchable?: boolean;
   keyboard?: "default" | "email-address" | "phone-pad" | "numeric" | "decimal-pad";

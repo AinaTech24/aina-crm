@@ -1,6 +1,7 @@
 /**
  * Log activity ("Log call / visit") form — parity with the web ActivityLogger
- * drawer. Subject picker (client OR lead), kind pills, call-only fields
+ * drawer, made for three taps: kind, outcome and minutes are one-tap pills,
+ * direction a toggle. Subject picker (client OR lead), kind pills, call-only fields
  * (direction / outcome / duration), a one-line subject, notes, occurred-on and
  * an optional next follow-up. POSTs the exact camelCase body to /api/activities.
  */
@@ -61,7 +62,7 @@ export const activityForm: FormSpec = {
       title: "Who & what",
       fields: [
         {
-          key: "subjectType", label: "Log against", type: "select",
+          key: "subjectType", label: "Log against", type: "segmented",
           options: [{ value: "investor", label: "Client" }, { value: "lead", label: "Lead" }],
         },
         {
@@ -81,7 +82,7 @@ export const activityForm: FormSpec = {
           visibleIf: (v) => v.subjectType === "lead",
         },
         {
-          key: "kind", label: "Type", type: "select",
+          key: "kind", label: "Type", type: "chips", required: true,
           options: [
             { value: "call", label: "Call" }, { value: "visit", label: "Visit" }, { value: "note", label: "Note" },
             { value: "whatsapp", label: "WhatsApp" }, { value: "email", label: "Email" }, { value: "sms", label: "SMS" }, { value: "other", label: "Other" },
@@ -93,15 +94,18 @@ export const activityForm: FormSpec = {
       title: "Call details",
       visibleIf: (v) => v.kind === "call",
       fields: [
-        { key: "direction", label: "Direction", type: "select", options: [{ value: "outbound", label: "Outbound" }, { value: "inbound", label: "Inbound" }] },
+        { key: "direction", label: "Direction", type: "segmented", options: [{ value: "outbound", label: "Outbound" }, { value: "inbound", label: "Inbound" }] },
         {
-          key: "status", label: "Outcome", type: "select",
+          key: "status", label: "Outcome", type: "chips",
           options: [
-            { value: "", label: "— Not set —" }, { value: "answered", label: "Answered" }, { value: "completed", label: "Completed" },
+            { value: "answered", label: "Answered" }, { value: "completed", label: "Completed" },
             { value: "no_answer", label: "No answer" }, { value: "busy", label: "Busy" }, { value: "left_voicemail", label: "Left voicemail" }, { value: "no_show", label: "No-show" },
           ],
         },
-        { key: "durationMin", label: "Duration (min)", type: "number" },
+        {
+          key: "durationMin", label: "Duration (min)", type: "number",
+          quick: [{ value: "2", label: "2 min" }, { value: "5", label: "5 min" }, { value: "10", label: "10 min" }, { value: "15", label: "15 min" }, { value: "30", label: "30 min" }],
+        },
       ],
     },
     {

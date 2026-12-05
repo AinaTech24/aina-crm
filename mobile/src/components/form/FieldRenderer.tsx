@@ -11,6 +11,7 @@ import { Text } from "../ui/Text";
 import { TextField } from "../ui/TextField";
 import { SelectField } from "../ui/SelectField";
 import { Chip } from "../ui/Chip";
+import { Segmented } from "../ui/Segmented";
 import { Button } from "../ui/Button";
 import { DateField } from "./DateField";
 import { DueDateField } from "./DueDateField";
@@ -186,6 +187,33 @@ export function FieldRenderer({
       );
     }
 
+    case "chips":
+    case "segmented": {
+      const opts = normOptions(field.options, form).filter((o) => o.value !== "");
+      return (
+        <View style={{ marginBottom: spacing.lg }}>
+          <Text variant="label" tone="muted" style={{ marginBottom: spacing.xs }}>
+            {field.label}
+            {field.required ? <Text style={{ color: palette.danger }}> *</Text> : null}
+          </Text>
+          {type === "segmented" ? (
+            <Segmented options={opts.map((o) => ({ key: o.value, label: o.label }))} value={value ?? ""} onChange={(v) => onChange(v)} />
+          ) : (
+            <View style={styles.chips}>
+              {opts.map((o) => (
+                <Chip key={o.value} label={o.label} selected={value === o.value} onPress={() => onChange(value === o.value && !field.required ? "" : o.value)} />
+              ))}
+            </View>
+          )}
+          {error ? (
+            <Text variant="caption" tone="danger" style={{ marginTop: 4, color: palette.danger }}>
+              {error}
+            </Text>
+          ) : null}
+        </View>
+      );
+    }
+
     case "multiselect": {
       // Options from an endpoint (e.g. the team) — lookupEndpoint / lookupEnvelope / lookupLabel / lookupValue.
       if (field.lookupEndpoint) return <MultiLookupField field={field} value={Array.isArray(value) ? value : []} onChange={onChange} form={form} />;
@@ -235,9 +263,9 @@ export function FieldRenderer({
         />
       );
 
-    default:
+    default: {
       // text / email / tel / number
-      return (
+      const box = (
         <TextField
           {...focusable}
           label={field.label}
@@ -259,6 +287,18 @@ export function FieldRenderer({
           autoCapitalize={field.autoCapitalize ?? (type === "email" ? "none" : "sentences")}
         />
       );
+      if (!field.quick?.length) return box;
+      return (
+        <View>
+          {box}
+          <View style={[styles.chips, { marginTop: -spacing.sm, marginBottom: spacing.lg }]}>
+            {field.quick.map((q) => (
+              <Chip key={q.value} label={q.label} selected={String(value ?? "") === q.value} onPress={() => apply(String(value ?? "") === q.value ? "" : q.value)} />
+            ))}
+          </View>
+        </View>
+      );
+    }
   }
 }
 
