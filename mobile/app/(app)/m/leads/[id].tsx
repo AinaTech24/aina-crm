@@ -25,6 +25,7 @@ import { Segmented } from "../../../../src/components/ui/Segmented";
 import { BottomSheet } from "../../../../src/components/ui/BottomSheet";
 import { LoadingState, ErrorState } from "../../../../src/components/states";
 import { useMe, hasAnyCap } from "../../../../src/api/me";
+import { ChangeRmSheet } from "../../../../src/features/team/ChangeRmSheet";
 import { SavedCopyBanner } from "../../../../src/components/SavedCopyBanner";
 import { useConnectivity } from "../../../../src/state/connectivity";
 import { Section, FieldRow, Empty } from "../../../../src/features/investors/detail/primitives";
@@ -70,7 +71,11 @@ export default function LeadDetail() {
   // Every hook sits above the early returns below: a hook called only once the
   // lead has loaded ("Rendered more hooks than during the previous render")
   // took the whole screen down on first open.
-  const canTask = hasAnyCap(useMe().data?.capabilities, ["task.edit.all", "task.edit.assigned"]);
+  const meQ = useMe();
+  const canTask = hasAnyCap(meQ.data?.capabilities, ["task.edit.all", "task.edit.assigned"]);
+  // The server lets these roles (on the app) move a lead to another owner.
+  const canChangeOwner = (meQ.data?.user.roles ?? []).some((r) => ["owner", "branch_head", "ops", "back_office"].includes(r)) || hasAnyCap(meQ.data?.capabilities, ["lead.edit.all"]);
+  const [ownerOpen, setOwnerOpen] = useState(false);
   const [tab, setTab] = useState<Tab>("overview");
   const [actions, setActions] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
@@ -180,12 +185,14 @@ export default function LeadDetail() {
         <Button label="Quick comms" variant="secondary" full icon={<Feather name="send" size={15} color={palette.ink} />} onPress={() => { setActions(false); setCommsOpen(true); }} style={{ marginBottom: spacing.sm }} />
         <Button label="Send a form" variant="secondary" full icon={<Feather name="file-text" size={15} color={palette.ink} />} onPress={() => { setActions(false); setFormOpen(true); }} style={{ marginBottom: spacing.sm }} />
         <Button label="Assign to team" variant="secondary" full icon={<Feather name="users" size={15} color={palette.ink} />} onPress={() => { setActions(false); setOpsOpen(true); }} style={{ marginBottom: spacing.sm }} />
+        {canChangeOwner ? <Button label="Change owner" variant="secondary" full icon={<Feather name="user-check" size={15} color={palette.ink} />} onPress={() => { setActions(false); setOwnerOpen(true); }} style={{ marginBottom: spacing.sm }} /> : null}
         <Button label="Edit lead" variant="secondary" full icon={<Feather name="edit-2" size={15} color={palette.ink} />} onPress={() => { setActions(false); router.push(`/m/leads/new?editId=${id}` as any); }} style={{ marginBottom: spacing.sm }} />
         <Button label="Delete lead" variant="danger" full loading={del.isPending} icon={<Feather name="trash-2" size={15} color={palette.white} />} onPress={doDelete} />
       </BottomSheet>
 
       <QuickCommsSheet id={id!} visible={commsOpen} onClose={() => setCommsOpen(false)} subject="lead" />
       <SendFormSheet visible={formOpen} onClose={() => setFormOpen(false)} subjectType="lead" subjectId={id!} name={name} />
+      <ChangeRmSheet visible={ownerOpen} onClose={() => setOwnerOpen(false)} subject="lead" id={id!} currentId={d.owner?.id ?? l.ownerId ?? null} />
       <AssignOpsSheet visible={opsOpen} onClose={() => setOpsOpen(false)} subjectType="lead" subjectId={id!} subjectName={name} />
 
       {/* Log activity */}
