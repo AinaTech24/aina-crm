@@ -44,6 +44,9 @@ import {
 } from "@/lib/insurance/premium-years";
 import { useFirmFlag } from "@/components/common/FirmFlags";
 import {
+  asksPolicyBasis, floaterValue, memberSumTotal, POLICY_BASIS_FLAG, POLICY_BASIS_LABEL, policyBasis,
+} from "@/lib/insurance/policy-basis";
+import {
   DEFAULT_TYPE, parseSegment, registerHref, SEGMENT_LABEL, SEGMENTS, segmentOfType, withSegment, type Segment,
 } from "@/lib/insurance/segment";
 import type { FamilyMemberLite } from "@/lib/families/lookup";
@@ -263,6 +266,13 @@ function NewInsuranceForm() {
   /** Section number of the cover-specific block: after 1 Policyholder · 2 Plan · 3 Schedule · 4 Holder details (· 5 People). */
   const nType = hasPeople ? 6 : 5;
   const sumLabel = isMotor ? "IDV (₹)" : isLife ? "Sum assured (₹)" : "Sum insured (₹)";
+  // A firm that says on a health policy whether it is Individual or Floater:
+  // Individual asks the sum insured per member (lib/insurance/policy-basis.ts).
+  const basisFirm = useFirmFlag(POLICY_BASIS_FLAG);
+  const asksBasis = asksPolicyBasis(basisFirm, form.policyType);
+  const basis = asksBasis ? policyBasis(details) : "";
+  const perMemberSum = basis === "individual";
+  const membersTotal = perMemberSum ? memberSumTotal(details.insuredMembers) : null;
 
   const toYmd = (d: any) => (d ? String(d).substring(0, 10) : "");
 
@@ -625,7 +635,8 @@ function NewInsuranceForm() {
         planName: form.planName,
         policyType: form.policyType,
         livesCovered: Number(form.livesCovered) || 1,
-        sumAssured: form.sumAssured ? Number(form.sumAssured) : undefined,
+        // Individual: the members' total. With none typed, the figure on record stays.
+        sumAssured: membersTotal ?? (form.sumAssured ? Number(form.sumAssured) : undefined),
         annualPremium: annualPremium ?? undefined,
         commissionPaisa: form.commission ? Number(form.commission) : undefined,
         premiumFrequency: form.premiumFrequency,
@@ -828,13 +839,15 @@ function NewInsuranceForm() {
           </Select>
         </div>
         <div className="grid grid-cols-3 gap-3">
-          <Field
-            label={sumLabel}
-            type="number"
-            placeholder="1000000"
-            value={form.sumAssured}
-            setValue={(v) => set("sumAssured", v)}
-          />
+          {!perMemberSum && (
+            <Field
+              label={sumLabel}
+              type="number"
+              placeholder="1000000"
+              value={form.sumAssured}
+              setValue={(v) => set("sumAssured", v)}
+            />
+          )}
           <Select
             label="Premium frequency"
             value={form.premiumFrequency}
@@ -932,6 +945,13 @@ function NewInsuranceForm() {
               </button>
             )}
           </div>
+          {asksBasis && (
+            <Select label={POLICY_BASIS_LABEL} value={basis} setValue={(v) => setD("familyFloater", floaterValue(v))}>
+              <option value="">Select…</option>
+              <option value="individual">Individual</option>
+              <option value="floater">Floater</option>
+            </Select>
+          )}
         </div>
       </Section>
 
@@ -1022,6 +1042,7 @@ function NewInsuranceForm() {
                     ]
                   : [
                       { key: "name", label: "Member name" },
+                      ...(perMemberSum ? [{ key: "sumInsured", label: "Sum insured (₹)", width: "w-32" }] : []),
                       { key: "customerId", label: "Customer ID", width: "w-28" },
                       { key: "planOpted", label: "Plan opted", width: "w-28" },
                       { key: "subPlanOpted", label: "Sub plan opted", width: "w-28" },
@@ -1038,6 +1059,17 @@ function NewInsuranceForm() {
           rows={rowsOf("insuredMembers")}
           onChange={(r) => setD("insuredMembers", r)}
         />
+        {perMemberSum && (
+          <p className="text-xs text-muted-foreground">
+            {membersTotal != null ? (
+              <>Total of members: <strong className="tabular-nums text-foreground">{formatINR(membersTotal)}</strong> — saved as the policy’s sum insured.</>
+            ) : form.sumAssured ? (
+              <>The policy’s sum insured is <strong className="tabular-nums text-foreground">{formatINR(Number(form.sumAssured))}</strong>. Enter each member’s own — their total replaces it.</>
+            ) : (
+              "Enter each member’s sum insured."
+            )}
+          </p>
+        )}
       </Section>
       )}
 
@@ -1180,14 +1212,17 @@ function NewInsuranceForm() {
               value={d("preExistingWaitingMonths")}
               setValue={(v) => setD("preExistingWaitingMonths", v)}
             />
-            <label className="flex items-center gap-2 mt-6 text-sm">
-              <input
-                type="checkbox"
-                checked={!!details.familyFloater}
-                onChange={(e) => setD("familyFloater", e.target.checked)}
-              />
-              Family floater
-            </label>
+            {/* Asked as "Individual / Floater Policy" in Schedule for a firm that has it. */}
+            {!asksBasis && (
+              <label className="flex items-center gap-2 mt-6 text-sm">
+                <input
+                  type="checkbox"
+                  checked={!!details.familyFloater}
+                  onChange={(e) => setD("familyFloater", e.target.checked)}
+                />
+                Family floater
+              </label>
+            )}
           </div>
         </Section>
       )}

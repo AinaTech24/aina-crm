@@ -1046,6 +1046,14 @@ renewal due = start + N years − 1 day and expiry = start + N years (no minus o
 document-read date is kept; opening a saved policy changes no date until its start or years are changed. Life policies and
 other firms are unchanged. Exports, the import sheet and "Mark renewed" are unchanged.
 
+## Individual / Floater Policy — a per-firm switch (2026-12-05)
+
+Ahpal Financial Services. Firm switch `insuranceIndividualFloater` (group Insurance; on for ARN-320014 by migration 0315),
+Health, Critical Illness and Group Health only (`lib/insurance/policy-basis.ts`, pure and tested). Schedule gains
+"Individual / Floater Policy", stored in the existing `details.familyFloater` (so the "Family floater" box is hidden).
+Floater: one Sum insured. Individual: no policy field; each member's `details.insuredMembers[].sumInsured`, and their
+total is saved as `sum_assured` — with none typed the figure on record stays. Not chosen = the form as before.
+
 ## Policy upload → auto-fill (2026-11-05)
 
 `POST /api/insurance/extract` reads a policy PDF / photo (`lib/insurance/extract/`:

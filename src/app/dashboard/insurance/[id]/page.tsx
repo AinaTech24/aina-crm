@@ -27,6 +27,7 @@ import { insuranceExtraFieldsOn } from "@/lib/insurance/extra-fields-server";
 import { registerHref, SEGMENT_LABEL, segmentOfType, withSegment } from "@/lib/insurance/segment";
 import { loadTenantLicense } from "@/lib/auth/license";
 import { PREMIUM_YEARS_FLAG, PREMIUM_YEARS_LABEL, usesPremiumYears } from "@/lib/insurance/premium-years";
+import { asksPolicyBasis, POLICY_BASIS_FLAG, POLICY_BASIS_LABEL, policyBasis } from "@/lib/insurance/policy-basis";
 
 const TYPE_LABEL: Record<string, string> = {
   term: "Term Life",
@@ -86,23 +87,35 @@ export default async function InsuranceDetailPage({
   const extra = await insuranceExtraFieldsOn(session.tenantId, session.roles);
   const pd = (p.details ?? {}) as Record<string, unknown>;
   const detailLines = extra ? policyDetailLines(p.policyType, pd) : [];
-  const detailTables = extra
-    ? policyDetailTables(p.policyType)
-        .map((t) => {
-          const rows = (Array.isArray(pd[t.key]) ? (pd[t.key] as Record<string, unknown>[]) : []).filter((r) =>
-            t.columns.some((c) => cellText(r?.[c.key]).trim() !== ""),
-          );
-          // Only the columns some row fills.
-          const columns = t.columns.filter((c) => rows.some((r) => cellText(r[c.key]).trim() !== ""));
-          return { ...t, rows, columns };
-        })
-        .filter((t) => t.rows.length > 0)
-    : [];
+  const license = await loadTenantLicense(session.tenantId, session.roles);
+  // "Individual / Floater Policy": an Individual policy lists each member's sum insured.
+  const asksBasis = asksPolicyBasis(license.featureFlags?.[POLICY_BASIS_FLAG] === true, p.policyType);
+  const basis = asksBasis ? policyBasis(pd) : "";
+  const memberSums = {
+    key: "insuredMembers",
+    label: "Insured members",
+    columns: [
+      { key: "name", label: "Name" },
+      { key: "relation", label: "Relation" },
+      { key: "sumInsured", label: "Sum insured (₹)" },
+    ],
+  };
+  // The extra-fields firm's members table already carries the column.
+  const tables = extra ? policyDetailTables(p.policyType) : basis === "individual" ? [memberSums] : [];
+  const detailTables = tables
+    .map((t) => {
+      const rows = (Array.isArray(pd[t.key]) ? (pd[t.key] as Record<string, unknown>[]) : []).filter((r) =>
+        t.columns.some((c) => cellText(r?.[c.key]).trim() !== ""),
+      );
+      // Only the columns some row fills.
+      const columns = t.columns.filter((c) => rows.some((r) => cellText(r[c.key]).trim() !== ""));
+      return { ...t, rows, columns };
+    })
+    .filter((t) => t.rows.length > 0);
   let familyLink = false;
   try { requireFamilyView(session); familyLink = true; } catch { /* no access to the Families pages: show the name only */ }
   const familyName = fam ? (fam.name || (fam.head ? `${fam.head} Family` : "Family")) : null;
   const side = segmentOfType(p.policyType);
-  const license = await loadTenantLicense(session.tenantId, session.roles);
   const premiumYears = usesPremiumYears(license.featureFlags?.[PREMIUM_YEARS_FLAG] === true, p.policyType);
   const dueSoon =
     p.status === "active" &&
@@ -259,6 +272,9 @@ export default async function InsuranceDetailPage({
             value={p.nextPremiumDueDate ? formatDate(p.nextPremiumDueDate) : "—"}
           />
           <KV label="Grace period" value={`${p.gracePeriodDays ?? 30} days`} />
+          {asksBasis && (
+            <KV label={POLICY_BASIS_LABEL} value={basis === "" ? "—" : basis} />
+          )}
         </div>
       </div>
 
