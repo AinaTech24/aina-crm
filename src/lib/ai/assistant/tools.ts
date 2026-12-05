@@ -705,7 +705,7 @@ export const ASSISTANT_TOOLS: AssistantTool[] = [
           const limit = clampLimit(a?.limit, 20, 50);
           const sc = await buildAiScope(tx, ctxSession(ctx));
           const r = await tx.execute(sql`
-            SELECT COALESCE(i.name, '—') AS client, m.meeting_date AS at, m.status, m.category
+            SELECT COALESCE(i.name, m.with_name, '—') AS client, m.meeting_date AS at, m.status, m.category
             FROM review_meetings m LEFT JOIN investors i ON i.id = m.investor_id
             WHERE m.tenant_id = ${ctx.tenantId}::uuid AND ${range} AND ${sc.meeting("m")}
             ORDER BY m.meeting_date ASC LIMIT ${limit}

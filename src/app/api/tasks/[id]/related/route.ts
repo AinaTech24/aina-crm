@@ -107,7 +107,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
       }
       if (t.related_meeting_id) {
         const r = (await tx.execute(sql`
-          SELECT m.subject, m.category, m.meeting_date, COALESCE(i.name, l.name) AS person
+          SELECT m.subject, m.category, m.meeting_date, COALESCE(i.name, l.name, m.with_name) AS person
             FROM review_meetings m
             LEFT JOIN investors i ON i.id = m.investor_id
             LEFT JOIN leads l ON l.id = m.lead_id

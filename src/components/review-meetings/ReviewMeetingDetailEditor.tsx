@@ -98,6 +98,8 @@ export function ReviewMeetingDetailEditor({
 }) {
   const uid = useId();
   const router = useRouter();
+  // "Other": no client or lead behind it, so no portfolio and no review cycle.
+  const outsider = !meeting.investorId && !meeting.leadId;
   const [status, setStatus] = useState<string>(meeting.status);
   const [subject, setSubject] = useState<string>(meeting.subject ?? "");
   // Reschedule fields — moving the date/time/mode/location after creation.
@@ -241,9 +243,11 @@ export function ReviewMeetingDetailEditor({
                 also.slice(0, 4).join(", ")
               }${also.length > 4 ? ` +${also.length - 4} more` : ""}`;
         setOk(
-          `Marked completed · ${investorName}'s next review set ${
-            nextReview ? `to ${nextReview}` : "from their review cadence"
-          }${family}.`
+          outsider
+            ? "Marked completed."
+            : `Marked completed · ${investorName}'s next review set ${
+                nextReview ? `to ${nextReview}` : "from their review cadence"
+              }${family}.`
         );
       } else {
         setOk("Saved.");
@@ -309,13 +313,15 @@ export function ReviewMeetingDetailEditor({
               </div>
             )}
           </div>
-          <a
-            href={`/dashboard/review-meetings/${meeting.id}/portfolio`}
-            className="btn-ghost text-xs"
-            title="Open the per-folio review worksheet"
-          >
-            Portfolio review →
-          </a>
+          {!outsider && (
+            <a
+              href={`/dashboard/review-meetings/${meeting.id}/portfolio`}
+              className="btn-ghost text-xs"
+              title="Open the per-folio review worksheet"
+            >
+              Portfolio review →
+            </a>
+          )}
           {status !== "completed" && (
             <button
               onClick={() => save("completed")}
@@ -473,7 +479,7 @@ export function ReviewMeetingDetailEditor({
           value={discussion}
           onChange={(e) => setDiscussion(e.target.value)}
           rows={3}
-          placeholder="What you plan to cover with the client… or click 'Insert standard review agenda' to start from the proven 7-question script."
+          placeholder={`What you plan to cover${outsider ? "" : " with the client"}… or click 'Insert standard review agenda' to start from the proven 7-question script.`}
           className="input-base"
         />
       </div>
@@ -555,19 +561,21 @@ export function ReviewMeetingDetailEditor({
       <MeetingAttachments meetingId={meeting.id} items={atts} onChange={setAtts} />
 
       {/* Next review */}
-      <div className="card-surface p-5 space-y-2">
-        <h3 className="font-semibold">Next review date</h3>
-        <DateField
-          value={nextReview}
-          onChange={(e) => setNextReview(e.target.value)}
-          size="sm"
-          className="w-60"
-        />
-        <p className="text-2xs text-muted-foreground">
-          On completion, the client's <code>nextReviewAt</code> is set to this date — or, left
-          blank, from the client's review cadence.
-        </p>
-      </div>
+      {!outsider && (
+        <div className="card-surface p-5 space-y-2">
+          <h3 className="font-semibold">Next review date</h3>
+          <DateField
+            value={nextReview}
+            onChange={(e) => setNextReview(e.target.value)}
+            size="sm"
+            className="w-60"
+          />
+          <p className="text-2xs text-muted-foreground">
+            On completion, the client's <code>nextReviewAt</code> is set to this date — or, left
+            blank, from the client's review cadence.
+          </p>
+        </div>
+      )}
     </div>
   );
 }

@@ -21,6 +21,7 @@ import { formatDate } from "@/lib/format";
 import { onOpportunityMeetingCompleted } from "@/lib/opportunities/steps";
 import { reviewMeetings, investors, tasks } from "@/db/schema";
 import type { ActionItemIn } from "./sync";
+import { meetingTaskSubject } from "./subject";
 
 type Tx = any;
 type MeetingRow = typeof reviewMeetings.$inferSelect;
@@ -43,8 +44,7 @@ export async function applyMeetingCompleted(tx: Tx, args: {
   const id = before.id;
   // Link spawned tasks to whichever party this meeting is about — a lead
   // meeting must NOT create investor-typed tasks with a null subjectId.
-  const taskSubjectType: "investor" | "lead" = before.leadId ? "lead" : "investor";
-  const taskSubjectId = before.leadId ?? before.investorId;
+  const subject = meetingTaskSubject(before);
   // Next review date: an explicit one from the form wins; otherwise derive
   // it from THIS client's configured review cadence (preset or custom days)
   // so the reminder reflects what the RM actually set. Falls back to 180
@@ -149,8 +149,8 @@ export async function applyMeetingCompleted(tx: Tx, args: {
       id: taskId,
       tenantId,
       assigneeId: it.assigneeId ?? before.rmId ?? actorId,
-      subjectType: taskSubjectType,
-      subjectId: taskSubjectId,
+      subjectType: subject.subjectType,
+      subjectId: subject.subjectId,
       relatedInvestorId: before.investorId ?? null,
       relatedLeadId: before.leadId ?? null,
       relatedMeetingId: id,
@@ -249,20 +249,21 @@ export async function applyMeetingCompleted(tx: Tx, args: {
  */
 export async function applyMeetingNoShow(tx: Tx, args: { tenantId: string; actorId: string; before: MeetingRow }) {
   const { tenantId, actorId, before } = args;
-  const reSubjectType: "investor" | "lead" = before.leadId ? "lead" : "investor";
-  const reSubjectId = before.leadId ?? before.investorId;
+  const subject = meetingTaskSubject(before);
+  // "Other": name who did not come — there is no client to call them.
+  const other = subject.subjectId ? null : before.withName ?? "the other party";
   await tx.insert(tasks).values({
     id: uuid(),
     tenantId,
     assigneeId: before.rmId ?? actorId,
-    subjectType: reSubjectType,
-    subjectId: reSubjectId,
+    subjectType: subject.subjectType,
+    subjectId: subject.subjectId,
     relatedInvestorId: before.investorId ?? null,
     relatedLeadId: before.leadId ?? null,
     relatedMeetingId: before.id,
     type: "follow_up",
-    title: "Re-engage — client missed the scheduled meeting",
-    description: "The client didn't attend. Reach out to understand why and reschedule.",
+    title: `Re-engage — ${other ?? "client"} missed the scheduled meeting`,
+    description: `${other ?? "The client"} didn't attend. Reach out to understand why and reschedule.`,
     priority: "high",
     status: "open",
     dueAt: new Date(Date.now() + 24 * 60 * 60 * 1000),

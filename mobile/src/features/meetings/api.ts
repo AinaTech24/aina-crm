@@ -46,7 +46,7 @@ export interface Meeting {
   investor_pan?: string | null;
   rm_name?: string | null;
   subject_name?: string | null;
-  subject_kind?: "client" | "lead" | null;
+  subject_kind?: "client" | "lead" | "other" | null;
   prep?: any | null;
   created_at?: string | null;
   updated_at?: string | null;

@@ -27,6 +27,7 @@ import { formatDate } from "@/lib/format";
 import { mobileOwnerScope } from "@/lib/mobile/access";
 import { attendeeIs, attendeeIsAnyUser } from "@/lib/review-meetings/attendees";
 import { meetingScopeSql } from "@/lib/review-meetings/scope";
+import { meetingTaskSubject } from "@/lib/review-meetings/subject";
 import { assertMobileAssignee } from "@/lib/mobile/record-access";
 import { loadViewableInvestor } from "@/lib/investors/access";
 import { loadViewableLead } from "@/lib/leads/access";
@@ -45,9 +46,11 @@ export const dynamic = "force-dynamic";
 
 const Body = z
   .object({
-    // Exactly one of these must be set — refined below.
+    // Exactly one of investorId / leadId / withName must be set — refined below.
     investorId: z.string().uuid().optional(),
     leadId: z.string().uuid().optional(),
+    /** "Other": someone who is not a client, lead or family, typed. */
+    withName: z.string().trim().min(1).max(200).optional(),
     familyId: z.string().uuid().optional(),
     rmId: z.string().uuid().optional(),
     /** Colleagues on a joint meeting, besides the RM. Saved as attendees
@@ -70,9 +73,13 @@ const Body = z
     /** Override the RM double-booking guard (user clicked "Schedule anyway"). */
     force: z.boolean().default(false),
   })
-  .refine((b) => Boolean(b.investorId) !== Boolean(b.leadId), {
-    message: "Provide exactly one of investorId or leadId",
+  .refine((b) => [b.investorId, b.leadId, b.withName].filter(Boolean).length === 1, {
+    message: "Provide exactly one of investorId, leadId or withName",
     path: ["investorId"],
+  })
+  .refine((b) => !(b.withName && b.familyId), {
+    message: "A meeting with someone else has no family",
+    path: ["familyId"],
   });
 
 export async function GET(req: NextRequest) {
@@ -112,7 +119,7 @@ export async function GET(req: NextRequest) {
         // lead the viewer may see (lib/review-meetings/scope.ts).
         filters.push(await meetingScopeSql(tx, session, "m"));
         if (leadId) filters.push(sql`m.lead_id = ${leadId}::uuid`);
-        if (q) filters.push(sql`(i.name ILIKE ${`%${q}%`} OR l.name ILIKE ${`%${q}%`} OR u.name ILIKE ${`%${q}%`} OR m.discussion_points ILIKE ${`%${q}%`} OR m.meeting_notes ILIKE ${`%${q}%`})`);
+        if (q) filters.push(sql`(i.name ILIKE ${`%${q}%`} OR l.name ILIKE ${`%${q}%`} OR m.with_name ILIKE ${`%${q}%`} OR u.name ILIKE ${`%${q}%`} OR m.discussion_points ILIKE ${`%${q}%`} OR m.meeting_notes ILIKE ${`%${q}%`})`);
         if (categoryFilter.length) filters.push(sql`m.category IN (${sql.join(categoryFilter.map((v) => sql`${v}`), sql`, `)})`);
         if (statusFilter.length) filters.push(sql`m.status IN (${sql.join(statusFilter.map((v) => sql`${v}`), sql`, `)})`);
         if (modeFilter.length) filters.push(sql`m.meeting_mode IN (${sql.join(modeFilter.map((v) => sql`${v}`), sql`, `)})`);
@@ -123,7 +130,7 @@ export async function GET(req: NextRequest) {
         const whereSql = sql.join(filters, sql` AND `);
 
         const meetings = await tx.execute(sql`
-          SELECT m.*, COALESCE(i.name, l.name) AS investor_name,
+          SELECT m.*, COALESCE(i.name, l.name, m.with_name) AS investor_name,
                  i.segment_tag, i.pan AS investor_pan,
                  u.name AS rm_name
           FROM review_meetings m
@@ -180,25 +187,22 @@ export async function POST(req: NextRequest) {
       // A meeting may only be booked with a client / lead the caller can see.
       if (body.investorId && !await loadViewableInvestor(tx, session, body.investorId)) throw Object.assign(new Error("Client not found"), { status: 404 });
       if (body.leadId && !await loadViewableLead(tx, session, body.leadId)) throw Object.assign(new Error("Lead not found"), { status: 404 });
-      // Resolve the subject — investor OR lead. The XOR was enforced by zod.
+      // Who it is with — investor, lead, or a typed name. Zod allowed exactly one.
       let subjectName = "";
       let subjectRmId: string | null = null;
-      let subjectType: "investor" | "lead" = "investor";
-      let subjectId = "";
-      if (body.investorId) {
+      const { subjectType, subjectId } = meetingTaskSubject(body);
+      if (body.withName) {
+        subjectName = body.withName;
+      } else if (body.investorId) {
         const inv = (await tx.select().from(investors).where(and(eq(investors.id, body.investorId), eq(investors.tenantId, session.tenantId))).limit(1))[0];
         if (!inv) throw Object.assign(new Error("investor not found"), { status: 404 });
         subjectName = inv.name;
         subjectRmId = inv.rmId ?? null;
-        subjectType = "investor";
-        subjectId = body.investorId;
       } else {
         const ld = (await tx.select().from(leads).where(and(eq(leads.id, body.leadId!), eq(leads.tenantId, session.tenantId))).limit(1))[0];
         if (!ld) throw Object.assign(new Error("lead not found"), { status: 404 });
         subjectName = ld.name;
         subjectRmId = (ld as any).ownerId ?? null;
-        subjectType = "lead";
-        subjectId = body.leadId!;
       }
 
       const id = uuid();
@@ -267,6 +271,7 @@ export async function POST(req: NextRequest) {
         investorId: body.investorId ?? null,
         leadId: body.leadId ?? null,
         familyId: body.familyId ?? null,
+        withName: body.withName ?? null,
         rmId,
         category: body.category,
         parentMeetingId: body.parentMeetingId ?? null,
@@ -288,7 +293,8 @@ export async function POST(req: NextRequest) {
       // message. `reminderAt` (meeting − 1 day, already computed above for the
       // RM reminder task) lets a recipe wait_until_date and fire a day-before
       // reminder. Meeting linkage stays in `after`.
-      if (!recordOnly) await tx.insert(eventsOutbox).values({
+      // No event for "Other": there is no client or lead for a workflow to message.
+      if (!recordOnly && subjectId) await tx.insert(eventsOutbox).values({
         tenantId: session.tenantId,
         kind: "review_meeting.scheduled",
         entityType: subjectType,
@@ -315,6 +321,7 @@ export async function POST(req: NextRequest) {
         after: {
           investorId: body.investorId ?? null,
           leadId: body.leadId ?? null,
+          ...(body.withName ? { withName: body.withName } : {}),
           meetingType: body.meetingType,
           mode: body.meetingMode,
           coAttendees: coAttendees.map((a) => a.refId),

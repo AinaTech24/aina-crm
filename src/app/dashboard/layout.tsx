@@ -91,6 +91,9 @@ import { ProfileMenu } from "@/components/layout/ProfileMenu";
 import { ToastProvider } from "@/components/ui/Toast";
 import { FirmFlagsProvider } from "@/components/common/FirmFlags";
 import { NOMINEE_IDENTITY_FLAG } from "@/lib/investors/nominee-identity";
+import { PREMIUM_YEARS_FLAG } from "@/lib/insurance/premium-years";
+import { POLICY_BASIS_FLAG } from "@/lib/insurance/policy-basis";
+import { MEMBERS_FROM_CLIENTS_FLAG } from "@/lib/insurance/insured-members";
 import { ConfirmProvider } from "@/components/ui/ConfirmProvider";
 import { buildTenantThemeCss } from "@/lib/branding/theme";
 import { overdueTaskSql } from "@/lib/metrics/tasks";
@@ -706,7 +709,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
   // a single source of truth and never drifts between the two.
   const sidebarInner = (
     <>
-        {/* Brand header — light neutral row; tenant identity carried by the logo tile only. */}
+        {/* Brand header — part of the brand-shaded sidebar; the logo sits on a white tile. */}
         <div className="border-b border-border bg-card">
           <div className="sidebar-brand-row px-5 h-16 flex items-center gap-3">
             {tenant ? (
@@ -716,11 +719,11 @@ export default async function DashboardLayout({ children }: { children: React.Re
                   <img
                     src={sidebarLogo}
                     alt="logo"
-                    className="size-10 rounded-xl ring-1 ring-border object-cover"
+                    className="size-10 rounded-xl bg-white ring-1 ring-border object-cover"
                   />
                 ) : (
                   <div
-                    className="size-10 rounded-xl bg-secondary text-brand-navy grid place-items-center text-lg font-extrabold ring-1 ring-border"
+                    className="size-10 rounded-xl bg-white text-brand-navy grid place-items-center text-lg font-extrabold ring-1 ring-border"
                     style={tenant.primaryColor ? { color: tenant.primaryColor } : {}}
                   >
                     {(tenant.displayName ?? "A").charAt(0).toUpperCase()}
@@ -760,7 +763,12 @@ export default async function DashboardLayout({ children }: { children: React.Re
   return (
     <ToastProvider>
     <ConfirmProvider>
-    <FirmFlagsProvider flags={{ [NOMINEE_IDENTITY_FLAG]: license.featureFlags?.[NOMINEE_IDENTITY_FLAG] === true }}>
+    <FirmFlagsProvider flags={{
+      [NOMINEE_IDENTITY_FLAG]: license.featureFlags?.[NOMINEE_IDENTITY_FLAG] === true,
+      [PREMIUM_YEARS_FLAG]: license.featureFlags?.[PREMIUM_YEARS_FLAG] === true,
+      [POLICY_BASIS_FLAG]: license.featureFlags?.[POLICY_BASIS_FLAG] === true,
+      [MEMBERS_FROM_CLIENTS_FLAG]: license.featureFlags?.[MEMBERS_FROM_CLIENTS_FLAG] === true,
+    }}>
       {/* Per-tenant theme override — re-declares the brand CSS variables on
           :root. Rendered after globals.css in document order, so it wins. */}
       {themeCss && (

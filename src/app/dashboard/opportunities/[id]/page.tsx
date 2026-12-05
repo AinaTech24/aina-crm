@@ -2,7 +2,8 @@
  * One opportunity — where its journey runs. The journey card (shared with the
  * client page) moves it on, checks the gates, records a needs analysis,
  * creates the proposal and sets the next follow-up; beside it, the details,
- * the client, the tasks it put on people's lists, and its history.
+ * the client, the tasks it put on people's lists, and its history. View
+ * Timeline lists every change to it (lib/opportunities/history.ts).
  */
 
 import Link from "next/link";
@@ -21,6 +22,7 @@ import { Badge } from "@/components/ui/Badge";
 import { buttonClass } from "@/components/ui/button-class";
 import { OpportunityDetailsCard, OpportunityJourney } from "@/components/opportunities/OpportunityWorkspace";
 import { DeleteOpportunityButton } from "@/components/opportunities/DeleteOpportunityButton";
+import { OpportunityTimelineButton } from "@/components/opportunities/OpportunityTimelineButton";
 import { formatDate, formatMoney } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { contactLogAttrs } from "@/lib/activities/contact-log";
@@ -87,6 +89,7 @@ export default async function OpportunityPage({ params }: { params: Promise<{ id
         breadcrumb={[{ label: "Opportunities", href: "/dashboard/opportunities" }, { label: `${o.productLabel} — ${client.name}` }]}
         actions={
           <div className="flex items-center gap-2">
+            <OpportunityTimelineButton id={id} />
             <Link href={`/dashboard/investors/${client.id}`} className={buttonClass("secondary")}>Open client</Link>
             {canWork && <DeleteOpportunityButton id={id} label={`${o.productLabel} — ${client.name}`} />}
           </div>

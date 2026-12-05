@@ -45,6 +45,8 @@ export function InvestorLookup({
   required,
   includeLeads,
   displayKind,
+  initialQuery,
+  onCreate,
 }: {
   value?: string | null;
   displayName?: string | null;
@@ -57,8 +59,12 @@ export function InvestorLookup({
   includeLeads?: boolean;
   /** Subtitle on the picked-state pill — reflects whether a lead or client was chosen. */
   displayKind?: Kind;
+  /** Text the search box opens with. */
+  initialQuery?: string;
+  /** Offered when nothing matches: add the typed name as a new record. */
+  onCreate?: (q: string) => void;
 }) {
-  const [q, setQ] = useState("");
+  const [q, setQ] = useState(initialQuery ?? "");
   const [results, setResults] = useState<Investor[]>([]);
   /** How many clients (and leads) match in all, when more than the list shows. */
   const [moreMatches, setMoreMatches] = useState(0);
@@ -171,6 +177,11 @@ export function InvestorLookup({
               <div className="mt-1 text-2xs">
                 Try searching by PAN, mobile, or email.
               </div>
+              {onCreate && (
+                <button type="button" onClick={() => onCreate(q.trim())} className="mt-2 text-brand-cyan-deep hover:underline font-medium">
+                  Add “{q.trim()}” as a new client
+                </button>
+              )}
             </div>
           ) : (
             <ul className="py-1.5">

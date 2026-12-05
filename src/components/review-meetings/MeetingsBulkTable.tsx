@@ -42,7 +42,8 @@ const STATUS_TONE: Record<string, string> = {
 
 type Row = Record<string, any> & { id: string };
 
-const RELATION: Record<"lead" | "investor", { label: string; cls: string }> = {
+const RELATION: Record<"lead" | "investor" | "other", { label: string; cls: string }> = {
+  other: { label: "Other", cls: "bg-secondary text-muted-foreground border-border" },
   lead: { label: "Lead", cls: "bg-violet-50 text-violet-700 border-violet-200" },
   investor: { label: "Client", cls: "bg-emerald-50 text-emerald-700 border-emerald-200" },
 };
@@ -50,12 +51,15 @@ const RELATION: Record<"lead" | "investor", { label: string; cls: string }> = {
 // Client column — name + relation badge (no avatar).
 const clientCell = (m: Row) => {
   const isLead = m.party_kind === "lead";
-  const pk = m.party_kind as "lead" | "investor" | null | undefined;
-  const rel = pk === "lead" || pk === "investor" ? RELATION[pk] : null;
+  const pk = m.party_kind as keyof typeof RELATION | null | undefined;
+  const rel = pk ? RELATION[pk] : null;
   return (
     <div className="min-w-0">
       <div className="flex items-center gap-1.5">
-        {m.party_name ? (
+        {pk === "other" ? (
+          // Not a client or a lead: there is no record to open.
+          <span className="font-medium truncate">{m.party_name}</span>
+        ) : m.party_name ? (
           <Link
             href={isLead ? `/dashboard/leads/${m.lead_id}` : `/dashboard/investors/${m.investor_id}`}
             title={isLead ? "Open this lead" : "Open this client"}

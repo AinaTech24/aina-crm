@@ -302,7 +302,7 @@ function LogActivitySheet({ visible, initialType, onClose, onSubmit, pending }: 
   return (
     <BottomSheet visible={visible} onClose={onClose} title={type === "call" ? "Log the call" : type === "meeting" ? "Log the meeting" : "Log activity"}>
       <Text variant="label" tone="muted" style={{ marginBottom: spacing.xs }}>Type</Text>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false}><Segmented<string> options={ACTIVITY_TYPES} value={type} onChange={setType} /></ScrollView>
+      <Segmented<string> scrollable options={ACTIVITY_TYPES} value={type} onChange={setType} />
       <View style={{ height: spacing.md }} />
       <TextField label="Note" value={note} onChangeText={setNote} placeholder="What happened?" multiline required />
       <FollowUpField value={next} onChange={setNext} />

@@ -445,6 +445,15 @@ the client page's Overview tab.
   Each opens `/dashboard/opportunities/[id]`, where the journey runs: the same
   `OpportunityCard` the client page uses, plus history, details (Edit), the
   client and its tasks. "New opportunity" there picks the client.
+- **View Timeline** (2026-12-04, migration 0312): the opportunity page's button opens the same popup as a task's
+  (`components/common/TimelineDialog.tsx`), over `GET /api/opportunities/[id]/history` (`lib/opportunities/history.ts`,
+  wording in `history-format.ts`; access = the opportunity's). It merges the opportunity's own creation and edits
+  (`opportunity_history`, written by the `client_opportunities_record_history` trigger — never by application code),
+  every stage move with its remark (`blueprint_stage_history`) and its tasks' creation / status / due date / assignee
+  changes (`task_history`; never comments or remarks). "Opportunity Opened" says where it came from (`source`;
+  the new-lead form's link carries `from=enquiry`, else a link with a product reads as the Cross-sell card). To track another column add it to the trigger in a NEW migration
+  and to `history-format.ts`. Field edits made before 0312 are not itemised; the popup says so. A write path with no
+  signed-in `app.user_id` reads as "System" (`actAs`).
 - **Delete** (2026-11-25, `lib/opportunities/delete.ts`, `DELETE /api/opportunities/[id]`, `POST /api/opportunities/bulk`):
   the trash button on the opportunity page and the list's selection bar (Business Entries' pattern). It removes the row for good
   and tidies what it left: open tasks cancelled, the expected inflow it waited for cancelled, a proposal kept but unlinked
@@ -645,6 +654,9 @@ One rule, in India time: `lib/tasks/due.ts` (pure) and its SQL twins `lib/tasks/
 - **Alerts about lateness wait for the working day**: the overdue alert goes from 10:00 the morning after
   (`TASK_OVERDUE_ALERT_BEFORE`), and the escalation ladder runs only from 10:00 (`workingDayStarted()`), counting its hours
   from the end of the due date (`dueEndSql`).
+- **Never print a time for a date-only due** (2026-12-04): it is stored at midnight UTC, which reads as 5:30 am. Use
+  `lib/tasks/due-label.ts` — dashboards (Top actions, Upcoming 7 days) and alerts show the task's reminder instead,
+  or the date alone.
 
 ## Tasks — entry date and closed date
 
@@ -898,6 +910,12 @@ Reports → "Bottlenecks — Where Work Waits" (`/dashboard/reports/bottlenecks`
 
 ## Meetings — attendees and action items
 
+**With "Other"** (2026-12-04, migration 0313): "Who is the meeting with?" also offers Other — someone who is not a
+client, lead or family — with the name typed (`review_meetings.with_name`; exactly one of investor / lead / with_name).
+It raises no `review_meeting.scheduled` event, its tasks are `internal` ones (`meetingTaskSubject`), and it has no prep
+pack, portfolio review or next review date. The form moves the meeting type to New Meeting (Review meetings count toward
+review targets). A new query that names a meeting reads `COALESCE(i.name, l.name, m.with_name)`.
+
 **Statuses a person can pick** (2026-12-02, `lib/review-meetings/status-choices.ts`): the meeting's Status box and
 the list's "Set status" offer Scheduled · Completed · Cancelled, and so does New meeting's Initial status. A meeting
 created Completed or Cancelled is a RECORD, like an import (`isRecordOnlyStatus`, `POST /api/review-meetings`): no reminder
@@ -1019,6 +1037,40 @@ twin `segment-sql.ts` are the only definition — never list the life types agai
   before switching.
 - Dashboards, reports and the client page are unchanged (both sides).
 
+## "No of Years Premium Paid" — a per-firm switch (2026-12-04)
+
+Ahpal Financial Services. Firm switch `insurancePremiumYearsPaid` (group Insurance; on for ARN-320014 by migration
+0314), **General policy types only** (`lib/insurance/premium-years.ts`, pure and tested). The stored field is still
+`policy_term_years`; the form and the policy page call it "No of Years Premium Paid", and the form fills next premium /
+renewal due = start + N years − 1 day and expiry = start + N years (no minus one, unlike the ordinary rule). A typed or
+document-read date is kept; opening a saved policy changes no date until its start or years are changed. Life policies and
+other firms are unchanged. Exports, the import sheet and "Mark renewed" are unchanged.
+
+## Individual / Floater Policy — a per-firm switch (2026-12-05)
+
+Ahpal Financial Services. Firm switch `insuranceIndividualFloater` (group Insurance; on for ARN-320014 by migration 0315),
+Health, Critical Illness and Group Health only (`lib/insurance/policy-basis.ts`, pure and tested). Schedule gains
+"Individual / Floater Policy", stored in the existing `details.familyFloater` (so the "Family floater" box is hidden).
+Floater: one Sum insured. Individual: no policy field; each member's `details.insuredMembers[].sumInsured`, and their
+total is saved as `sum_assured` — with none typed the figure on record stays. Not chosen = the form as before.
+
+## Insured members from the Client list — a per-firm switch (2026-12-05)
+
+Ahpal Financial Services. Firm switch `insuranceMembersFromClients` (on for ARN-320014 by migration 0316), Health, Critical
+Illness and Group Health only (`lib/insurance/insured-members.ts`, pure and tested; popup `MemberPickerDialog`). Member name
+is chosen from the Client list, or the person is added there first (the ordinary `POST /api/investors` rules: PAN required,
+a minor under their own or the guardian's PAN); the row keeps `investorId` and takes the client's gender and DOB. Names read
+off a document are marked "Not linked" and block Save until chosen; names a saved policy already held do not. The Insured
+address and Nominee columns are hidden (stored values are kept).
+**Relation fills itself** (`lib/insurance/member-relation.ts`, pure; `GET /api/insurance/member-relations`): each member's
+relation to the policyholder from the family mapping, nominee lists and a minor's guardian link, never from a name or age;
+unknown stays blank. Only blank or form-filled boxes are written; a typed relation stays.
+**One card per member** (`components/insurance/MemberDetailCards.tsx`, rules in `lib/insurance/member-covers.ts`): for the
+same switch the separate "Sum insured & cover details" and "Optional covers" sections are folded into the member's card (an
+optional cover is named once for all members) and "Premium details" sits under the members. Storage is unchanged
+(`sumInsuredCovers`, `optionalCovers`, matched to a member by name): choosing a client renames their rows, removing a member
+removes them, and rows matching nobody are listed apart. On an Individual policy the first cover line asks no second sum insured.
+
 ## Policy upload → auto-fill (2026-11-05)
 
 `POST /api/insurance/extract` reads a policy PDF / photo (`lib/insurance/extract/`:
@@ -1137,9 +1189,16 @@ off, or replace the link).
   `openServiceRequest`, so each has its own service ID (`SR-YYYY-NNNNN`), shown
   on the thank-you page. The same client re-sending the same service within a
   day gets the open request's ID back, not a second ticket.
-- **Linked to a client only when the email or mobile typed matches exactly one
-  live client**; it then goes to that client's RM, else the owner (both
-  notified). The acknowledgement is sent only when the EMAIL matched. The form
+- **Linking** (2026-12-04, `match-client.ts`, pure): the one live client with
+  the mobile (any of their numbers) or email typed; several sharing it → the one
+  whose name was typed, else the one with both; nobody has either → the one
+  client with exactly that full name (one word counts when it is the whole
+  name — the firm's decision of 2026-12-04). Ambiguous stays
+  unlinked, and the list shows the typed name with "(not linked)". A name-only
+  link says so on the timeline and in the notification, and only an identical
+  resend is answered with an existing service ID. It then goes to that client's
+  RM, else the owner (both notified). The acknowledgement is sent only when the
+  EMAIL matched. The complaint form still links by email / mobile only. The form
   asks no PAN or folio. "Other" opens a box for what the client needs. Abuse controls as the
   complaint form: 20/hour per IP, 120/hour per link, honeypot.
 - **Incoming email does NOT open a service request** (the firm's decision of
@@ -1310,6 +1369,16 @@ catalog — Payroll is gated by its capabilities, My pay is self-only.
   against last month, `lib/payroll/variance.ts`; people missing a UAN or ESI
   number) and the PF ECR v2 / ESIC files (`lib/payroll/filings.ts`, approved
   runs, `payroll.manage`, audited). Every result carries `statutory` wages.
+
+## Schemes: Regular Plan, Growth option only — a per-firm switch (2026-12-04)
+
+Shah Financial Services. Firm switch `regularGrowthSchemesOnly` (group Schemes; on for ARN-173086 by migration 0311).
+The rule is `isRegularGrowth` and its SQL twin in `lib/schemes/regular-growth.ts`; `regularGrowthOnly(session)`
+(`regular-growth-server.ts`) says whether it applies. It filters on READ — the Scheme Master page, export and
+shortlisted report, both sources of `/api/mf/schemes`, the AMC counts, the MF Scheme Catalog — and Sync from AMFI
+and manual add / edit take only such schemes. No row is deleted; holdings, transactions and the Zoho import's
+matching are not filtered. A new reader of `scheme_master` must apply it. Because every picker is filtered, a
+"switch from" or redemption of a Direct / IDCW holding cannot pick that scheme.
 
 ## Families made by the CRM itself — a per-firm switch (2026-11-23)
 

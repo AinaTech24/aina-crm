@@ -164,6 +164,8 @@ export default async function ServiceRequestsPage({
              CASE WHEN ${clientVisible} THEN i.name END AS investor_name,
              CASE WHEN ${clientVisible} THEN i.avatar_url END AS investor_avatar_url,
              CASE WHEN ${clientVisible} THEN sr.investor_id END AS investor_id,
+             -- Who asked, when no client record is linked (the public form).
+             CASE WHEN sr.investor_id IS NULL THEN sr.requester_name END AS requester_name,
              u.name AS assignee_name,
              CASE
                WHEN sr.resolved_at IS NOT NULL

@@ -60,6 +60,7 @@ export * from "./public_email_otps";
 export * from "./proposal_approvals";
 export * from "./blueprints";
 export * from "./opportunities";
+export * from "./opportunity_history";
 export * from "./proposal_schemes";
 export * from "./rta_imports";
 export * from "./rta_forward_addresses";

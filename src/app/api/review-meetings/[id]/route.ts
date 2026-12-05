@@ -63,7 +63,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
       session.tenantId,
       async (tx) => {
         const r = await tx.execute(sql`
-          SELECT m.*, COALESCE(i.name, l.name) AS investor_name, l.name AS lead_name,
+          SELECT m.*, COALESCE(i.name, l.name, m.with_name) AS investor_name, l.name AS lead_name,
                  i.segment_tag, i.pan AS investor_pan, u.name AS rm_name
           FROM review_meetings m
           LEFT JOIN investors i ON i.id = m.investor_id
@@ -108,7 +108,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
       ...m,
       prep: data.prep,
       subject_name: m.investor_name ?? m.lead_name ?? "Subject",
-      subject_kind: m.lead_id ? "lead" : "client",
+      subject_kind: m.lead_id ? "lead" : m.investor_id ? "client" : "other",
     });
   } catch (err: any) {
     return handleApiError(err);

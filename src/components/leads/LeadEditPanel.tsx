@@ -46,7 +46,7 @@ export function LeadEditPanel({ lead }: { lead: any }) {
   const [err, setErr] = useState<string | null>(null);
   const isConverted = !!lead.convertedInvestorId;
 
-  const [form, setForm] = useState({
+  const fromLead = () => ({
     name: lead.name ?? "",
     email: lead.email ?? "",
     phone: lead.phone ?? "",
@@ -60,6 +60,14 @@ export function LeadEditPanel({ lead }: { lead: any }) {
     notes: lead.notes ?? "",
     lostReason: lead.lostReason ?? "",
   });
+  const [form, setForm] = useState(fromLead);
+
+  /** Start from the record as it is now: a note added or edited since the page
+   *  opened must not be overwritten by Save. */
+  function startEditing() {
+    setForm(fromLead());
+    setEditing(true);
+  }
 
   function set<K extends keyof typeof form>(k: K, v: (typeof form)[K]) {
     setForm((s) => ({ ...s, [k]: v }));
@@ -101,20 +109,7 @@ export function LeadEditPanel({ lead }: { lead: any }) {
   }
 
   function cancel() {
-    setForm({
-      name: lead.name ?? "",
-      email: lead.email ?? "",
-      phone: lead.phone ?? "",
-      city: lead.city ?? "",
-      source: editableSource(lead.source),
-      sourceCampaign: lead.sourceCampaign ?? "",
-      intendedAmount: lead.intendedAmount ?? "",
-      score: String(lead.score ?? ""),
-      nextFollowUpAt: lead.nextFollowUpAt ? toDateInput(lead.nextFollowUpAt) : "",
-      followUpNotes: lead.followUpNotes ?? "",
-      notes: lead.notes ?? "",
-      lostReason: lead.lostReason ?? "",
-    });
+    setForm(fromLead());
     setEditing(false);
     setErr(null);
   }
@@ -131,7 +126,7 @@ export function LeadEditPanel({ lead }: { lead: any }) {
           </span>
         ) : !editing ? (
           <button
-            onClick={() => setEditing(true)}
+            onClick={startEditing}
             className="rounded-md border px-3 py-1.5 text-sm flex items-center gap-1.5 hover:bg-accent"
           >
             <Pencil className="size-3.5" /> Edit lead

@@ -39,7 +39,18 @@ import {
 import { InvestorLookup } from "@/components/common/InvestorLookup";
 import { PolicyFamilyPanel } from "@/components/insurance/PolicyFamilyPanel";
 import { ageFromDob } from "@/lib/insurance/family-panel";
-import { expiryFromTerm } from "@/lib/insurance/term";
+import {
+  followTerm, NO_TERM_DATES, PREMIUM_YEARS_FLAG, PREMIUM_YEARS_LABEL, termDates, usesPremiumYears, type TermDates,
+} from "@/lib/insurance/premium-years";
+import { useFirmFlag } from "@/components/common/FirmFlags";
+import {
+  asksPolicyBasis, floaterValue, memberSumTotal, POLICY_BASIS_FLAG, POLICY_BASIS_LABEL, policyBasis,
+} from "@/lib/insurance/policy-basis";
+import {
+  fillRelations, keepLinks, memberName, MEMBERS_FROM_CLIENTS_FLAG, placeMember, rowsToLink, unlinkedNames, usesClientMembers,
+} from "@/lib/insurance/insured-members";
+import { MemberDetailCards } from "@/components/insurance/MemberDetailCards";
+import { MemberPickerDialog } from "@/components/insurance/MemberPickerDialog";
 import {
   DEFAULT_TYPE, parseSegment, registerHref, SEGMENT_LABEL, SEGMENTS, segmentOfType, withSegment, type Segment,
 } from "@/lib/insurance/segment";
@@ -54,6 +65,10 @@ import {
 } from "@/lib/insurance/extra-fields";
 import { DatePicker } from "@/components/ui/DatePicker";
 import { ExtractionTimeline } from "@/components/insurance/ExtractionTimeline";
+import {
+  removeMemberCovers, renameMemberCovers, splitCoverLines, splitOptionalCovers,
+} from "@/lib/insurance/member-covers";
+import { coverRowMember } from "@/lib/insurance/optional-covers";
 import { OptionalCoversMatrix } from "@/components/insurance/OptionalCoversMatrix";
 import { formatINR } from "@/lib/utils";
 import { annualFrom, eachPeriod, installmentOf, premiumFieldLabel } from "@/lib/insurance/premium";
@@ -229,6 +244,13 @@ function NewInsuranceForm() {
   const side = segmentOfType(form.policyType);
   const sideRef = useRef<Segment>(side);
   sideRef.current = side;
+  // A firm that reads the term as "No of Years Premium Paid" on General policies.
+  const premiumYearsFirm = useFirmFlag(PREMIUM_YEARS_FLAG);
+  const premiumYears = usesPremiumYears(premiumYearsFirm, form.policyType);
+  /** The dates last filled from start + years; a date still equal to one follows. */
+  const autoDates = useRef<TermDates>(NO_TERM_DATES);
+  /** A saved policy's start and years, under that rule: opening it changes no date. */
+  const savedBasis = useRef<string | null>(null);
   /** Someone (the link, the saved policy, the person or a document) has chosen
    *  the side; a document of the other side then asks before switching. */
   const sideChosen = useRef(Boolean(opened || editId));
@@ -253,6 +275,20 @@ function NewInsuranceForm() {
   /** Section number of the cover-specific block: after 1 Policyholder · 2 Plan · 3 Schedule · 4 Holder details (· 5 People). */
   const nType = hasPeople ? 6 : 5;
   const sumLabel = isMotor ? "IDV (₹)" : isLife ? "Sum assured (₹)" : "Sum insured (₹)";
+  // A firm that says on a health policy whether it is Individual or Floater:
+  // Individual asks the sum insured per member (lib/insurance/policy-basis.ts).
+  const basisFirm = useFirmFlag(POLICY_BASIS_FLAG);
+  const asksBasis = asksPolicyBasis(basisFirm, form.policyType);
+  const basis = asksBasis ? policyBasis(details) : "";
+  const perMemberSum = basis === "individual";
+  const membersTotal = perMemberSum ? memberSumTotal(details.insuredMembers) : null;
+  // A firm whose insured members come from the Client list (lib/insurance/insured-members.ts).
+  const membersFirm = useFirmFlag(MEMBERS_FROM_CLIENTS_FLAG);
+  const clientMembers = usesClientMembers(membersFirm, form.policyType);
+  /** The member row being chosen; index null = a new member. */
+  const [picking, setPicking] = useState<{ index: number | null } | null>(null);
+  /** Names a saved policy held before it was linked to clients. */
+  const savedUnlinked = useRef<Set<string>>(new Set());
 
   const toYmd = (d: any) => (d ? String(d).substring(0, 10) : "");
 
@@ -268,6 +304,16 @@ function NewInsuranceForm() {
         const data = await res.json();
         if (!active) return;
         setInvestor({ id: data.investorId, name: data.investorName || "Unknown Client" });
+        if (usesPremiumYears(premiumYearsFirm, data.policyType || "term")) {
+          const start = toYmd(data.policyStartDate);
+          const years = data.policyTermYears != null ? String(data.policyTermYears) : "";
+          savedBasis.current = `${start}|${years}`;
+          // An expiry saved under the ordinary rule was filled automatically too:
+          // it follows once start or years are changed.
+          const ordinary = termDates(start, years, false).maturityDate;
+          const filled = termDates(start, years, true);
+          autoDates.current = toYmd(data.maturityDate) === ordinary ? { ...filled, maturityDate: ordinary } : filled;
+        }
         setForm({
           policyNumber: data.policyNumber || "",
           insurer: data.insurer || "",
@@ -290,6 +336,7 @@ function NewInsuranceForm() {
           status: data.status || "active",
           remarks: data.remarks || "",
         });
+        savedUnlinked.current = unlinkedNames(data.details?.insuredMembers);
         setDetails(data.details && typeof data.details === "object" ? data.details : {});
       } catch (e: any) {
         if (active) setErr(e.message || "An error occurred loading the policy.");
@@ -317,12 +364,37 @@ function NewInsuranceForm() {
   // ── Family mapping: a household member becomes the life assured / a nominee ──
   const hasName = (r: Record<string, any> | undefined) => String(r?.name ?? "").trim() !== "";
   function addInsuredFromFamily(m: FamilyMemberLite, relation: string) {
-    const row = { name: m.name, gender: m.gender ?? "", dob: m.dob ?? "", age: ageFromDob(m.dob), relation };
+    const row = { investorId: m.id, name: m.name, gender: m.gender ?? "", dob: m.dob ?? "", age: ageFromDob(m.dob), relation };
     setDetails((s) => {
       const cur = (Array.isArray(s.insuredMembers) ? s.insuredMembers : []).filter(hasName);
       return { ...s, insuredMembers: [...cur, row] };
     });
   }
+  // The Relation box: each chosen client's relation to the policyholder, from the
+  // family mapping and the client master. Looked up again when either changes.
+  const filledRelations = useRef<Record<string, string>>({});
+  const holderId = investor?.id ?? "";
+  const memberIds = clientMembers
+    ? rowsOf("insuredMembers").flatMap((r) => (r?.investorId ? [String(r.investorId)] : [])).join(",")
+    : "";
+  useEffect(() => {
+    if (!holderId || !memberIds) return;
+    let live = true;
+    fetch(`/api/insurance/member-relations?holderId=${holderId}&memberIds=${memberIds}`, { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        if (!live || !j?.relations) return;
+        const before = filledRelations.current;
+        filledRelations.current = j.relations;
+        setDetails((s) => {
+          if (!Array.isArray(s.insuredMembers)) return s;
+          const rows = fillRelations(s.insuredMembers, j.relations, holderId, before);
+          return rows === s.insuredMembers ? s : { ...s, insuredMembers: rows };
+        });
+      })
+      .catch(() => { /* the box stays as it is — it can be typed */ });
+    return () => { live = false; };
+  }, [holderId, memberIds]);
   function addNomineeFromFamily(m: FamilyMemberLite, relation: string) {
     setDetails((s) => {
       const cur = (Array.isArray(s.nominees) ? s.nominees : []).filter(hasName);
@@ -337,7 +409,7 @@ function NewInsuranceForm() {
     setDetails((s) => {
       const cur = Array.isArray(s.insuredMembers) ? s.insuredMembers : [];
       if (cur.some(hasName) || !clientInfo.name) return s;
-      return { ...s, insuredMembers: [{ name: clientInfo.name, gender: clientInfo.gender, dob: clientInfo.dob, age: ageFromDob(clientInfo.dob), relation: "Self" }] };
+      return { ...s, insuredMembers: [{ investorId: clientInfo.id, name: clientInfo.name, gender: clientInfo.gender, dob: clientInfo.dob, age: ageFromDob(clientInfo.dob), relation: "Self" }] };
     });
   }, [clientInfo, hasPeople]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -469,9 +541,11 @@ function NewInsuranceForm() {
       nomineeName: x.nomineeName ?? s.nomineeName,
       nomineeRelation: x.nomineeRelation ?? s.nomineeRelation,
     }));
+    const read = (x.details ?? {}) as { insuredMembers?: Record<string, unknown>[] };
     setDetails((prev) => ({
       ...prev,
       ...(x.details && typeof x.details === "object" ? x.details : {}),
+      ...(Array.isArray(read.insuredMembers) ? { insuredMembers: keepLinks(prev.insuredMembers, read.insuredMembers) } : {}),
       ...(x.businessType ? { businessType: x.businessType } : {}),
       ...(x.proposerName ? { proposerName: x.proposerName } : {}),
       ...(x.proposerPan ? { proposerPan: x.proposerPan } : {}),
@@ -552,25 +626,31 @@ function NewInsuranceForm() {
     return amt ? annualFrom(amt, form.premiumFrequency) : null;
   }, [form.premiumAmount, form.premiumFrequency]);
 
-  // The expiry follows start + term (the day before the anniversary) until the
-  // person types an expiry of their own — a typed or read-off date is never overwritten.
-  const autoExpiry = useRef<string>("");
+  // The expiry — and, under "No of Years Premium Paid", the next premium due —
+  // follows start + term until the person types a date of their own: a typed or
+  // read-off date is never overwritten (lib/insurance/premium-years.ts).
   useEffect(() => {
-    const next = expiryFromTerm(form.policyStartDate, form.policyTermYears);
-    if (!next) return;
-    setForm((f) => {
-      const free = f.maturityDate === "" || f.maturityDate === autoExpiry.current;
-      if (!free || f.maturityDate === next) { if (f.maturityDate === next) autoExpiry.current = next; return f; }
-      autoExpiry.current = next;
-      return { ...f, maturityDate: next };
-    });
-  }, [form.policyStartDate, form.policyTermYears]);
+    if (savedBasis.current !== null) {
+      if (premiumYears && savedBasis.current === `${form.policyStartDate}|${form.policyTermYears}`) return;
+      savedBasis.current = null;
+    }
+    const { dates, auto } = followTerm(
+      { maturityDate: form.maturityDate, nextPremiumDueDate: form.nextPremiumDueDate },
+      autoDates.current,
+      { startISO: form.policyStartDate, years: form.policyTermYears, premiumYears },
+    );
+    autoDates.current = auto;
+    if (dates.maturityDate !== form.maturityDate || dates.nextPremiumDueDate !== form.nextPremiumDueDate) {
+      setForm((f) => ({ ...f, ...dates }));
+    }
+  }, [form.policyStartDate, form.policyTermYears, premiumYears]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  function autoMaturity() {
-    const next = expiryFromTerm(form.policyStartDate, form.policyTermYears);
+  /** The "Auto from …" links: put the worked-out date back over a typed one. */
+  function autoFill(field: keyof TermDates) {
+    const next = termDates(form.policyStartDate, form.policyTermYears, premiumYears)[field];
     if (!next) return;
-    autoExpiry.current = next;
-    set("maturityDate", next);
+    autoDates.current = { ...autoDates.current, [field]: next };
+    set(field, next);
   }
 
   async function save() {
@@ -580,6 +660,13 @@ function NewInsuranceForm() {
     }
     if (!form.insurer.trim() || !form.planName.trim()) {
       setErr("Insurer and plan name are required.");
+      return;
+    }
+    // Members only go on a policy from the Client list.
+    const unchosen = clientMembers ? rowsToLink(rowsOf("insuredMembers"), savedUnlinked.current) : [];
+    if (unchosen.length) {
+      setErr(`Choose ${memberName(rowsOf("insuredMembers")[unchosen[0]])} from the Client list (or add them) before saving.`);
+      setPicking({ index: unchosen[0] });
       return;
     }
     setBusy(true);
@@ -599,7 +686,8 @@ function NewInsuranceForm() {
         planName: form.planName,
         policyType: form.policyType,
         livesCovered: Number(form.livesCovered) || 1,
-        sumAssured: form.sumAssured ? Number(form.sumAssured) : undefined,
+        // Individual: the members' total. With none typed, the figure on record stays.
+        sumAssured: membersTotal ?? (form.sumAssured ? Number(form.sumAssured) : undefined),
         annualPremium: annualPremium ?? undefined,
         commissionPaisa: form.commission ? Number(form.commission) : undefined,
         premiumFrequency: form.premiumFrequency,
@@ -636,6 +724,105 @@ function NewInsuranceForm() {
       setBusy(false);
     }
   }
+
+  // Section 5's columns — a table for most firms, one card per member for the Client-list one.
+  const memberColumns: React.ComponentProps<typeof TableEditor>["columns"] =
+    kind === "life"
+      ? [
+          { key: "name", label: "Life assured" },
+          { key: "gender", label: "Gender", width: "w-20" },
+          { key: "dob", label: "DOB", width: "w-28" },
+          { key: "age", label: "Age", width: "w-16" },
+          { key: "relation", label: "Relation to policyholder", width: "w-40" },
+        ]
+      : kind === "travel"
+        ? [
+            { key: "name", label: "Traveller" },
+            { key: "gender", label: "Gender", width: "w-20" },
+            { key: "dob", label: "DOB", width: "w-28" },
+            { key: "passportNo", label: "Passport no.", width: "w-32" },
+            { key: "relation", label: "Relation", width: "w-24" },
+          ]
+        : kind === "accident"
+          ? [
+              { key: "name", label: "Insured person" },
+              { key: "gender", label: "Gender", width: "w-20" },
+              { key: "dob", label: "DOB", width: "w-28" },
+              { key: "occupation", label: "Occupation", width: "w-32" },
+              { key: "relation", label: "Relation", width: "w-24" },
+              { key: "sumInsured", label: "Sum insured (₹)", width: "w-32" },
+            ]
+          : [
+              {
+                key: "name",
+                label: "Member name",
+                ...(clientMembers
+                  ? {
+                      width: "min-w-48",
+                      render: (r: Record<string, any>, i: number) => (
+                        <button
+                          type="button"
+                          onClick={() => setPicking({ index: i })}
+                          className="input-base text-xs py-1 text-left w-full"
+                          title="Choose from the Client list"
+                        >
+                          {memberName(r) || <span className="text-muted-foreground">Choose client…</span>}
+                          {memberName(r) && !r.investorId && (
+                            <span className="block text-2xs text-amber-700">Not linked to a client — choose</span>
+                          )}
+                        </button>
+                      ),
+                    }
+                  : {}),
+              },
+              ...(perMemberSum ? [{ key: "sumInsured", label: "Sum insured (₹)", width: "w-32" }] : []),
+              { key: "customerId", label: "Customer ID", width: "w-28" },
+              { key: "planOpted", label: "Plan opted", width: "w-28" },
+              { key: "subPlanOpted", label: "Sub plan opted", width: "w-28" },
+              { key: "gender", label: "Gender", width: "w-20" },
+              { key: "dob", label: "DOB", width: "w-28" },
+              { key: "age", label: "Age", width: "w-16" },
+              { key: "relation", label: "Relation", width: "w-24" },
+              { key: "firstInceptionDate", label: "First policy inception", width: "w-32" },
+              // The nominee is for the whole policy (section Nominees); no address per member.
+              ...(clientMembers
+                ? []
+                : [
+                    { key: "insuredAddress", label: "Insured address", width: "w-44", type: "textarea" as const },
+                    { key: "nominee", label: "Nominee & relation" },
+                  ]),
+              ...(extraFields ? [MEMBER_PREMIUM_COLUMN] : []),
+            ];
+  const memberNames = rowsOf("insuredMembers").map(memberName);
+  const strayCoverLines = clientMembers ? splitCoverLines(rowsOf("sumInsuredCovers"), memberNames).others : [];
+  const strayOptional = splitOptionalCovers(clientMembers ? rowsOf("optionalCovers") : [], memberNames);
+  function removeMember(i: number) {
+    const covers = removeMemberCovers(
+      { sumInsuredCovers: rowsOf("sumInsuredCovers"), optionalCovers: rowsOf("optionalCovers") },
+      memberNames, i,
+    );
+    setDetails((s) => ({ ...s, ...covers, insuredMembers: rowsOf("insuredMembers").filter((_, idx) => idx !== i) }));
+  }
+
+  const premiumDetails = (
+    <>
+      <TableEditor
+        columns={[
+          { key: "description", label: "Description" },
+          { key: "amount", label: "Amount (₹)", width: "w-32" },
+        ]}
+        rows={rowsOf("premiumBreakdown")}
+        onChange={setPremiumRows}
+      />
+      <div className="grid grid-cols-3 gap-3">
+        <Field label="Gross premium (₹)" type="number" placeholder="" value={d("grossPremium")} setValue={(v) => setD("grossPremium", v)} />
+        <Field label="Financial year" placeholder="YYYY-YYYY" value={d("financialYear")} setValue={(v) => setD("financialYear", v)} />
+        {isHealth && (
+          <Field label="80-D amount (₹)" type="number" placeholder="" value={d("eightyDAmount")} setValue={(v) => setD("eightyDAmount", v)} />
+        )}
+      </div>
+    </>
+  );
 
   return (
     <div className="space-y-4 max-w-5xl">
@@ -802,13 +989,15 @@ function NewInsuranceForm() {
           </Select>
         </div>
         <div className="grid grid-cols-3 gap-3">
-          <Field
-            label={sumLabel}
-            type="number"
-            placeholder="1000000"
-            value={form.sumAssured}
-            setValue={(v) => set("sumAssured", v)}
-          />
+          {!perMemberSum && (
+            <Field
+              label={sumLabel}
+              type="number"
+              placeholder="1000000"
+              value={form.sumAssured}
+              setValue={(v) => set("sumAssured", v)}
+            />
+          )}
           <Select
             label="Premium frequency"
             value={form.premiumFrequency}
@@ -864,7 +1053,7 @@ function NewInsuranceForm() {
             setValue={(v) => set("policyStartDate", v)}
           />
           <Field
-            label="Policy term (years)"
+            label={premiumYears ? PREMIUM_YEARS_LABEL : "Policy term (years)"}
             type="number"
             placeholder={isLife ? "30" : "1"}
             value={form.policyTermYears}
@@ -884,17 +1073,35 @@ function NewInsuranceForm() {
             <DateField label={side === "life" ? "Maturity date" : "Expiry date"} value={form.maturityDate} setValue={(v) => set("maturityDate", v)} />
             <button
               type="button"
-              onClick={autoMaturity}
+              onClick={() => autoFill("maturityDate")}
               className="text-2xs text-brand-cyan-deep hover:underline mt-1 text-left"
             >
-              ⤷ Auto from start + term
+              {premiumYears ? "⤷ Auto from start + years paid" : "⤷ Auto from start + term"}
             </button>
           </div>
-          <DateField
-            label="Next premium / renewal due"
-            value={form.nextPremiumDueDate}
-            setValue={(v) => set("nextPremiumDueDate", v)}
-          />
+          <div className="flex flex-col">
+            <DateField
+              label="Next premium / renewal due"
+              value={form.nextPremiumDueDate}
+              setValue={(v) => set("nextPremiumDueDate", v)}
+            />
+            {premiumYears && (
+              <button
+                type="button"
+                onClick={() => autoFill("nextPremiumDueDate")}
+                className="text-2xs text-brand-cyan-deep hover:underline mt-1 text-left"
+              >
+                ⤷ Auto from start + years paid − 1 day
+              </button>
+            )}
+          </div>
+          {asksBasis && (
+            <Select label={POLICY_BASIS_LABEL} value={basis} setValue={(v) => setD("familyFloater", floaterValue(v))}>
+              <option value="">Select…</option>
+              <option value="individual">Individual</option>
+              <option value="floater">Floater</option>
+            </Select>
+          )}
         </div>
       </Section>
 
@@ -956,51 +1163,83 @@ function NewInsuranceForm() {
       <Section
         title={`5. ${kind === "life" ? "Life assured" : kind === "travel" ? "Travellers" : kind === "accident" ? "Insured persons" : "Insured member details"}`}
       >
-        <TableEditor
-          columns={
-            kind === "life"
-              ? [
-                  { key: "name", label: "Life assured" },
-                  { key: "gender", label: "Gender", width: "w-20" },
-                  { key: "dob", label: "DOB", width: "w-28" },
-                  { key: "age", label: "Age", width: "w-16" },
-                  { key: "relation", label: "Relation to policyholder", width: "w-40" },
-                ]
-              : kind === "travel"
-                ? [
-                    { key: "name", label: "Traveller" },
-                    { key: "gender", label: "Gender", width: "w-20" },
-                    { key: "dob", label: "DOB", width: "w-28" },
-                    { key: "passportNo", label: "Passport no.", width: "w-32" },
-                    { key: "relation", label: "Relation", width: "w-24" },
-                  ]
-                : kind === "accident"
-                  ? [
-                      { key: "name", label: "Insured person" },
-                      { key: "gender", label: "Gender", width: "w-20" },
-                      { key: "dob", label: "DOB", width: "w-28" },
-                      { key: "occupation", label: "Occupation", width: "w-32" },
-                      { key: "relation", label: "Relation", width: "w-24" },
-                      { key: "sumInsured", label: "Sum insured (₹)", width: "w-32" },
-                    ]
-                  : [
-                      { key: "name", label: "Member name" },
-                      { key: "customerId", label: "Customer ID", width: "w-28" },
-                      { key: "planOpted", label: "Plan opted", width: "w-28" },
-                      { key: "subPlanOpted", label: "Sub plan opted", width: "w-28" },
-                      { key: "gender", label: "Gender", width: "w-20" },
-                      { key: "dob", label: "DOB", width: "w-28" },
-                      { key: "age", label: "Age", width: "w-16" },
-                      { key: "relation", label: "Relation", width: "w-24" },
-                      { key: "firstInceptionDate", label: "First policy inception", width: "w-32" },
-                      { key: "insuredAddress", label: "Insured address", width: "w-44", type: "textarea" },
-                      { key: "nominee", label: "Nominee & relation" },
-                      ...(extraFields ? [MEMBER_PREMIUM_COLUMN] : []),
-                    ]
-          }
-          rows={rowsOf("insuredMembers")}
-          onChange={(r) => setD("insuredMembers", r)}
-        />
+        {clientMembers ? (
+          <MemberDetailCards
+            members={rowsOf("insuredMembers")}
+            fields={memberColumns}
+            individual={perMemberSum}
+            coverLines={rowsOf("sumInsuredCovers")}
+            optionalCovers={rowsOf("optionalCovers")}
+            onMembers={(r) => setD("insuredMembers", r)}
+            onAdd={() => setPicking({ index: null })}
+            onRemove={removeMember}
+            onCoverLines={(r) => setD("sumInsuredCovers", r)}
+            onOptionalCovers={(r) => setD("optionalCovers", r)}
+          />
+        ) : (
+          <TableEditor
+            columns={memberColumns}
+            rows={rowsOf("insuredMembers")}
+            onChange={(r) => setD("insuredMembers", r)}
+          />
+        )}
+        {clientMembers && strayCoverLines.length > 0 && (
+          <div className="space-y-1">
+            <p className="text-xs text-muted-foreground">Cover lines not matched to a member — type a member’s name exactly to move a line onto their card.</p>
+            <TableEditor
+              columns={COVER_LINE_COLUMNS}
+              rows={strayCoverLines}
+              onChange={(r) => setD("sumInsuredCovers", [...splitCoverLines(rowsOf("sumInsuredCovers"), memberNames).owned, ...r])}
+            />
+          </div>
+        )}
+        {clientMembers && strayOptional.others.length > 0 && (
+          <div className="space-y-1">
+            <p className="text-xs text-muted-foreground">Optional covers not matched to a member — type a member’s name exactly to move a row onto their card.</p>
+            <TableEditor
+              columns={[{ key: "member", label: "Member name" }, ...strayOptional.covers.map((c) => ({ key: c, label: c }))]}
+              rows={strayOptional.others.map((r) => ({ ...r, member: coverRowMember(r) }))}
+              onChange={(r) => setD("optionalCovers", [...strayOptional.byMember.values(), ...r])}
+            />
+          </div>
+        )}
+        {clientMembers && picking && (
+          <MemberPickerDialog
+            name={picking.index == null ? "" : memberName(rowsOf("insuredMembers")[picking.index])}
+            taken={rowsOf("insuredMembers").flatMap((r, i) => (i !== picking.index && r.investorId ? [String(r.investorId)] : []))}
+            holderId={investor?.id ?? null}
+            onClose={() => setPicking(null)}
+            onPick={(member) => {
+              if (picking.index != null) {
+                const covers = renameMemberCovers(
+                  { sumInsuredCovers: rowsOf("sumInsuredCovers"), optionalCovers: rowsOf("optionalCovers") },
+                  memberNames, picking.index, member.name,
+                );
+                setDetails((s) => ({ ...s, ...covers }));
+              }
+              setD("insuredMembers", placeMember(rowsOf("insuredMembers"), picking.index, member));
+              setPicking(null);
+              setErr(null);
+            }}
+          />
+        )}
+        {perMemberSum && (
+          <p className="text-xs text-muted-foreground">
+            {membersTotal != null ? (
+              <>Total of members: <strong className="tabular-nums text-foreground">{formatINR(membersTotal)}</strong> — saved as the policy’s sum insured.</>
+            ) : form.sumAssured ? (
+              <>The policy’s sum insured is <strong className="tabular-nums text-foreground">{formatINR(Number(form.sumAssured))}</strong>. Enter each member’s own — their total replaces it.</>
+            ) : (
+              "Enter each member’s sum insured."
+            )}
+          </p>
+        )}
+        {clientMembers && (
+          <div className="space-y-3 border-t pt-3">
+            <h3 className="text-sm font-semibold">Premium details</h3>
+            {premiumDetails}
+          </div>
+        )}
       </Section>
       )}
 
@@ -1143,14 +1382,17 @@ function NewInsuranceForm() {
               value={d("preExistingWaitingMonths")}
               setValue={(v) => setD("preExistingWaitingMonths", v)}
             />
-            <label className="flex items-center gap-2 mt-6 text-sm">
-              <input
-                type="checkbox"
-                checked={!!details.familyFloater}
-                onChange={(e) => setD("familyFloater", e.target.checked)}
-              />
-              Family floater
-            </label>
+            {/* Asked as "Individual / Floater Policy" in Schedule for a firm that has it. */}
+            {!asksBasis && (
+              <label className="flex items-center gap-2 mt-6 text-sm">
+                <input
+                  type="checkbox"
+                  checked={!!details.familyFloater}
+                  onChange={(e) => setD("familyFloater", e.target.checked)}
+                />
+                Family floater
+              </label>
+            )}
           </div>
         </Section>
       )}
@@ -1230,17 +1472,10 @@ function NewInsuranceForm() {
 
       {/* Sum insured & cover details (table) — health only: per-member covers,
           cumulative bonus and limits are a health schedule's layout. */}
-      {isHealth && (
+      {isHealth && !clientMembers && (
       <Section title="Sum insured & cover details">
         <TableEditor
-          columns={[
-            { key: "memberName", label: "Member name" },
-            { key: "cover", label: "Cover" },
-            { key: "sumInsured", label: "Sum insured", width: "w-32" },
-            { key: "cb", label: "CB", width: "w-20" },
-            { key: "cbAmount", label: "CB amount", width: "w-28" },
-            { key: "limit", label: "Limit / notes" },
-          ]}
+          columns={COVER_LINE_COLUMNS}
           rows={rowsOf("sumInsuredCovers")}
           onChange={(r) => setD("sumInsuredCovers", r)}
           headerRight={
@@ -1265,30 +1500,14 @@ function NewInsuranceForm() {
 
       {/* Optional covers — member rows × dynamic cover columns (matches the
           insurer's printed matrix). Health only; motor has its add-ons above. */}
-      {isHealth && (
+      {isHealth && !clientMembers && (
       <Section title="Optional covers">
         <OptionalCoversMatrix rows={rowsOf("optionalCovers")} onChange={(r) => setD("optionalCovers", r)} />
       </Section>
       )}
 
-      {/* Premium details (table) */}
-      <Section title="Premium details">
-        <TableEditor
-          columns={[
-            { key: "description", label: "Description" },
-            { key: "amount", label: "Amount (₹)", width: "w-32" },
-          ]}
-          rows={rowsOf("premiumBreakdown")}
-          onChange={setPremiumRows}
-        />
-        <div className="grid grid-cols-3 gap-3">
-          <Field label="Gross premium (₹)" type="number" placeholder="" value={d("grossPremium")} setValue={(v) => setD("grossPremium", v)} />
-          <Field label="Financial year" placeholder="YYYY-YYYY" value={d("financialYear")} setValue={(v) => setD("financialYear", v)} />
-          {isHealth && (
-            <Field label="80-D amount (₹)" type="number" placeholder="" value={d("eightyDAmount")} setValue={(v) => setD("eightyDAmount", v)} />
-          )}
-        </div>
-      </Section>
+      {/* Premium details (table) — inside section 5 for the Client-list firm */}
+      {!clientMembers && <Section title="Premium details">{premiumDetails}</Section>}
 
       {/* Exclusions (table) — health and travel schedules list them per member. */}
       {(isHealth || kind === "travel") && (
@@ -1521,6 +1740,15 @@ function DateField({ label, value, setValue }: { label: string; value: string; s
   );
 }
 
+const COVER_LINE_COLUMNS = [
+  { key: "memberName", label: "Member name" },
+  { key: "cover", label: "Cover" },
+  { key: "sumInsured", label: "Sum insured", width: "w-32" },
+  { key: "cb", label: "CB", width: "w-20" },
+  { key: "cbAmount", label: "CB amount", width: "w-28" },
+  { key: "limit", label: "Limit / notes" },
+];
+
 /**
  * Total of the premium rows' amounts, or null when no row has a number yet. A
  * row the policy itself labels as the total or gross premium is left out, so
@@ -1550,11 +1778,23 @@ function TableEditor({
   rows,
   onChange,
   headerRight,
+  onAdd,
+  addLabel = "Add row",
 }: {
-  columns: { key: string; label: string; width?: string; type?: "text" | "textarea" }[];
+  columns: {
+    key: string;
+    label: string;
+    width?: string;
+    type?: "text" | "textarea";
+    /** Draws the cell itself, instead of a text box. */
+    render?: (row: Record<string, any>, index: number) => React.ReactNode;
+  }[];
   rows: Record<string, any>[];
   onChange: (rows: Record<string, any>[]) => void;
   headerRight?: React.ReactNode;
+  /** Replaces "add a blank row". */
+  onAdd?: () => void;
+  addLabel?: string;
 }) {
   const update = (i: number, key: string, val: string) =>
     onChange(rows.map((r, idx) => (idx === i ? { ...r, [key]: val } : r)));
@@ -1584,7 +1824,9 @@ function TableEditor({
               <tr key={i} className="border-b last:border-0 align-top">
                 {columns.map((c) => (
                   <td key={c.key} className={`px-1 py-1 ${c.width ?? ""}`}>
-                    {c.type === "textarea" ? (
+                    {c.render ? (
+                      c.render(r, i)
+                    ) : c.type === "textarea" ? (
                       <textarea
                         value={cell(r[c.key])}
                         onChange={(e) => update(i, c.key, e.target.value)}
@@ -1616,8 +1858,8 @@ function TableEditor({
         </table>
       </div>
       <div className="flex items-center gap-3">
-        <button type="button" onClick={() => onChange([...rows, {}])} className="btn-ghost text-xs inline-flex items-center gap-1">
-          <Plus className="size-3.5" /> Add row
+        <button type="button" onClick={() => (onAdd ? onAdd() : onChange([...rows, {}]))} className="btn-ghost text-xs inline-flex items-center gap-1">
+          <Plus className="size-3.5" /> {addLabel}
         </button>
         {headerRight}
       </div>

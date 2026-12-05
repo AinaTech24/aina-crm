@@ -19,6 +19,8 @@ import { dateRangeCond } from "@/lib/filters/date-range";
 import { ATTENDANCE_STATUS_LABELS } from "@/lib/attendance/policy";
 import { LEAVE_TYPE_LABELS, LEAVE_DURATION_LABELS, LEAVE_STATUS_LABELS } from "@/lib/leave/policy";
 import { planSql, coarseSql } from "@/lib/schemes/classify";
+import { regularGrowthMasterSql } from "@/lib/schemes/regular-growth";
+import { regularGrowthOnly } from "@/lib/schemes/regular-growth-server";
 import { d, dIst, dt, userName, inFilter } from "../helpers";
 import type { ExportModule } from "../types";
 
@@ -398,8 +400,10 @@ export const schemeMasterExport: ExportModule = {
   from: sql`scheme_master s LEFT JOIN amc_master am ON am.tenant_id = s.tenant_id AND am.code = s.amc_code`,
   async where(_tx, session, params) {
     const conds: SQL[] = [sql`s.tenant_id = ${session.tenantId}::uuid`];
+    const onlyRegularGrowth = await regularGrowthOnly(session);
+    if (onlyRegularGrowth) conds.push(regularGrowthMasterSql("s"));
     // Direct plans are hidden by default: a distributor cannot sell them.
-    if (params.get("direct") !== "1") conds.push(sql`${planEff} IS DISTINCT FROM 'direct'`);
+    if (onlyRegularGrowth || params.get("direct") !== "1") conds.push(sql`${planEff} IS DISTINCT FROM 'direct'`);
     const q = (params.get("q") ?? "").trim();
     if (q) conds.push(sql`(s.scheme_name ILIKE ${`%${q}%`} OR s.scheme_code ILIKE ${`%${q}%`})`);
     const amc = listParam(params, "amc");

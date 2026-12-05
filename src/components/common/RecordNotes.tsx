@@ -9,20 +9,31 @@
  * Writes a lead note through POST /api/leads/[id]/notes (it also refreshes the
  * lead's last contact) and a client note through POST /api/activities as kind
  * "note", the route "Log call / visit" uses.
+ *
+ * A note the server marks `edit` (written by the viewer, or seen by a
+ * firm-wide manager) has a pencil: PATCH /api/activities/[id], or for a lead's
+ * older text-log entry PATCH /api/leads/[id]/notes.
  */
 
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Loader2, StickyNote } from "lucide-react";
+import { Loader2, Pencil, StickyNote } from "lucide-react";
 import { Card, CardBody, CardHeader } from "@/components/ui/Card";
 import { InlineEmpty } from "@/components/common/EmptyState";
 import { buttonClass } from "@/components/ui/button-class";
 import { notify } from "@/components/ui/Toast";
 import { formatDate } from "@/lib/format";
 
-type Note = { id: string; kind: string; at: string; title: string; body?: string | null; meta?: string | null };
+type Note = {
+  id: string; kind: string; at: string; title: string; body?: string | null; meta?: string | null;
+  edit?: { activityId?: string; blockAt?: string; text: string };
+  edited?: { at: string; by: string | null };
+};
 
 const MAX = 4000;
+
+/** Stays the same across a reload, unlike a text-log entry's position. */
+const editKey = (edit: NonNullable<Note["edit"]>) => edit.activityId ?? `block:${edit.blockAt}`;
 
 export function RecordNotes({
   subject,
@@ -39,6 +50,9 @@ export function RecordNotes({
   const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);
   const [showAll, setShowAll] = useState(false);
+  /** The note being rewritten; `was` is the text it was opened with. */
+  const [editing, setEditing] = useState<{ key: string; activityId?: string; blockAt?: string; was: string; text: string } | null>(null);
+  const [updating, setUpdating] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -86,6 +100,35 @@ export function RecordNotes({
     }
   }
 
+  async function saveEdit() {
+    if (!editing || updating) return;
+    const text = editing.text.trim();
+    if (!text) return;
+    if (text === editing.was.trim()) { setEditing(null); return; }
+    setUpdating(true);
+    try {
+      const res = await fetch(editing.activityId ? `/api/activities/${editing.activityId}` : `${base}/notes`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json", "idempotency-key": crypto.randomUUID() },
+        body: JSON.stringify({ at: editing.activityId ? undefined : editing.blockAt, notes: text, expectedNotes: editing.was }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (res.status === 409) {
+        await load();
+        throw new Error("Someone else changed this note. Your text is still in the box: copy it, press Cancel and edit the latest note.");
+      }
+      if (!res.ok) throw new Error(j.error ?? `Couldn't save the note (${res.status})`);
+      await load();
+      setEditing(null);
+      notify.success("Note updated");
+      router.refresh();
+    } catch (e: any) {
+      notify.error(e?.message ?? "Couldn't save the note", "Not saved");
+    } finally {
+      setUpdating(false);
+    }
+  }
+
   const shown = notes && !showAll ? notes.slice(0, 5) : notes ?? [];
 
   const body = (
@@ -124,8 +167,52 @@ export function RecordNotes({
                 <span className="font-medium text-foreground">{n.title}</span>
                 <span>{formatDate(n.at, "dateTime")}</span>
                 {n.meta && <span>· {n.meta}</span>}
+                {n.edited && (
+                  <span>
+                    · edited {formatDate(n.edited.at, "dateTime")}
+                    {n.edited.by ? ` by ${n.edited.by}` : ""}
+                  </span>
+                )}
+                {n.edit && editing?.key !== editKey(n.edit) && (
+                  <button
+                    type="button"
+                    className="btn-icon ml-auto self-center"
+                    aria-label={`Edit note of ${formatDate(n.at, "dateTime")}`}
+                    title="Edit note"
+                    disabled={updating}
+                    onClick={() => setEditing({ ...n.edit!, key: editKey(n.edit!), was: n.edit!.text })}
+                  >
+                    <Pencil className="size-3.5" />
+                  </button>
+                )}
               </div>
-              <p className="mt-1 whitespace-pre-wrap break-words text-sm">{n.body}</p>
+              {n.edit && editing?.key === editKey(n.edit) ? (
+                <div className="mt-2 space-y-2">
+                  <textarea
+                    value={editing.text}
+                    onChange={(e) => setEditing({ ...editing, text: e.target.value.slice(0, MAX) })}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) void saveEdit();
+                      if (e.key === "Escape") setEditing(null);
+                    }}
+                    rows={Math.min(10, Math.max(3, editing.text.split("\n").length + 1))}
+                    aria-label="Edit note"
+                    className="input-base w-full resize-y"
+                    disabled={updating}
+                    autoFocus
+                  />
+                  <div className="flex justify-end gap-2">
+                    <button type="button" onClick={() => setEditing(null)} disabled={updating} className={buttonClass("ghost", "sm")}>
+                      Cancel
+                    </button>
+                    <button type="button" onClick={saveEdit} disabled={!editing.text.trim() || updating} className={buttonClass("primary", "sm", "gap-1.5")}>
+                      {updating && <Loader2 className="size-3.5 animate-spin" />} Save
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <p className="mt-1 whitespace-pre-wrap break-words text-sm">{n.body}</p>
+              )}
             </li>
           ))}
         </ul>

@@ -81,7 +81,7 @@ export async function loadActionCentre(tx: Tx, w: MyWindow): Promise<ActionCard[
   /* ── Meetings today ──────────────────────────────────────────────────── */
   const meetings = (await tx.execute(sql`
     SELECT m.id, m.meeting_date, m.meeting_type, m.meeting_mode, m.subject,
-           COALESCE(i.name, l.name, m.subject, 'Untitled') AS who,
+           COALESCE(i.name, l.name, m.with_name, m.subject, 'Untitled') AS who,
            i.id AS investor_id
       FROM review_meetings m
       LEFT JOIN investors i ON i.id = m.investor_id

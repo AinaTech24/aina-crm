@@ -27,7 +27,7 @@ type Row = {
   status: string;
   party_name: string | null;
   party_avatar_url: string | null;
-  party_kind: "investor" | "lead" | null;
+  party_kind: "investor" | "lead" | "other" | null;
   rm_name: string | null;
 };
 
@@ -162,7 +162,7 @@ export function MeetingsKanban({ meetings }: { meetings: Row[] }) {
                               : "bg-secondary text-muted-foreground border-border"
                         }`}
                       >
-                        {m.party_kind === "lead" ? "Lead" : m.party_kind === "investor" ? "Client" : "Unlinked"}
+                        {m.party_kind === "lead" ? "Lead" : m.party_kind === "investor" ? "Client" : m.party_kind === "other" ? "Other" : "Unlinked"}
                       </span>
                     </div>
                     <div className="mt-1.5 text-xs text-muted-foreground truncate">

@@ -47,6 +47,7 @@ import type { Tx } from "@/db/client";
 import { clientOpportunities, tasks, type ClientOpportunity } from "@/db/schema";
 import { ensureInstanceFor } from "@/lib/blueprints/poly-engine";
 import { recordAudit } from "@/lib/audit";
+import { actAs } from "@/lib/tasks/history";
 import { formatDate, formatMoney } from "@/lib/format";
 import { productLabel } from "./products";
 import { journeyOf, previousFor, stageName } from "./stages";
@@ -499,6 +500,8 @@ export async function onOpportunityMeetingCompleted(tx: Tx, actor: Actor, meetin
     SELECT id FROM client_opportunities
      WHERE tenant_id = ${actor.tenantId}::uuid AND meeting_id = ${meetingId}::uuid AND status = 'open'
   `)).rows as Array<{ id: string }>;
+  // The Meetings routes open a plain transaction: credit the Timeline's lines to who completed it.
+  if (rows.length) await actAs(tx, actor.userId);
   for (const r of rows) {
     const inst = await ensureInstanceFor(tx, actor.tenantId, "opportunity", r.id);
     if (inst.currentStageKey !== "discussion") continue;
