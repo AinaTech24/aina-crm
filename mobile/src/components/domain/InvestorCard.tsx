@@ -44,14 +44,16 @@ export function InvestorCard({ investor, onPress, onLongPress, rmName }: {
   const kyc = kycNeedsAttention(investor.kycStatus) ? kycBadge(investor.kycStatus) : null;
   const cat = categoryOf(investor.clientCategory);
   const tone = toneColors(cat ? CATEGORY_TONE[cat] ?? "neutral" : "neutral");
+  // No category: the client's initials, quiet grey — never a bare dash.
+  const initials = String(investor.name ?? "").trim().split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? "").join("") || "?";
 
   return (
     <Card onPress={onPress} onLongPress={onLongPress} padded={false} style={styles.card}>
       <View
-        style={[styles.avatar, { backgroundColor: cat ? tone.bg : palette.surfaceAlt }]}
+        style={[styles.avatar, { backgroundColor: cat ? tone.bg : palette.surfaceSunken }]}
         accessibilityLabel={cat ? `Category ${cat}` : "No category"}
       >
-        <Text style={[styles.avatarTxt, { color: cat ? tone.fg : palette.faint }]} allowFontScaling={false}>{cat ?? "–"}</Text>
+        <Text style={[styles.avatarTxt, { color: cat ? tone.fg : palette.muted }, !cat && { fontSize: 13 }]} allowFontScaling={false}>{cat ?? initials}</Text>
         {dot ? <View style={[styles.health, { backgroundColor: dot }]} /> : null}
       </View>
       <View style={{ flex: 1, minWidth: 0 }}>
