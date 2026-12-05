@@ -220,22 +220,26 @@ export default function TaskDetail() {
   const multiFiles = me?.license?.featureFlags?.[TASK_ATTACHMENTS_FLAG] === true;
   /** Who the server lets attach: whoever works on it, its creator, or task.edit.all. */
   const mayAttach = canEditAll || (!!myId && (worksOnTask(task, myId) || myId === task.createdById));
-  const attach = async (source: PickSource) => {
+  /** Resolves true when every picked file uploaded. */
+  const attach = async (source: PickSource): Promise<boolean> => {
     setAttachOpen(false);
     let picked;
     try { picked = await pickTaskFiles(source, multiFiles); }
-    catch (e: any) { toast.error(e?.message ?? "Couldn't open the picker"); return; }
-    if (!picked.length) return;
+    catch (e: any) { toast.error(e?.message ?? "Couldn't open the picker"); return false; }
+    if (!picked.length) return false;
     setUploading(true);
     try {
       const r = await uploadTaskFiles(id!, picked);
       const sum = uploadSummary(r);
       sum.ok ? toast.success(sum.message) : toast.error(sum.message);
+      return sum.ok;
     } finally {
       setUploading(false);
       qc.invalidateQueries({ queryKey: ["task-attachments", id] });
     }
   };
+  /** Ops' proof of work in one go: photograph the form / receipt, attach it, complete. */
+  const scanAndComplete = async () => { if (await attach("camera")) complete(); };
   const openFile = async (a: TaskAttachment) => {
     setOpening(a.id);
     try { await downloadAndShare(`/api/tasks/${id}/attachments/${a.id}/download`, a.fileName || "attachment", a.contentType || "application/octet-stream"); }
@@ -288,6 +292,9 @@ export default function TaskDetail() {
 
           {!closed && !pendingApproval ? (
             <Button label={needsSignOff ? "Submit for approval" : allDone ? "All points done — mark complete" : "Mark complete"} icon={<Feather name="check" size={16} color={palette.white} />} onPress={complete} loading={update.isPending} full style={{ marginTop: spacing.lg }} />
+          ) : null}
+          {!closed && !pendingApproval && mayAttach ? (
+            <Button label={needsSignOff ? "Scan & submit" : "Scan & complete"} variant="secondary" icon={<Feather name="camera" size={16} color={palette.ink} />} onPress={scanAndComplete} loading={uploading} full style={{ marginTop: spacing.sm }} />
           ) : null}
 
           {!closed ? (
