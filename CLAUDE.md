@@ -1054,6 +1054,15 @@ Health, Critical Illness and Group Health only (`lib/insurance/policy-basis.ts`,
 Floater: one Sum insured. Individual: no policy field; each member's `details.insuredMembers[].sumInsured`, and their
 total is saved as `sum_assured` — with none typed the figure on record stays. Not chosen = the form as before.
 
+## Insured members from the Client list — a per-firm switch (2026-12-05)
+
+Ahpal Financial Services. Firm switch `insuranceMembersFromClients` (on for ARN-320014 by migration 0316), Health, Critical
+Illness and Group Health only (`lib/insurance/insured-members.ts`, pure and tested; popup `MemberPickerDialog`). Member name
+is chosen from the Client list, or the person is added there first (the ordinary `POST /api/investors` rules: PAN required,
+a minor under their own or the guardian's PAN); the row keeps `investorId` and takes the client's gender and DOB. Names read
+off a document are marked "Not linked" and block Save until chosen; names a saved policy already held do not. The Insured
+address and Nominee columns are hidden (stored values are kept).
+
 ## Policy upload → auto-fill (2026-11-05)
 
 `POST /api/insurance/extract` reads a policy PDF / photo (`lib/insurance/extract/`:

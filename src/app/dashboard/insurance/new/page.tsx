@@ -47,6 +47,10 @@ import {
   asksPolicyBasis, floaterValue, memberSumTotal, POLICY_BASIS_FLAG, POLICY_BASIS_LABEL, policyBasis,
 } from "@/lib/insurance/policy-basis";
 import {
+  keepLinks, memberName, MEMBERS_FROM_CLIENTS_FLAG, placeMember, rowsToLink, unlinkedNames, usesClientMembers,
+} from "@/lib/insurance/insured-members";
+import { MemberPickerDialog } from "@/components/insurance/MemberPickerDialog";
+import {
   DEFAULT_TYPE, parseSegment, registerHref, SEGMENT_LABEL, SEGMENTS, segmentOfType, withSegment, type Segment,
 } from "@/lib/insurance/segment";
 import type { FamilyMemberLite } from "@/lib/families/lookup";
@@ -273,6 +277,13 @@ function NewInsuranceForm() {
   const basis = asksBasis ? policyBasis(details) : "";
   const perMemberSum = basis === "individual";
   const membersTotal = perMemberSum ? memberSumTotal(details.insuredMembers) : null;
+  // A firm whose insured members come from the Client list (lib/insurance/insured-members.ts).
+  const membersFirm = useFirmFlag(MEMBERS_FROM_CLIENTS_FLAG);
+  const clientMembers = usesClientMembers(membersFirm, form.policyType);
+  /** The member row being chosen; index null = a new member. */
+  const [picking, setPicking] = useState<{ index: number | null } | null>(null);
+  /** Names a saved policy held before it was linked to clients. */
+  const savedUnlinked = useRef<Set<string>>(new Set());
 
   const toYmd = (d: any) => (d ? String(d).substring(0, 10) : "");
 
@@ -320,6 +331,7 @@ function NewInsuranceForm() {
           status: data.status || "active",
           remarks: data.remarks || "",
         });
+        savedUnlinked.current = unlinkedNames(data.details?.insuredMembers);
         setDetails(data.details && typeof data.details === "object" ? data.details : {});
       } catch (e: any) {
         if (active) setErr(e.message || "An error occurred loading the policy.");
@@ -347,7 +359,7 @@ function NewInsuranceForm() {
   // ── Family mapping: a household member becomes the life assured / a nominee ──
   const hasName = (r: Record<string, any> | undefined) => String(r?.name ?? "").trim() !== "";
   function addInsuredFromFamily(m: FamilyMemberLite, relation: string) {
-    const row = { name: m.name, gender: m.gender ?? "", dob: m.dob ?? "", age: ageFromDob(m.dob), relation };
+    const row = { investorId: m.id, name: m.name, gender: m.gender ?? "", dob: m.dob ?? "", age: ageFromDob(m.dob), relation };
     setDetails((s) => {
       const cur = (Array.isArray(s.insuredMembers) ? s.insuredMembers : []).filter(hasName);
       return { ...s, insuredMembers: [...cur, row] };
@@ -367,7 +379,7 @@ function NewInsuranceForm() {
     setDetails((s) => {
       const cur = Array.isArray(s.insuredMembers) ? s.insuredMembers : [];
       if (cur.some(hasName) || !clientInfo.name) return s;
-      return { ...s, insuredMembers: [{ name: clientInfo.name, gender: clientInfo.gender, dob: clientInfo.dob, age: ageFromDob(clientInfo.dob), relation: "Self" }] };
+      return { ...s, insuredMembers: [{ investorId: clientInfo.id, name: clientInfo.name, gender: clientInfo.gender, dob: clientInfo.dob, age: ageFromDob(clientInfo.dob), relation: "Self" }] };
     });
   }, [clientInfo, hasPeople]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -499,9 +511,11 @@ function NewInsuranceForm() {
       nomineeName: x.nomineeName ?? s.nomineeName,
       nomineeRelation: x.nomineeRelation ?? s.nomineeRelation,
     }));
+    const read = (x.details ?? {}) as { insuredMembers?: Record<string, unknown>[] };
     setDetails((prev) => ({
       ...prev,
       ...(x.details && typeof x.details === "object" ? x.details : {}),
+      ...(Array.isArray(read.insuredMembers) ? { insuredMembers: keepLinks(prev.insuredMembers, read.insuredMembers) } : {}),
       ...(x.businessType ? { businessType: x.businessType } : {}),
       ...(x.proposerName ? { proposerName: x.proposerName } : {}),
       ...(x.proposerPan ? { proposerPan: x.proposerPan } : {}),
@@ -616,6 +630,13 @@ function NewInsuranceForm() {
     }
     if (!form.insurer.trim() || !form.planName.trim()) {
       setErr("Insurer and plan name are required.");
+      return;
+    }
+    // Members only go on a policy from the Client list.
+    const unchosen = clientMembers ? rowsToLink(rowsOf("insuredMembers"), savedUnlinked.current) : [];
+    if (unchosen.length) {
+      setErr(`Choose ${memberName(rowsOf("insuredMembers")[unchosen[0]])} from the Client list (or add them) before saving.`);
+      setPicking({ index: unchosen[0] });
       return;
     }
     setBusy(true);
@@ -1041,7 +1062,28 @@ function NewInsuranceForm() {
                       { key: "sumInsured", label: "Sum insured (₹)", width: "w-32" },
                     ]
                   : [
-                      { key: "name", label: "Member name" },
+                      {
+                        key: "name",
+                        label: "Member name",
+                        ...(clientMembers
+                          ? {
+                              width: "min-w-48",
+                              render: (r: Record<string, any>, i: number) => (
+                                <button
+                                  type="button"
+                                  onClick={() => setPicking({ index: i })}
+                                  className="input-base text-xs py-1 text-left w-full"
+                                  title="Choose from the Client list"
+                                >
+                                  {memberName(r) || <span className="text-muted-foreground">Choose client…</span>}
+                                  {memberName(r) && !r.investorId && (
+                                    <span className="block text-2xs text-amber-700">Not linked to a client — choose</span>
+                                  )}
+                                </button>
+                              ),
+                            }
+                          : {}),
+                      },
                       ...(perMemberSum ? [{ key: "sumInsured", label: "Sum insured (₹)", width: "w-32" }] : []),
                       { key: "customerId", label: "Customer ID", width: "w-28" },
                       { key: "planOpted", label: "Plan opted", width: "w-28" },
@@ -1051,14 +1093,33 @@ function NewInsuranceForm() {
                       { key: "age", label: "Age", width: "w-16" },
                       { key: "relation", label: "Relation", width: "w-24" },
                       { key: "firstInceptionDate", label: "First policy inception", width: "w-32" },
-                      { key: "insuredAddress", label: "Insured address", width: "w-44", type: "textarea" },
-                      { key: "nominee", label: "Nominee & relation" },
+                      // The nominee is for the whole policy (section Nominees); no address per member.
+                      ...(clientMembers
+                        ? []
+                        : [
+                            { key: "insuredAddress", label: "Insured address", width: "w-44", type: "textarea" as const },
+                            { key: "nominee", label: "Nominee & relation" },
+                          ]),
                       ...(extraFields ? [MEMBER_PREMIUM_COLUMN] : []),
                     ]
           }
           rows={rowsOf("insuredMembers")}
           onChange={(r) => setD("insuredMembers", r)}
+          {...(clientMembers ? { onAdd: () => setPicking({ index: null }), addLabel: "Add member" } : {})}
         />
+        {clientMembers && picking && (
+          <MemberPickerDialog
+            name={picking.index == null ? "" : memberName(rowsOf("insuredMembers")[picking.index])}
+            taken={rowsOf("insuredMembers").flatMap((r, i) => (i !== picking.index && r.investorId ? [String(r.investorId)] : []))}
+            holderId={investor?.id ?? null}
+            onClose={() => setPicking(null)}
+            onPick={(member) => {
+              setD("insuredMembers", placeMember(rowsOf("insuredMembers"), picking.index, member));
+              setPicking(null);
+              setErr(null);
+            }}
+          />
+        )}
         {perMemberSum && (
           <p className="text-xs text-muted-foreground">
             {membersTotal != null ? (
@@ -1622,11 +1683,23 @@ function TableEditor({
   rows,
   onChange,
   headerRight,
+  onAdd,
+  addLabel = "Add row",
 }: {
-  columns: { key: string; label: string; width?: string; type?: "text" | "textarea" }[];
+  columns: {
+    key: string;
+    label: string;
+    width?: string;
+    type?: "text" | "textarea";
+    /** Draws the cell itself, instead of a text box. */
+    render?: (row: Record<string, any>, index: number) => React.ReactNode;
+  }[];
   rows: Record<string, any>[];
   onChange: (rows: Record<string, any>[]) => void;
   headerRight?: React.ReactNode;
+  /** Replaces "add a blank row". */
+  onAdd?: () => void;
+  addLabel?: string;
 }) {
   const update = (i: number, key: string, val: string) =>
     onChange(rows.map((r, idx) => (idx === i ? { ...r, [key]: val } : r)));
@@ -1656,7 +1729,9 @@ function TableEditor({
               <tr key={i} className="border-b last:border-0 align-top">
                 {columns.map((c) => (
                   <td key={c.key} className={`px-1 py-1 ${c.width ?? ""}`}>
-                    {c.type === "textarea" ? (
+                    {c.render ? (
+                      c.render(r, i)
+                    ) : c.type === "textarea" ? (
                       <textarea
                         value={cell(r[c.key])}
                         onChange={(e) => update(i, c.key, e.target.value)}
@@ -1688,8 +1763,8 @@ function TableEditor({
         </table>
       </div>
       <div className="flex items-center gap-3">
-        <button type="button" onClick={() => onChange([...rows, {}])} className="btn-ghost text-xs inline-flex items-center gap-1">
-          <Plus className="size-3.5" /> Add row
+        <button type="button" onClick={() => (onAdd ? onAdd() : onChange([...rows, {}]))} className="btn-ghost text-xs inline-flex items-center gap-1">
+          <Plus className="size-3.5" /> {addLabel}
         </button>
         {headerRight}
       </div>

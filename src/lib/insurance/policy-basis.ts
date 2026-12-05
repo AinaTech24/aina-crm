@@ -17,9 +17,10 @@ export const POLICY_BASIS_FLAG = "insuranceIndividualFloater";
 export const POLICY_BASIS_LABEL = "Individual / Floater Policy";
 
 /** The types whose form has "Insured member details". */
-const BASIS_TYPES = new Set(["health", "critical_illness", "group_health"]);
+const MEMBER_DETAIL_TYPES = new Set(["health", "critical_illness", "group_health"]);
+export const hasMemberDetails = (policyType: string): boolean => MEMBER_DETAIL_TYPES.has(policyType);
 
-export const asksPolicyBasis = (flagOn: boolean, policyType: string): boolean => flagOn && BASIS_TYPES.has(policyType);
+export const asksPolicyBasis = (flagOn: boolean, policyType: string): boolean => flagOn && hasMemberDetails(policyType);
 
 /** "" = not chosen yet (the form then asks the sum insured as it always has). */
 export type PolicyBasis = "" | "individual" | "floater";
