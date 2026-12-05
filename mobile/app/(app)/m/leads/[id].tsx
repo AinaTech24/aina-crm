@@ -32,6 +32,7 @@ import { useLeadFull, useLogActivity, useConvertLead, useDeleteLead, LEAD_STAGES
 import { LEAD_PHASE, journeyStage } from "../../../../src/features/leads/journey";
 import { leadAmountValue } from "../../../../src/features/leads/normalize";
 import { JourneyPanel } from "../../../../src/features/leads/JourneyPanel";
+import { LeadJourneyStrip } from "../../../../src/features/leads/LeadJourneyStrip";
 import { RecordNotes } from "../../../../src/features/notes/RecordNotes";
 import { DocumentsSection } from "../../../../src/features/investors/detail/DocumentsSection";
 import { confirmDelete } from "../../../../src/lib/confirm";
@@ -138,6 +139,8 @@ export default function LeadDetail() {
             </View>
           </View>
 
+          <LeadJourneyStrip stage={l.stage} converted={converted || (!!l.stage && !LEAD_PHASE.has(journeyStage(l.stage)))} />
+
           {/* Stat strip */}
           <View style={styles.stats}>
             <Stat label="Score" value={l.leadScore == null ? "—" : String(l.leadScore)} />
@@ -197,33 +200,9 @@ export default function LeadDetail() {
 
 // ── Tabs ──────────────────────────────────────────────────────────────────────
 function Overview({ d, id, converted, onLog }: { d: any; id: string; converted: boolean; onLog: (type: "call" | "meeting") => void }) {
-  // The stepper is the six forward columns; a closed lead says so instead.
-  const steps = LEAD_STAGES.filter((s) => s.key !== "not_qualified");
-  const col = canonicalStage(d.lead.stage);
-  const lost = col === "not_qualified";
-  // Past Won (KYC, UCC, mandate… — client onboarding) every lead step is done;
-  // such a stage is in no column, which used to leave the stepper blank.
-  const onboarding = !!d.lead.stage && !LEAD_PHASE.has(journeyStage(d.lead.stage));
-  const curIdx = onboarding ? steps.length : steps.findIndex((s) => s.key === col);
+  // Where the lead stands is the strip in the hero (LeadJourneyStrip).
   return (
     <View>
-      <Section title="Pipeline stage" icon="git-branch" right={lost ? <Text variant="caption" style={{ color: palette.danger, fontWeight: fontWeight.semibold }}>Lost</Text> : undefined}>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.sm, paddingVertical: spacing.xs }}>
-          {steps.map((s, i) => {
-            const done = converted || i < curIdx;
-            const active = !converted && i === curIdx;
-            return (
-              <View key={s.key} style={styles.step}>
-                <View style={[styles.node, { backgroundColor: done ? palette.success : active ? palette.brand : palette.surfaceSunken, borderColor: done ? palette.success : active ? palette.brand : palette.line }]}>
-                  {done ? <Feather name="check" size={11} color={palette.white} /> : <Text style={{ fontSize: 10, color: active ? "#fff" : palette.muted, fontWeight: fontWeight.bold }}>{i + 1}</Text>}
-                </View>
-                <Text variant="caption" tone={active ? "brand" : "faint"} numberOfLines={2} style={styles.stepLabel}>{s.label}</Text>
-              </View>
-            );
-          })}
-        </ScrollView>
-      </Section>
-
       {d.lead.convertedInvestorId ? (
         <Section title="Converted" icon="check-circle"><Empty text={d.lead.convertedAt ? `Converted to a client on ${fmtDate(d.lead.convertedAt)}.` : "Converted to a client."} /></Section>
       ) : (

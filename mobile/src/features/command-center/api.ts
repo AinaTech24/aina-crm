@@ -4,6 +4,7 @@
  * (snooze / dismiss / mark-task-done).
  */
 
+import { celebrate } from "../../components/Celebration";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import { queuedPatch } from "../../lib/offlineQueue";
@@ -69,7 +70,8 @@ export function useMarkTaskDone() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (taskId: string) => queuedPatch(`/api/tasks/${taskId}`, { status: "completed" }, "Task completion"),
-    onSuccess: () => {
+    onSuccess: (saved) => {
+      if (saved !== null) celebrate();
       qc.invalidateQueries({ queryKey: ["command-center"] });
       qc.invalidateQueries({ queryKey: ["tasks"] });
     },

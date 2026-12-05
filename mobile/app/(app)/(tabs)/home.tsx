@@ -11,6 +11,7 @@
  * the capability its server route checks.
  */
 
+import { celebrate } from "../../../src/components/Celebration";
 import React from "react";
 import { View, Pressable, Linking, ScrollView, StyleSheet, AppState } from "react-native";
 import { useRouter } from "expo-router";
@@ -124,7 +125,7 @@ export default function Home() {
 
   const complete = useMutation({
     mutationFn: (id: string) => queuedPatch(`/api/tasks/${id}`, { status: "completed" }, "Task completion"),
-    onSuccess: (saved) => { if (saved !== null) toast.success("Task completed"); qc.invalidateQueries({ queryKey: ["my-day"] }); qc.invalidateQueries({ queryKey: ["tasks"] }); qc.invalidateQueries({ queryKey: ["dashboard-home"] }); },
+    onSuccess: (saved) => { if (saved !== null) { toast.success("Task completed"); celebrate(); } qc.invalidateQueries({ queryKey: ["my-day"] }); qc.invalidateQueries({ queryKey: ["tasks"] }); qc.invalidateQueries({ queryKey: ["dashboard-home"] }); },
   });
 
   const refetch = () => { me.refetch(); dash.refetch(); day.refetch(); perf.refetch(); cc.refetch(); };
@@ -542,7 +543,7 @@ function TaskRow({ t, busy, onDone, onOpen }: { t: DayTask; busy: boolean; onDon
           {queued ? (queued.status === "failed" ? "Completion needs review in Sync" : "Completion saved on phone · Sync pending") : t.overdue ? "Overdue" : timeLabel(t.due_at) || "Due"}
         </Text>
       </Pressable>
-      {t.priority ? <StatusPill label={titleCase(t.priority)} tone={PRIORITY_TONE[t.priority] ?? "neutral"} size="sm" dot={false} /> : null}
+      {t.priority ? <StatusPill label={titleCase(t.priority)} tone={PRIORITY_TONE[t.priority] ?? "neutral"} size="sm" dot={t.priority === "urgent" || t.priority === "high"} /> : null}
     </View>
   );
 }

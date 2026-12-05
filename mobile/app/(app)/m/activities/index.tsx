@@ -5,6 +5,7 @@
  * a FAB to log an activity, and long-press to edit / delete. Tap → the subject.
  */
 
+import { router as navRouter } from "expo-router";
 import React, { useState, useEffect, useMemo } from "react";
 import { View, ScrollView, Pressable, StyleSheet } from "react-native";
 import { FlashList } from "@shopify/flash-list";
@@ -176,7 +177,7 @@ export default function ActivitiesList({ embedded = false }: { embedded?: boolea
           contentContainerStyle={{ paddingHorizontal: spacing.lg, paddingBottom: 96 }}
           refreshing={isRefetching}
           onRefresh={() => refetch()}
-          ListEmptyComponent={debounced || activeCount || kind ? <SearchEmptyState query={debounced || "these filters"} /> : <EmptyState icon="phone-call" title="No activities yet" message="Tap + to log a call, visit or note." />}
+          ListEmptyComponent={debounced || activeCount || kind ? <SearchEmptyState query={debounced || "these filters"} /> : <EmptyState icon="phone-call" title="No activities yet" message="Log your calls, visits and notes here." actionLabel="Log a call" onAction={() => navRouter.push("/m/activities/new" as any)} />}
         />
       )}
       <FAB icon="plus" label="Log activity" onPress={() => router.push("/m/activities/new" as any)} />

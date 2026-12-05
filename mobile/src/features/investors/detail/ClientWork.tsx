@@ -5,6 +5,7 @@
  * (the server decides; the toast says which). A tap on a row opens it.
  */
 
+import { celebrate } from "../../../components/Celebration";
 import React, { useState } from "react";
 import { View, Pressable, ActivityIndicator, StyleSheet } from "react-native";
 import { useRouter } from "expo-router";
@@ -48,6 +49,7 @@ export function ClientWork({ d, id }: { d: any; id: string }) {
     try {
       const r = await queuedPatch<any>(`/api/tasks/${t.id}`, { status: "completed" }, "Task update");
       if (!r) return; // kept on the phone until there is signal — the queue said so
+      if (r?.status === "completed") celebrate();
       const plan = statusUndo(t.status, "completed", r);
       const msg = statusMessage("completed", r, "Completed");
       if (plan) {

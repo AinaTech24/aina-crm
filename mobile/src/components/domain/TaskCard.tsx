@@ -33,6 +33,9 @@ export function TaskCard({ task, onPress, compact }: { task: Task; onPress: () =
   const status = taskStatusBadge(task.status);
   const priTone = TASK_PRIORITY_TONE[task.priority ?? ""] ?? "neutral";
   const rail = toneColors(priTone).fg;
+  // Urgent / high carry their colour onto the icon and a dot on the pill, so
+  // the eye finds them in a long list; everything else stays calm (info tint).
+  const hot = task.priority === "urgent" || task.priority === "high";
   const overdue = ["open", "in_progress", "blocked"].includes(task.status ?? "") && isPastDue(task.dueAt);
   const done = task.status === "completed";
   const sla = slaInfo(task);
@@ -45,7 +48,7 @@ export function TaskCard({ task, onPress, compact }: { task: Task; onPress: () =
         <Text variant="label" numberOfLines={2} style={done ? { textDecorationLine: "line-through", color: palette.faint } : undefined}>{task.title ?? "Task"}</Text>
         {subjectLine(task) ? <Text variant="caption" tone="muted" numberOfLines={1}>{subjectLine(task)}</Text> : null}
         <View style={styles.badges}>
-          {task.priority ? <StatusPill label={titleCase(task.priority)} tone={priTone} size="sm" dot={false} /> : null}
+          {task.priority ? <StatusPill label={titleCase(task.priority)} tone={priTone} size="sm" dot={hot} /> : null}
           {sla ? <StatusPill label={sla.label} tone={sla.tone} size="sm" dot={false} /> : null}
           {task.dueAt ? <Text variant="caption" tone={overdue ? "danger" : "faint"}>{fmtDate(task.dueAt)}</Text> : null}
         </View>
@@ -57,15 +60,15 @@ export function TaskCard({ task, onPress, compact }: { task: Task; onPress: () =
     <Card onPress={onPress} style={{ marginBottom: spacing.md, overflow: "hidden" }}>
       <View style={[styles.rail, { backgroundColor: rail }]} />
       <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.md, paddingLeft: spacing.sm }}>
-        <View style={styles.icon}>
-          <Feather name={done ? "check" : TYPE_ICON[task.type ?? "other"] ?? "check-square"} size={18} color={done ? palette.success : palette.muted} />
+        <View style={[styles.icon, { backgroundColor: done ? toneColors("success").bg : toneColors(hot ? priTone : "info").bg }]}>
+          <Feather name={done ? "check" : TYPE_ICON[task.type ?? "other"] ?? "check-square"} size={18} color={done ? palette.success : toneColors(hot ? priTone : "info").fg} />
         </View>
         <View style={{ flex: 1, gap: 3 }}>
           <Text variant="subtitle" numberOfLines={2} style={done ? { textDecorationLine: "line-through", color: palette.faint } : undefined}>{task.title ?? "Task"}</Text>
           {subjectLine(task) ? <Text variant="caption" tone="muted" numberOfLines={1}>{subjectLine(task)}</Text> : null}
           <View style={styles.badges}>
             <StatusPill label={status.label} tone={status.tone} size="sm" />
-            {task.priority ? <StatusPill label={titleCase(task.priority)} tone={priTone} size="sm" dot={false} /> : null}
+            {task.priority ? <StatusPill label={titleCase(task.priority)} tone={priTone} size="sm" dot={hot} /> : null}
             {sla ? <StatusPill label={sla.label} tone={sla.tone} size="sm" dot={false} /> : null}
             {cl.total > 0 ? <Text variant="caption" tone="faint">✓ {cl.done}/{cl.total}</Text> : null}
           </View>

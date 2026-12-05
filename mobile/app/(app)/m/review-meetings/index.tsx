@@ -12,6 +12,7 @@
  * at once and the toast offers Undo (the status back) for ~5 s.
  */
 
+import { router as navRouter } from "expo-router";
 import React, { useState, useEffect, useMemo } from "react";
 import { View, Pressable, StyleSheet } from "react-native";
 import { FlashList } from "@shopify/flash-list";
@@ -247,8 +248,8 @@ export default function MeetingsList({ embedded = false }: { embedded?: boolean 
             refreshing={isRefetching}
             onRefresh={() => refetch()}
             ListEmptyComponent={debounced || activeCount ? <SearchEmptyState query={debounced || "these filters"} />
-              : bucket ? <EmptyState icon="calendar" title={`No ${MEETING_BUCKET_LABEL[bucket].toLowerCase()} meetings`} />
-              : <EmptyState icon="calendar" title="No meetings" message="Scheduled client reviews will appear here." />}
+              : bucket ? <EmptyState icon="calendar" title={`No ${MEETING_BUCKET_LABEL[bucket].toLowerCase()} meetings`} actionLabel="Schedule a meeting" onAction={() => navRouter.push("/m/review-meetings/new" as any)} />
+              : <EmptyState icon="calendar" title="No meetings" message="Scheduled client reviews will appear here." actionLabel="Schedule a meeting" onAction={() => navRouter.push("/m/review-meetings/new" as any)} />}
           />
           <CollapsingHeader controller={ch} style={{ paddingHorizontal: spacing.lg }}>{header}</CollapsingHeader>
         </View>

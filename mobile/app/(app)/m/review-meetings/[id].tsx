@@ -19,6 +19,7 @@
  * the phone's calendar app can add it. Dates and times are India time.
  */
 
+import { celebrate } from "../../../../src/components/Celebration";
 import { renderReviewAgendaTemplate } from "../../../../src/features/meetings/agenda";
 import React, { useEffect, useRef, useState } from "react";
 import { View, ScrollView, Pressable, StyleSheet, KeyboardAvoidingView, Linking } from "react-native";
@@ -179,6 +180,7 @@ export default function MeetingDetail() {
       if (Array.isArray(res?.attendees)) setAttendees(normalizeAttendees(res.attendees));
       if (overrideStatus === "completed" || res?.completed) {
         setStatus("completed");
+        celebrate();
         const also = Array.isArray(res?.familyMembers) ? res.familyMembers.filter((n): n is string => typeof n === "string") : [];
         setOk(`Marked completed.${also.length ? ` The review also covers ${also.join(", ")}.` : ""}`);
       } else setOk("Saved.");

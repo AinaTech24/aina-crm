@@ -14,6 +14,7 @@
  * task that needs approval sends it for approval, as everywhere else.
  */
 
+import { celebrate } from "../../components/Celebration";
 import React, { useEffect, useRef } from "react";
 import { View, Pressable, StyleSheet } from "react-native";
 import { useRouter } from "expo-router";
@@ -90,7 +91,7 @@ export function SwipeableTaskRow({ task, hintCandidate }: { task: Task; /** The 
       refreshTaskQueries(qc, task.id);
     }
   };
-  const complete = () => write({ status: "completed" }, (r) => ({
+  const complete = () => write({ status: "completed" }, (r) => (r?.status === "completed" && celebrate(), {
     message: statusMessage("completed", r, "Completed"),
     undo: statusUndo(task.status, "completed", r),
   }));

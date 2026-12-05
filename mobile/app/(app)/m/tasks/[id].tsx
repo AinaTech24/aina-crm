@@ -21,6 +21,7 @@
  * the taskAttachmentsMulti flag), and remove your own.
  */
 
+import { celebrate } from "../../../../src/components/Celebration";
 import React, { useState } from "react";
 import { View, ScrollView, StyleSheet, Pressable, KeyboardAvoidingView } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
@@ -148,6 +149,7 @@ export default function TaskDetail() {
   /** Completing a task that needs approval sends it for approval instead. */
   const complete = () => patch({ status: "completed" }, (r: Task | null) => {
     if (r && r.status !== "completed" && r.approvalStatus === "pending") toast.success("Sent for approval");
+    else if (r?.status === "completed") celebrate();
   });
   const setStatus = (s: string) => { setStatusSheet(false); s === "completed" ? complete() : patch({ status: s }); };
   const setPriority = (p: string) => { setPrioSheet(false); patch({ priority: p }); };

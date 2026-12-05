@@ -10,6 +10,7 @@
  * instead of asking first.
  */
 
+import { router as navRouter } from "expo-router";
 import React, { useState, useEffect, useMemo } from "react";
 import { View, Pressable, StyleSheet, ActivityIndicator } from "react-native";
 import { FlashList } from "@shopify/flash-list";
@@ -187,7 +188,7 @@ export default function TasksTab() {
             ListFooterComponent={isFetchingNextPage ? <ActivityIndicator style={{ paddingVertical: spacing.lg }} color={palette.brand} /> : null}
             ListEmptyComponent={debounced || activeCount || due ? <SearchEmptyState query={debounced || "these filters"} />
               : view === "approve" ? <EmptyState icon="check-circle" title="Nothing to approve" />
-              : <EmptyState icon="check-square" title="No tasks" message="You're all caught up." />}
+              : <EmptyState icon="check-square" title="No tasks" message="You're all caught up." actionLabel="New task" onAction={() => navRouter.push("/m/tasks/new" as any)} />}
           />
           <CollapsingHeader controller={ch} style={{ paddingHorizontal: spacing.lg }}>{header}</CollapsingHeader>
         </View>

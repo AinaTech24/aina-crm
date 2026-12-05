@@ -7,6 +7,7 @@
  * web links point at lists). Data: GET /api/calendar?month=YYYY-MM.
  */
 
+import { router as navRouter } from "expo-router";
 import React, { useEffect, useMemo, useState } from "react";
 import { View, ScrollView, Pressable, RefreshControl, StyleSheet } from "react-native";
 import { useRouter } from "expo-router";
@@ -170,7 +171,7 @@ export function CalendarScreen() {
               </View>
             </>
           ) : grouped.length === 0 ? (
-            <EmptyState icon="calendar" title="Nothing scheduled" message={`No events in ${data?.monthLabel ?? "this month"}.`} />
+            <EmptyState icon="calendar" title="Nothing scheduled" message={`No events in ${data?.monthLabel ?? "this month"}.`} actionLabel="Schedule a meeting" onAction={() => navRouter.push("/m/review-meetings/new" as any)} />
           ) : (
             grouped.map((g) => (
               <View key={g.date} style={{ marginBottom: spacing.lg }}>

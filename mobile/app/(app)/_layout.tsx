@@ -21,6 +21,8 @@ import { useRecentlyViewed } from "../../src/state/recentlyViewed";
 import { configurePushHandler, registerForPush, setAppBadgeCount } from "../../src/lib/push";
 import { AppBadgeSync } from "../../src/features/notifications/AppBadgeSync";
 import { NotificationPopup } from "../../src/features/notifications/NotificationPopup";
+import { CelebrationHost } from "../../src/components/Celebration";
+import { WelcomeTour } from "../../src/components/WelcomeTour";
 import { useOfflineQueue, watchConnectivityAndFlush } from "../../src/lib/offlineQueue";
 import { usePrefs } from "../../src/state/prefs";
 import { palette } from "../../src/theme/tokens";
@@ -116,6 +118,10 @@ export default function AppLayout() {
       <SafeSection fallback={null}><OfflineBanner /></SafeSection>
       {/* A new notification while the app is open drops in from the top. */}
       <SafeSection fallback={null}><NotificationPopup /></SafeSection>
+      {/* Confetti when work is finished (celebrate()). */}
+      <SafeSection fallback={null}><CelebrationHost /></SafeSection>
+      {/* First open on this phone: three cards, then never again. */}
+      <SafeSection fallback={null}><WelcomeTour /></SafeSection>
       {/* A lapsed firm sees only Billing and Sync — the web dashboard's rule. */}
       <LicenseGate />
       {/* Biometric gate (opt-in, App preferences) — last so it paints over everything. */}

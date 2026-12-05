@@ -5,6 +5,7 @@
  * FAB to add a goal (picks the client inside the form). Tap → detail.
  */
 
+import { router as navRouter } from "expo-router";
 import React, { useState, useEffect, useMemo } from "react";
 import { View, ScrollView, Pressable, StyleSheet } from "react-native";
 import { FlashList } from "@shopify/flash-list";
@@ -133,7 +134,7 @@ export default function GoalsList() {
           contentContainerStyle={{ paddingHorizontal: spacing.lg, paddingBottom: 96 }}
           refreshing={isRefetching}
           onRefresh={() => refetch()}
-          ListEmptyComponent={debounced || activeCount ? <SearchEmptyState query={debounced || "these filters"} /> : <EmptyState icon="target" title="No goals yet" message="Add a goal to compute the required SIP and gap live." />}
+          ListEmptyComponent={debounced || activeCount ? <SearchEmptyState query={debounced || "these filters"} /> : <EmptyState icon="target" title="No goals yet" message="Add a goal to compute the required SIP and gap live." actionLabel="Add a goal" onAction={() => navRouter.push("/m/goals/new" as any)} />}
         />
       )}
       <FAB icon="plus" label="New goal" onPress={() => router.push("/m/goals/new" as any)} />

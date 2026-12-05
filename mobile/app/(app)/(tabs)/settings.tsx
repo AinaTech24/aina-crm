@@ -4,6 +4,7 @@
  * lives in the top-header profile menu (not duplicated here).
  */
 
+import { resetWelcomeTour } from "../../../src/components/WelcomeTour";
 import React from "react";
 import { useMe } from "../../../src/api/me";
 import { View, Pressable, Platform, StyleSheet } from "react-native";
@@ -81,6 +82,14 @@ export default function Settings() {
       </Card>
 
       <View style={{ marginTop: spacing.xl }}>
+        <Button
+          label="Show the app tour"
+          variant="ghost"
+          full
+          onPress={resetWelcomeTour}
+          icon={<Feather name="compass" size={16} color={palette.brand} />}
+          style={{ marginBottom: spacing.sm }}
+        />
         <Button
           label={t("settings.signOut")}
           variant="secondary"

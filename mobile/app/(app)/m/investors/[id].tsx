@@ -48,6 +48,8 @@ import { ownPan } from "../../../../src/features/investors/client-types";
 import { useRecentlyViewed } from "../../../../src/state/recentlyViewed";
 import { useBrand } from "../../../../src/theme/brand";
 import { asIcon } from "../../../../src/lib/icons";
+import { GradientFill, shade } from "../../../../src/components/ui/Gradient";
+import { categoryOf } from "../../../../src/components/domain/InvestorCard";
 
 type Tab = "overview" | "portfolio" | "profile" | "engagement";
 const TABS = [
@@ -194,25 +196,31 @@ export default function InvestorDetail() {
         stickyHeaderIndices={[1]}
       >
         {/* Hero */}
-        <View style={[styles.hero, { borderColor: brand }]}>
+        <View style={styles.hero}>
+          {/* The client's card in the firm's colour. */}
+          <GradientFill from={brand} to={shade(brand, -0.38)} />
+          <View style={[styles.blob, { width: 170, height: 170, right: -60, top: -70 }]} pointerEvents="none" />
+          <View style={[styles.blob, { width: 80, height: 80, left: -30, bottom: -30 }]} pointerEvents="none" />
           <View style={styles.heroTop}>
-            <Pressable style={[styles.avatar, { backgroundColor: palette.brandLight }]} onPress={pickAvatar} disabled={avatar.isPending}>
+            <Pressable style={[styles.avatar, { backgroundColor: palette.white }]} onPress={pickAvatar} disabled={avatar.isPending}>
               {i.avatarUrl ? (
                 <Image source={{ uri: `${avatarUri(id!)}?t=${i.updatedAt ?? ""}`, headers: avatarHeaders }} style={styles.avatarImg} />
               ) : (
-                <Text style={{ color: palette.brandDark, fontWeight: "700", fontSize: 18 }}>{initials(i.name)}</Text>
+                <Text style={{ color: brand, fontWeight: "700", fontSize: 18 }}>{initials(i.name)}</Text>
               )}
               <View style={styles.camBadge}><Feather name={avatar.isPending ? "loader" : "camera"} size={10} color={palette.white} /></View>
               {i.healthBand ? <View style={[styles.dot, { backgroundColor: HEALTH_DOT[i.healthBand] ?? palette.faint }]} /> : null}
             </Pressable>
             <View style={{ flex: 1 }}>
-              <Text variant="caption" tone="muted">{ownPan(i.pan) || "PAN —"}</Text>
+              <Text style={styles.heroName} numberOfLines={2}>{i.name}</Text>
+              <Text style={styles.onBrandMuted}>{ownPan(i.pan) || "PAN —"}</Text>
               <View style={styles.badgeRow}>
-                {i.segmentTag ? <Badge label={textOf(i.segmentTag)} tone={palette.violet} /> : null}
-                <Badge label={status.label} tone={status.tone === "success" ? palette.success : status.tone === "danger" ? palette.danger : palette.muted} />
-                <Badge label={kyc.label} tone={kyc.tone === "success" ? palette.success : palette.warning} />
+                {categoryOf(i.clientCategory) ? <Badge label={`Category ${categoryOf(i.clientCategory)}`} strong /> : null}
+                {i.segmentTag ? <Badge label={textOf(i.segmentTag)} /> : null}
+                <Badge label={status.label} dot={status.tone === "success" ? palette.success : status.tone === "danger" ? palette.danger : undefined} />
+                <Badge label={kyc.label} dot={kyc.tone === "success" ? palette.success : palette.warning} />
               </View>
-              <Text variant="caption" tone="faint" style={{ marginTop: 2 }}>
+              <Text style={[styles.onBrandMuted, { marginTop: 4 }]}>
                 {i.onboardedAt ? `Onboarded ${fmtDate(i.onboardedAt)}` : ""}{addr.city ? ` · ${textOf(addr.city)}` : ""}
               </Text>
             </View>
@@ -245,6 +253,9 @@ export default function InvestorDetail() {
               <ContactBtn icon="phone" label="Call" disabled={!phone} onPress={() => phone && startCall({ subjectType: "investor", subjectId: i.id, name: i.name ?? "Client", phone })} />
               <ContactBtn icon="message-circle" label="WhatsApp" disabled={!phone} onPress={() => phone && openWhatsApp({ phone, subjectType: "investor", subjectId: i.id, name: i.name })} />
               <ContactBtn icon="mail" label="Email" disabled={!email} onPress={() => email && Linking.openURL(`mailto:${email}`)} />
+              {hasAnyCap(caps, ["review_meeting.manage.all", "review_meeting.manage.assigned"]) ? (
+                <ContactBtn icon="calendar" label="Meet" disabled={false} onPress={() => router.push(`/m/review-meetings/new?investorId=${i.id}&name=${encodeURIComponent(i.name ?? "")}` as any)} />
+              ) : null}
             </View>
           )}
         </View>
@@ -293,46 +304,56 @@ export default function InvestorDetail() {
   );
 }
 
-function Badge({ label, tone }: { label: string; tone: string }) {
-  return <View style={[styles.badge, { backgroundColor: tone + "1A" }]}><Text style={{ fontSize: 11, color: tone, fontWeight: fontWeight.semibold }}>{label}</Text></View>;
+/** A pill on the coloured hero: white text on a translucent white fill, or solid white for the category. */
+function Badge({ label, dot, strong }: { label: string; dot?: string; strong?: boolean }) {
+  return (
+    <View style={[styles.badge, strong ? { backgroundColor: palette.white } : { backgroundColor: "rgba(255,255,255,0.18)" }]}>
+      {dot ? <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: dot, marginRight: 4 }} /> : null}
+      <Text style={{ fontSize: 11, color: strong ? palette.ink : palette.white, fontWeight: fontWeight.semibold }}>{label}</Text>
+    </View>
+  );
 }
 function Rail({ label, value }: { label: string; value: string }) {
-  return <View style={styles.railCell}><Text variant="caption" tone="muted">{label}</Text><Text style={{ fontWeight: fontWeight.bold }} numberOfLines={1}>{value}</Text></View>;
+  return <View style={styles.railCell}><Text style={styles.railLabel}>{label}</Text><Text style={{ fontWeight: fontWeight.bold, color: palette.white, fontSize: 15 }} numberOfLines={1}>{value}</Text></View>;
 }
 function VerifyPill({ label, verified, onPress, disabled }: { label: string; verified: boolean; onPress: () => void; disabled: boolean }) {
   return (
-    <Pressable onPress={onPress} disabled={disabled} hitSlop={8} accessibilityRole="button" accessibilityLabel={verified ? `${label} verified. Tap to unmark` : `Mark ${label.toLowerCase()} verified`} style={[styles.verifyPill, verified && { backgroundColor: palette.successBg, borderColor: palette.success }, disabled && { opacity: 0.5 }]}>
-      <Feather name={verified ? "check-circle" : "shield"} size={12} color={verified ? palette.success : palette.muted} />
-      <Text style={{ fontSize: 11, color: verified ? palette.success : palette.muted, fontWeight: fontWeight.medium }}>{label}{verified ? " verified" : ""}</Text>
+    <Pressable onPress={onPress} disabled={disabled} hitSlop={8} accessibilityRole="button" accessibilityLabel={verified ? `${label} verified. Tap to unmark` : `Mark ${label.toLowerCase()} verified`} style={[styles.verifyPill, verified && { backgroundColor: palette.white, borderColor: palette.white }, disabled && { opacity: 0.5 }]}>
+      <Feather name={verified ? "check-circle" : "shield"} size={12} color={verified ? palette.success : palette.white} />
+      <Text style={{ fontSize: 11, color: verified ? palette.success : palette.white, fontWeight: fontWeight.medium }}>{label}{verified ? " verified" : ""}</Text>
     </Pressable>
   );
 }
 function ContactBtn({ icon, label, onPress, disabled }: { icon: string; label: string; onPress: () => void; disabled: boolean }) {
   return (
     <Pressable onPress={onPress} disabled={disabled} accessibilityRole="button" accessibilityLabel={label} style={[styles.contactBtn, disabled && { opacity: 0.4 }]}>
-      <Feather name={asIcon(icon)} size={16} color={palette.brand} />
-      <Text variant="caption" style={{ color: palette.brand, fontWeight: fontWeight.medium }}>{label}</Text>
+      <Feather name={asIcon(icon)} size={18} color={palette.brand} />
+      <Text variant="caption" numberOfLines={1} style={{ color: palette.ink, fontWeight: fontWeight.semibold, fontSize: 12 }}>{label}</Text>
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  deceased: { marginTop: spacing.md, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: palette.danger + "4D", backgroundColor: palette.danger + "0D", gap: 2 },
+  deceased: { marginTop: spacing.md, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: palette.danger + "4D", backgroundColor: palette.white, gap: 2 },
   screen: { flex: 1, backgroundColor: palette.surfaceAlt },
   headerBtn: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
-  hero: { backgroundColor: palette.surface, borderWidth: 1, borderRadius: radius.lg, padding: spacing.lg, marginBottom: spacing.sm },
+  hero: { borderRadius: radius.lg + 4, padding: spacing.lg, marginBottom: spacing.sm, overflow: "hidden" },
+  blob: { position: "absolute", borderRadius: 999, backgroundColor: "rgba(255,255,255,0.08)" },
+  heroName: { color: palette.white, fontSize: 18, fontWeight: fontWeight.bold, letterSpacing: -0.2 },
+  onBrandMuted: { color: "rgba(255,255,255,0.8)", fontSize: 12 },
+  railLabel: { color: "rgba(255,255,255,0.75)", fontSize: 11, fontWeight: fontWeight.medium },
   heroTop: { flexDirection: "row", gap: spacing.md },
   avatar: { width: 52, height: 52, borderRadius: 26, alignItems: "center", justifyContent: "center", overflow: "visible" },
   avatarImg: { width: 52, height: 52, borderRadius: 26 },
-  camBadge: { position: "absolute", right: -2, top: -2, width: 18, height: 18, borderRadius: 9, backgroundColor: palette.brand, alignItems: "center", justifyContent: "center", borderWidth: 2, borderColor: palette.surface },
+  camBadge: { position: "absolute", right: -2, top: -2, width: 18, height: 18, borderRadius: 9, backgroundColor: palette.ink, alignItems: "center", justifyContent: "center", borderWidth: 2, borderColor: palette.surface },
   dot: { position: "absolute", right: -1, bottom: -1, width: 14, height: 14, borderRadius: 7, borderWidth: 2, borderColor: palette.surface },
   badgeRow: { flexDirection: "row", gap: spacing.xs, flexWrap: "wrap", marginTop: 4, alignItems: "center" },
-  badge: { paddingHorizontal: spacing.sm, paddingVertical: 2, borderRadius: radius.pill },
-  rail: { flexDirection: "row", gap: spacing.sm, marginTop: spacing.md, paddingTop: spacing.md, borderTopWidth: 1, borderTopColor: palette.line },
-  railCell: { flex: 1 },
+  badge: { flexDirection: "row", alignItems: "center", paddingHorizontal: spacing.sm, paddingVertical: 3, borderRadius: radius.pill },
+  rail: { flexDirection: "row", gap: spacing.xs, marginTop: spacing.md },
+  railCell: { flex: 1, backgroundColor: "rgba(255,255,255,0.14)", borderRadius: radius.md, paddingVertical: spacing.sm, paddingHorizontal: spacing.sm },
   verifyRow: { flexDirection: "row", gap: spacing.sm, marginTop: spacing.md },
-  verifyPill: { flexDirection: "row", alignItems: "center", gap: 4, borderWidth: 1, borderColor: palette.line, borderRadius: radius.pill, paddingHorizontal: spacing.sm, paddingVertical: 4 },
+  verifyPill: { flexDirection: "row", alignItems: "center", gap: 4, borderWidth: 1, borderColor: "rgba(255,255,255,0.45)", borderRadius: radius.pill, paddingHorizontal: spacing.sm, paddingVertical: 4 },
   contactRow: { flexDirection: "row", gap: spacing.sm, marginTop: spacing.md },
-  contactBtn: { flex: 1, minHeight: 44, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing.xs, backgroundColor: palette.brandLight, borderRadius: radius.md, paddingVertical: spacing.sm },
+  contactBtn: { flex: 1, minHeight: 54, alignItems: "center", justifyContent: "center", gap: 3, backgroundColor: palette.white, borderRadius: radius.md, paddingVertical: spacing.sm },
   tabBar: { backgroundColor: palette.surfaceAlt, paddingVertical: spacing.sm },
 });

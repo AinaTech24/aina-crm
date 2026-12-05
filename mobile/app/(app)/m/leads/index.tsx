@@ -14,6 +14,7 @@
  * many it shows, and filters narrow it.
  */
 
+import { router as navRouter } from "expo-router";
 import React, { useState, useEffect, useMemo, useCallback } from "react";
 import { View, ScrollView, Pressable, StyleSheet } from "react-native";
 import { FlashList } from "@shopify/flash-list";
@@ -131,7 +132,7 @@ export default function LeadsList() {
             onEndReachedThreshold={0.4}
             refreshing={paged.isRefetching && !paged.isFetchingNextPage}
             onRefresh={() => paged.refetch()}
-            ListEmptyComponent={debounced || activeCount ? <SearchEmptyState query={debounced || "these filters"} /> : <EmptyState icon="trending-up" title="No leads" message="New leads will appear here." />}
+            ListEmptyComponent={debounced || activeCount ? <SearchEmptyState query={debounced || "these filters"} /> : <EmptyState icon="trending-up" title="No leads" message="New leads will appear here." actionLabel="Add a lead" onAction={() => navRouter.push("/m/leads/new" as any)} />}
             ListFooterComponent={
               paged.isFetchingNextPage ? <SkeletonList count={2} />
                 : paged.isFetchNextPageError ? <Button label="Load more" variant="secondary" size="sm" onPress={() => paged.fetchNextPage()} style={{ alignSelf: "center", marginTop: spacing.sm }} />

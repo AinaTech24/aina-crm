@@ -7,6 +7,7 @@
  * (asking for the next follow-up on a call loop and the reason on a close).
  */
 
+import { celebrate } from "../../components/Celebration";
 import React, { useState } from "react";
 import { View, Pressable, Alert, StyleSheet } from "react-native";
 import { useRouter } from "expo-router";
@@ -121,6 +122,7 @@ export function JourneyPanel({ leadId, leadStage, onLog }: {
           try {
             await api.patch(`/api/proposals/${p.id}`, { status: "accepted" });
             toast.success("Lead won");
+            celebrate();
             refresh();
           } catch (e) {
             toast.error(errMsg(e, "Could not mark the proposal approved."));
@@ -333,6 +335,7 @@ function WonProductSheet({ leadId, visible, onClose, onDone }: { leadId: string;
     try {
       await markLeadWon(leadId, picked, picked[0]);
       toast.success("Lead won");
+      celebrate();
       setPicked([]);
       onDone();
     } catch (e) {
@@ -375,6 +378,7 @@ function CompleteMeetingSheet({ leadId, visible, onClose, onLog, onDone }: { lea
     try {
       await api.patch(`/api/review-meetings/${id}`, { status: "completed" });
       toast.success("Meeting completed");
+      celebrate();
       onDone();
     } catch (e) {
       toast.error(errMsg(e, "Could not mark completed."));
