@@ -40,6 +40,8 @@ import { SearchBar } from "../../../../src/components/ui/SearchBar";
 import { StatusPill } from "../../../../src/components/ui/StatusPill";
 import { BottomSheet } from "../../../../src/components/ui/BottomSheet";
 import { LoadingState, ErrorState } from "../../../../src/components/states";
+import { toneColors } from "../../../../src/theme";
+import { SectionHeading } from "../../../../src/components/ui/SectionHeading";
 import { confirmDelete } from "../../../../src/lib/confirm";
 import { toast } from "../../../../src/lib/toast";
 import { useMe, hasCap } from "../../../../src/api/me";
@@ -249,7 +251,7 @@ export default function TaskDetail() {
       <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
       <ScrollView contentContainerStyle={{ padding: spacing.lg, paddingBottom: spacing["3xl"] }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
         <Animated.View entering={FadeIn.duration(240)}>
-          <Card>
+          <Card style={{ borderLeftWidth: 4, borderLeftColor: toneColors(status.tone).fg }}>
             <Text variant="title">{task.title ?? "Task"}</Text>
             <View style={styles.badgeRow}>
               <Pressable accessibilityRole="button" accessibilityLabel={`Status: ${status.label}. Change status`} onPress={() => setStatusSheet(true)}><StatusPill label={status.label} tone={status.tone} /></Pressable>
@@ -300,7 +302,7 @@ export default function TaskDetail() {
 
           <View style={[styles.row2, { marginTop: spacing.md }]}>
             <View style={{ flex: 1 }}><Button label="Edit" variant="secondary" full icon={<Feather name="edit-2" size={16} color={palette.ink} />} onPress={() => router.push(`/m/tasks/new?editId=${id}` as any)} /></View>
-            {canDelete ? <View style={{ flex: 1 }}><Button label="Delete" variant="danger" full loading={del.isPending} icon={<Feather name="trash-2" size={16} color={palette.white} />} onPress={onDelete} /></View> : null}
+            {canDelete ? <View style={{ flex: 1 }}><Button label="Delete" variant="secondary" full loading={del.isPending} icon={<Feather name="trash-2" size={16} color={palette.danger} />} onPress={onDelete} /></View> : null}
           </View>
 
           <Card flat style={{ padding: 0, marginTop: spacing.lg }}>
@@ -354,14 +356,14 @@ export default function TaskDetail() {
 
           {task.description ? (
             <Card style={{ marginTop: spacing.lg }}>
-              <Text variant="caption" tone="faint">DESCRIPTION</Text>
-              <Text variant="body" style={{ marginTop: 4 }}>{task.description}</Text>
+              <SectionHeading text="Description" icon="edit-3" style={{ marginTop: 0 }} />
+              <Text variant="body">{task.description}</Text>
             </Card>
           ) : null}
 
           {task.sops?.length ? (
             <Card style={{ marginTop: spacing.lg }}>
-              <View style={styles.secHead}><Feather name="book-open" size={14} color={palette.muted} /><Text variant="label" tone="muted" style={{ flex: 1 }}>HOW WE DO THIS</Text></View>
+              <SectionHeading text="How we do this" icon="book-open" style={{ marginTop: 0 }} />
               {task.sops.map((s) => (
                 <View key={s.sopId} style={styles.logRow}>
                   <Pressable onPress={() => setOpenSop((v) => (v === s.sopId ? null : s.sopId))} style={{ flexDirection: "row", alignItems: "center", gap: spacing.xs }} accessibilityRole="button">
@@ -375,11 +377,7 @@ export default function TaskDetail() {
           ) : null}
 
           <Card style={{ marginTop: spacing.lg }}>
-            <View style={styles.secHead}>
-              <Feather name="check-square" size={14} color={palette.muted} />
-              <Text variant="label" tone="muted" style={{ flex: 1 }}>SUB-TASKS</Text>
-              {cl.total > 0 ? <Text variant="caption" tone="muted">{cl.done}/{cl.total} done</Text> : null}
-            </View>
+            <SectionHeading text="Sub-tasks" icon="check-square" right={<>{cl.total > 0 ? <Text variant="caption" tone="muted">{cl.done}/{cl.total} done</Text> : null}</>} style={{ marginTop: 0 }} />
             {checklist.length === 0 ? <Text variant="caption" tone="muted">No sub-tasks yet.</Text> : checklist.map((item) => (
               <View key={item.id} style={styles.clRow}>
                 <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: item.status === "completed" }} accessibilityLabel={item.text} onPress={() => cycleItem(item)} hitSlop={14}><Feather name={asIcon(CHECK_ICON[item.status ?? "not_started"] ?? "circle")} size={18} color={item.status === "completed" ? palette.success : palette.faint} /></Pressable>
@@ -399,11 +397,7 @@ export default function TaskDetail() {
           </Card>
 
           <Card style={{ marginTop: spacing.lg }}>
-            <View style={styles.secHead}>
-              <Feather name="link" size={14} color={palette.muted} />
-              <Text variant="label" tone="muted" style={{ flex: 1 }}>RELATED</Text>
-              {related.data?.canEdit ? <Text variant="caption" tone="brand" onPress={() => setLinkOpen(true)}>Link</Text> : null}
-            </View>
+            <SectionHeading text="Related" icon="link" right={<>{related.data?.canEdit ? <Text variant="caption" tone="brand" onPress={() => setLinkOpen(true)}>Link</Text> : null}</>} style={{ marginTop: 0 }} />
             {related.isError ? (
               <Pressable onPress={() => related.refetch()} accessibilityRole="button" style={styles.retryRow}>
                 <Text variant="caption" tone="danger">Couldn't load links · Retry</Text>
@@ -425,11 +419,7 @@ export default function TaskDetail() {
           </Card>
 
           <Card style={{ marginTop: spacing.lg }}>
-            <View style={styles.secHead}>
-              <Feather name="paperclip" size={14} color={palette.muted} />
-              <Text variant="label" tone="muted" style={{ flex: 1 }}>ATTACHMENTS</Text>
-              {mayAttach ? <Text variant="caption" tone="brand" onPress={uploading ? undefined : () => setAttachOpen(true)}>{uploading ? "Uploading…" : "Attach"}</Text> : null}
-            </View>
+            <SectionHeading text="Attachments" icon="paperclip" right={<>{mayAttach ? <Text variant="caption" tone="brand" onPress={uploading ? undefined : () => setAttachOpen(true)}>{uploading ? "Uploading…" : "Attach"}</Text> : null}</>} style={{ marginTop: 0 }} />
             {files.isError ? (
               <Pressable onPress={() => files.refetch()} accessibilityRole="button" style={styles.retryRow}>
                 <Text variant="caption" tone="danger">Couldn't load files · Retry</Text>
@@ -451,7 +441,7 @@ export default function TaskDetail() {
           </Card>
 
           <Card style={{ marginTop: spacing.lg }}>
-            <View style={styles.secHead}><Feather name="message-square" size={14} color={palette.muted} /><Text variant="label" tone="muted" style={{ flex: 1 }}>COMMENTS</Text></View>
+            <SectionHeading text="Comments" icon="message-square" style={{ marginTop: 0 }} />
             {comments.isError ? (
               <Pressable onPress={() => comments.refetch()} accessibilityRole="button" style={styles.retryRow}>
                 <Text variant="caption" tone="danger">Couldn't load comments · Retry</Text>
@@ -655,7 +645,6 @@ const styles = StyleSheet.create({
   snoozeRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, marginTop: spacing.md },
   snooze: { backgroundColor: palette.brandLight, borderRadius: radius.pill, paddingHorizontal: spacing.md, paddingVertical: spacing.xs, minHeight: 36, justifyContent: "center" },
   retryRow: { minHeight: 44, justifyContent: "center" },
-  secHead: { flexDirection: "row", alignItems: "center", gap: spacing.xs, marginBottom: spacing.sm },
   clRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingVertical: spacing.xs },
   addRow: { flexDirection: "row", alignItems: "flex-end", gap: spacing.sm, marginTop: spacing.sm },
   logRow: { paddingVertical: spacing.sm, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: palette.lineSoft, gap: 2, marginTop: spacing.xs },
