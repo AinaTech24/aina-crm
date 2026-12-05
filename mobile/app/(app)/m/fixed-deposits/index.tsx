@@ -4,6 +4,8 @@
  * whose status still needs updating. Tap one for its details; + records one.
  */
 
+import { Feather } from "@expo/vector-icons";
+import { toneColors, type Tone } from "../../../../src/theme";
 import { EmptyState, SearchEmptyState } from "../../../../src/components/states";
 import React, { useEffect, useState } from "react";
 import { View, Pressable, ScrollView, StyleSheet } from "react-native";
@@ -41,9 +43,9 @@ export default function FixedDepositsList() {
     <View>
       {t ? (
         <View style={styles.ribbon}>
-          <Metric label="Live" value={String(t.liveCount ?? 0)} sub={t.livePrincipal ? inr(t.livePrincipal) : undefined} />
-          <Metric label="Matures in 30d" value={String(t.maturing30 ?? 0)} sub={t.maturing30Amount ? inr(t.maturing30Amount) : undefined} />
-          <Metric label="Past maturity" value={String(t.overdue ?? 0)} alarm={Number(t.overdue) > 0} />
+          <Metric label="Live" icon="archive" tone="success" value={String(t.liveCount ?? 0)} sub={t.livePrincipal ? inr(t.livePrincipal) : undefined} />
+          <Metric label="Matures in 30d" icon="clock" tone="warning" value={String(t.maturing30 ?? 0)} sub={t.maturing30Amount ? inr(t.maturing30Amount) : undefined} />
+          <Metric label="Past maturity" icon="alert-circle" tone="danger" value={String(t.overdue ?? 0)} alarm={Number(t.overdue) > 0} />
         </View>
       ) : null}
       <SearchBar value={search} onChangeText={setSearch} placeholder="Search client, bank or FD number…" />
@@ -79,9 +81,11 @@ export default function FixedDepositsList() {
   );
 }
 
-function Metric({ label, value, sub, alarm }: { label: string; value: string; sub?: string; alarm?: boolean }) {
+function Metric({ label, value, sub, alarm, icon, tone }: { label: string; value: string; sub?: string; alarm?: boolean; icon: React.ComponentProps<typeof Feather>["name"]; tone: Tone }) {
+  const tc = toneColors(tone);
   return (
-    <View style={{ flex: 1, alignItems: "center" }}>
+    <View style={{ flex: 1, alignItems: "center", gap: 2 }}>
+      <View style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: tc.bg, alignItems: "center", justifyContent: "center", marginBottom: 2 }}><Feather name={icon} size={13} color={tc.fg} /></View>
       <Text style={{ fontSize: 17, fontWeight: fontWeight.bold, color: alarm ? palette.danger : value === "0" ? palette.faint : palette.ink }}>{value}</Text>
       <Text variant="caption" tone="muted" numberOfLines={1}>{label}</Text>
       {sub ? <Text variant="caption" tone="faint" numberOfLines={1}>{sub}</Text> : null}

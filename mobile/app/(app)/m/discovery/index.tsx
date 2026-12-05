@@ -4,6 +4,8 @@
  * /dashboard/discovery). Tap one to open the editor; + starts one.
  */
 
+import { Feather } from "@expo/vector-icons";
+import { toneColors } from "../../../../src/theme";
 import React, { useMemo, useState } from "react";
 import { View, Pressable, StyleSheet } from "react-native";
 import { useRouter } from "expo-router";
@@ -94,18 +96,23 @@ function Row({ r, onPress }: { r: DiscoveryRow; onPress: () => void }) {
     <Pressable onPress={onPress} accessibilityRole="button">
       <Card style={{ marginBottom: spacing.sm }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm }}>
+          <View style={[styles.icon, { backgroundColor: toneColors(r.subjectType === "lead" ? "violet" : "info").bg }]}>
+            <Feather name={r.subjectType === "lead" ? "user-plus" : "compass"} size={17} color={toneColors(r.subjectType === "lead" ? "violet" : "info").fg} />
+          </View>
           <View style={{ flex: 1 }}>
             <Text variant="body" style={{ color: palette.ink, fontWeight: fontWeight.semibold }} numberOfLines={1}>{r.title || "Untitled discovery"}</Text>
             {r.reviewType ? <Text variant="caption" tone="muted" numberOfLines={1}>{r.reviewType}</Text> : null}
           </View>
-          <View style={{ alignItems: "flex-end" }}>
-            <Text style={{ fontSize: 18, fontWeight: fontWeight.bold, color: score != null ? scoreColor(score) : palette.faint }}>
-              {score != null ? score : "—"}
-            </Text>
-            <Text variant="caption" tone="faint">Health</Text>
+          <View style={{ alignItems: "center", gap: 2 }} accessibilityLabel={score != null ? `Health ${score}` : "Health not scored"}>
+            <View style={[styles.score, { borderColor: score != null ? scoreColor(score) : palette.line }]}>
+              <Text style={{ fontSize: 15, fontWeight: fontWeight.bold, color: score != null ? scoreColor(score) : palette.faint }}>
+                {score != null ? score : "—"}
+              </Text>
+            </View>
+            <Text variant="caption" tone="faint" style={{ fontSize: 11 }}>Health</Text>
           </View>
         </View>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm, marginTop: spacing.sm }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm, marginTop: spacing.sm, marginLeft: 36 + spacing.sm }}>
           <StatusPill label={safeTitle(r.status) || "Draft"} tone={STATUS_TONE[String(r.status)] ?? "neutral"} size="sm" />
           <Text variant="caption" tone="muted">{r.subjectType === "lead" ? "Lead" : "Client"}</Text>
           <Text variant="caption" tone="faint" style={{ marginLeft: "auto" }}>{timeAgo(r.updatedAt)}</Text>
@@ -116,5 +123,7 @@ function Row({ r, onPress }: { r: DiscoveryRow; onPress: () => void }) {
 }
 
 const styles = StyleSheet.create({
+  icon: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },
+  score: { width: 40, height: 40, borderRadius: 20, borderWidth: 3, alignItems: "center", justifyContent: "center" },
   banner: { borderWidth: 1, borderColor: palette.warning, backgroundColor: palette.warningBg, borderRadius: radius.md, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, marginBottom: spacing.md },
 });
