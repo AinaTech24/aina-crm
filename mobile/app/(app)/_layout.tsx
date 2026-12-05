@@ -20,6 +20,7 @@ import { LicenseGate } from "../../src/components/LicenseGate";
 import { useRecentlyViewed } from "../../src/state/recentlyViewed";
 import { configurePushHandler, registerForPush, setAppBadgeCount } from "../../src/lib/push";
 import { AppBadgeSync } from "../../src/features/notifications/AppBadgeSync";
+import { NotificationPopup } from "../../src/features/notifications/NotificationPopup";
 import { useOfflineQueue, watchConnectivityAndFlush } from "../../src/lib/offlineQueue";
 import { usePrefs } from "../../src/state/prefs";
 import { palette } from "../../src/theme/tokens";
@@ -113,6 +114,8 @@ export default function AppLayout() {
       {/* Semi-automatic call logging — prompts to log a call on return to the app. */}
       <SafeSection fallback={null}><CallLogPrompt /></SafeSection>
       <SafeSection fallback={null}><OfflineBanner /></SafeSection>
+      {/* A new notification while the app is open drops in from the top. */}
+      <SafeSection fallback={null}><NotificationPopup /></SafeSection>
       {/* A lapsed firm sees only Billing and Sync — the web dashboard's rule. */}
       <LicenseGate />
       {/* Biometric gate (opt-in, App preferences) — last so it paints over everything. */}

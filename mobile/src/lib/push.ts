@@ -28,10 +28,24 @@ export function configurePushHandler(): void {
   try {
     const Notifications = require("expo-notifications");
     Notifications.setNotificationHandler({
-      handleNotification: async () => ({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: true, shouldSetBadge: false }),
+      // In the foreground the in-app NotificationPopup shows it (with the chime
+      // here); an OS banner on top of that card would show it twice.
+      handleNotification: async () => ({ shouldShowBanner: false, shouldShowList: true, shouldPlaySound: true, shouldSetBadge: false }),
     });
   } catch {
     /* module unavailable — nothing to configure */
+  }
+}
+
+/** Called when a push lands while the app is open (no-op on web / Expo Go). */
+export function addForegroundPushListener(cb: () => void): { remove: () => void } {
+  if (isExpoGo || Platform.OS === "web") return { remove: () => {} };
+  try {
+    const Notifications = require("expo-notifications");
+    const sub = Notifications.addNotificationReceivedListener(() => cb());
+    return { remove: () => sub?.remove?.() };
+  } catch {
+    return { remove: () => {} };
   }
 }
 
