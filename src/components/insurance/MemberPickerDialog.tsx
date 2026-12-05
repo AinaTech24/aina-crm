@@ -64,7 +64,7 @@ export function MemberPickerDialog({
     }
   }
 
-  async function useHolderAsGuardian() {
+  async function fillGuardianFromHolder() {
     if (!holderId) return;
     try {
       const inv = await readClient(holderId);
@@ -162,7 +162,7 @@ export function MemberPickerDialog({
                 <div className="col-span-2 text-xs text-muted-foreground">
                   Under 18, so they are added as a minor.
                   {holderId && (
-                    <button type="button" onClick={() => void useHolderAsGuardian()} className="ml-2 text-brand-cyan-deep hover:underline">
+                    <button type="button" onClick={() => void fillGuardianFromHolder()} className="ml-2 text-brand-cyan-deep hover:underline">
                       ⤷ Policyholder is the guardian
                     </button>
                   )}
