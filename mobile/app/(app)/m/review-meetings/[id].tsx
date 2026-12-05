@@ -19,6 +19,8 @@
  * the phone's calendar app can add it. Dates and times are India time.
  */
 
+import { SectionHeading } from "../../../../src/components/ui/SectionHeading";
+import { toneColors } from "../../../../src/theme";
 import { celebrate } from "../../../../src/components/Celebration";
 import { renderReviewAgendaTemplate } from "../../../../src/features/meetings/agenda";
 import React, { useEffect, useRef, useState } from "react";
@@ -249,7 +251,7 @@ export default function MeetingDetail() {
       <ScrollView contentContainerStyle={{ padding: spacing.lg, paddingBottom: spacing["4xl"] }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
         <Animated.View entering={FadeInUp.duration(240)}>
           {/* Header */}
-          <Card>
+          <Card style={{ borderLeftWidth: 4, borderLeftColor: toneColors(st.tone).fg }}>
             <Text variant="title">{m.subject ?? [who, titleCase(m.meeting_type)].filter(Boolean).join(" · ")}</Text>
             <Text variant="caption" tone="muted" style={{ marginTop: 2 }}>{who} · {subjectKind}</Text>
             <Text variant="caption" tone="muted" style={{ marginTop: 2 }}>{[fmtWhen(m.meeting_date), titleCase(m.meeting_mode), m.rm_name ? `RM: ${m.rm_name}` : null].filter(Boolean).join(" · ")}</Text>
@@ -265,11 +267,7 @@ export default function MeetingDetail() {
           {/* Prep brief */}
           {prep ? (
             <Card style={{ marginTop: spacing.lg }}>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm, marginBottom: spacing.md }}>
-                <Feather name="target" size={15} color={palette.brand} />
-                <Text variant="subtitle">Prep brief</Text>
-                <Text variant="caption" tone="faint">— walk in ready</Text>
-              </View>
+              <SectionHeading text="Prep brief" icon="target" tone="brand" style={{ marginTop: 0 }} />
               <View style={styles.prepGrid}>
                 <Prep label="AUM" value={money(prep.aum)} />
                 <Prep label="Monthly SIP" value={money(prep.active_sip_amount)} />
@@ -307,7 +305,7 @@ export default function MeetingDetail() {
 
           {/* Schedule / reschedule */}
           <Card style={{ marginTop: spacing.lg }}>
-            <Text variant="subtitle" style={{ marginBottom: spacing.md }}>Schedule</Text>
+            <SectionHeading text="Schedule" icon="calendar" style={{ marginTop: 0 }} />
             <DateField label="Date" value={meetingDay} onChange={setMeetingDay} />
             <SelectField label="Time" value={meetingTime} options={TIME_SLOTS} onChange={setMeetingTime} />
             <SelectField label="Mode" value={meetingMode} options={MEETING_MODES.map((v) => ({ value: v, label: titleCase(v) }))} onChange={setMeetingMode} />
@@ -322,7 +320,7 @@ export default function MeetingDetail() {
 
           {/* Attendees — looked up from team, clients and leads */}
           <Card style={{ marginTop: spacing.lg }}>
-            <Text variant="subtitle" style={{ marginBottom: spacing.sm }}>Attendees ({attendees.length})</Text>
+            <SectionHeading text={`Attendees (${attendees.length})`} icon="users" style={{ marginTop: 0 }} />
             {attendees.map((a, i) => {
               const href = a.kind === "client" && a.refId ? `/m/investors/${a.refId}` : a.kind === "lead" && a.refId ? `/m/leads/${a.refId}` : null;
               return (
@@ -346,10 +344,8 @@ export default function MeetingDetail() {
 
           {/* Action items — each one is a task for the person it is given to */}
           <Card style={{ marginTop: spacing.lg }}>
-            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: spacing.sm }}>
-              <Text variant="subtitle">Action items ({items.length})</Text>
-              <Pressable accessibilityRole="button" accessibilityLabel="Add action item" onPress={() => setItems((s) => [...s, { title: "", assigneeId: m.rm_id ?? undefined }])} hitSlop={13}><Feather name="plus" size={18} color={palette.brand} /></Pressable>
-            </View>
+            <SectionHeading text={`Action items (${items.length})`} icon="check-square" style={{ marginTop: 0 }}
+              right={<Pressable accessibilityRole="button" accessibilityLabel="Add action item" onPress={() => setItems((s) => [...s, { title: "", assigneeId: m.rm_id ?? undefined }])} hitSlop={13}><Feather name="plus" size={18} color={palette.brand} /></Pressable>} />
             {items.length === 0 ? (
               <Text variant="caption" tone="muted">None yet.</Text>
             ) : items.map((it, i) => (
@@ -370,10 +366,8 @@ export default function MeetingDetail() {
 
           {/* Attachments */}
           <Card style={{ marginTop: spacing.lg }}>
-            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: spacing.sm }}>
-              <Text variant="subtitle">Attachments ({atts.length})</Text>
-              <Pressable accessibilityRole="button" accessibilityLabel="Add attachment" onPress={() => { setAttsDirty(true); setAtts((s) => [...s, { name: "", url: "" }]); }} hitSlop={13}><Feather name="plus" size={18} color={palette.brand} /></Pressable>
-            </View>
+            <SectionHeading text={`Attachments (${atts.length})`} icon="paperclip" style={{ marginTop: 0 }}
+              right={<Pressable accessibilityRole="button" accessibilityLabel="Add attachment" onPress={() => { setAttsDirty(true); setAtts((s) => [...s, { name: "", url: "" }]); }} hitSlop={13}><Feather name="plus" size={18} color={palette.brand} /></Pressable>} />
             {atts.length === 0 ? (
               <Text variant="caption" tone="muted">Paste a link to a presentation, report, or signed document.</Text>
             ) : atts.map((a, i) => a.fileId ? (
@@ -424,7 +418,7 @@ function Prep({ label, value, tone }: { label: string; value: string; tone?: str
   return (
     <View style={styles.prepCell}>
       <Text variant="caption" tone="muted" numberOfLines={1}>{label}</Text>
-      <Text style={{ fontSize: 15, fontWeight: fontWeight.bold, color: tone ?? palette.ink }} numberOfLines={1}>{value}</Text>
+      <Text style={{ fontSize: 15, fontWeight: fontWeight.bold, color: tone ?? (/^₹?0$/.test(value) ? palette.faint : palette.ink) }} numberOfLines={1}>{value}</Text>
     </View>
   );
 }
