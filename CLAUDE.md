@@ -1065,6 +1065,11 @@ address and Nominee columns are hidden (stored values are kept).
 **Relation fills itself** (`lib/insurance/member-relation.ts`, pure; `GET /api/insurance/member-relations`): each member's
 relation to the policyholder from the family mapping, nominee lists and a minor's guardian link, never from a name or age;
 unknown stays blank. Only blank or form-filled boxes are written; a typed relation stays.
+**One card per member** (`components/insurance/MemberDetailCards.tsx`, rules in `lib/insurance/member-covers.ts`): for the
+same switch the separate "Sum insured & cover details" and "Optional covers" sections are folded into the member's card (an
+optional cover is named once for all members) and "Premium details" sits under the members. Storage is unchanged
+(`sumInsuredCovers`, `optionalCovers`, matched to a member by name): choosing a client renames their rows, removing a member
+removes them, and rows matching nobody are listed apart. On an Individual policy the first cover line asks no second sum insured.
 
 ## Policy upload → auto-fill (2026-11-05)
 

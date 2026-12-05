@@ -49,6 +49,7 @@ import {
 import {
   fillRelations, keepLinks, memberName, MEMBERS_FROM_CLIENTS_FLAG, placeMember, rowsToLink, unlinkedNames, usesClientMembers,
 } from "@/lib/insurance/insured-members";
+import { MemberDetailCards } from "@/components/insurance/MemberDetailCards";
 import { MemberPickerDialog } from "@/components/insurance/MemberPickerDialog";
 import {
   DEFAULT_TYPE, parseSegment, registerHref, SEGMENT_LABEL, SEGMENTS, segmentOfType, withSegment, type Segment,
@@ -64,6 +65,10 @@ import {
 } from "@/lib/insurance/extra-fields";
 import { DatePicker } from "@/components/ui/DatePicker";
 import { ExtractionTimeline } from "@/components/insurance/ExtractionTimeline";
+import {
+  removeMemberCovers, renameMemberCovers, splitCoverLines, splitOptionalCovers,
+} from "@/lib/insurance/member-covers";
+import { coverRowMember } from "@/lib/insurance/optional-covers";
 import { OptionalCoversMatrix } from "@/components/insurance/OptionalCoversMatrix";
 import { formatINR } from "@/lib/utils";
 import { annualFrom, eachPeriod, installmentOf, premiumFieldLabel } from "@/lib/insurance/premium";
@@ -720,6 +725,105 @@ function NewInsuranceForm() {
     }
   }
 
+  // Section 5's columns — a table for most firms, one card per member for the Client-list one.
+  const memberColumns: React.ComponentProps<typeof TableEditor>["columns"] =
+    kind === "life"
+      ? [
+          { key: "name", label: "Life assured" },
+          { key: "gender", label: "Gender", width: "w-20" },
+          { key: "dob", label: "DOB", width: "w-28" },
+          { key: "age", label: "Age", width: "w-16" },
+          { key: "relation", label: "Relation to policyholder", width: "w-40" },
+        ]
+      : kind === "travel"
+        ? [
+            { key: "name", label: "Traveller" },
+            { key: "gender", label: "Gender", width: "w-20" },
+            { key: "dob", label: "DOB", width: "w-28" },
+            { key: "passportNo", label: "Passport no.", width: "w-32" },
+            { key: "relation", label: "Relation", width: "w-24" },
+          ]
+        : kind === "accident"
+          ? [
+              { key: "name", label: "Insured person" },
+              { key: "gender", label: "Gender", width: "w-20" },
+              { key: "dob", label: "DOB", width: "w-28" },
+              { key: "occupation", label: "Occupation", width: "w-32" },
+              { key: "relation", label: "Relation", width: "w-24" },
+              { key: "sumInsured", label: "Sum insured (₹)", width: "w-32" },
+            ]
+          : [
+              {
+                key: "name",
+                label: "Member name",
+                ...(clientMembers
+                  ? {
+                      width: "min-w-48",
+                      render: (r: Record<string, any>, i: number) => (
+                        <button
+                          type="button"
+                          onClick={() => setPicking({ index: i })}
+                          className="input-base text-xs py-1 text-left w-full"
+                          title="Choose from the Client list"
+                        >
+                          {memberName(r) || <span className="text-muted-foreground">Choose client…</span>}
+                          {memberName(r) && !r.investorId && (
+                            <span className="block text-2xs text-amber-700">Not linked to a client — choose</span>
+                          )}
+                        </button>
+                      ),
+                    }
+                  : {}),
+              },
+              ...(perMemberSum ? [{ key: "sumInsured", label: "Sum insured (₹)", width: "w-32" }] : []),
+              { key: "customerId", label: "Customer ID", width: "w-28" },
+              { key: "planOpted", label: "Plan opted", width: "w-28" },
+              { key: "subPlanOpted", label: "Sub plan opted", width: "w-28" },
+              { key: "gender", label: "Gender", width: "w-20" },
+              { key: "dob", label: "DOB", width: "w-28" },
+              { key: "age", label: "Age", width: "w-16" },
+              { key: "relation", label: "Relation", width: "w-24" },
+              { key: "firstInceptionDate", label: "First policy inception", width: "w-32" },
+              // The nominee is for the whole policy (section Nominees); no address per member.
+              ...(clientMembers
+                ? []
+                : [
+                    { key: "insuredAddress", label: "Insured address", width: "w-44", type: "textarea" as const },
+                    { key: "nominee", label: "Nominee & relation" },
+                  ]),
+              ...(extraFields ? [MEMBER_PREMIUM_COLUMN] : []),
+            ];
+  const memberNames = rowsOf("insuredMembers").map(memberName);
+  const strayCoverLines = clientMembers ? splitCoverLines(rowsOf("sumInsuredCovers"), memberNames).others : [];
+  const strayOptional = splitOptionalCovers(clientMembers ? rowsOf("optionalCovers") : [], memberNames);
+  function removeMember(i: number) {
+    const covers = removeMemberCovers(
+      { sumInsuredCovers: rowsOf("sumInsuredCovers"), optionalCovers: rowsOf("optionalCovers") },
+      memberNames, i,
+    );
+    setDetails((s) => ({ ...s, ...covers, insuredMembers: rowsOf("insuredMembers").filter((_, idx) => idx !== i) }));
+  }
+
+  const premiumDetails = (
+    <>
+      <TableEditor
+        columns={[
+          { key: "description", label: "Description" },
+          { key: "amount", label: "Amount (₹)", width: "w-32" },
+        ]}
+        rows={rowsOf("premiumBreakdown")}
+        onChange={setPremiumRows}
+      />
+      <div className="grid grid-cols-3 gap-3">
+        <Field label="Gross premium (₹)" type="number" placeholder="" value={d("grossPremium")} setValue={(v) => setD("grossPremium", v)} />
+        <Field label="Financial year" placeholder="YYYY-YYYY" value={d("financialYear")} setValue={(v) => setD("financialYear", v)} />
+        {isHealth && (
+          <Field label="80-D amount (₹)" type="number" placeholder="" value={d("eightyDAmount")} setValue={(v) => setD("eightyDAmount", v)} />
+        )}
+      </div>
+    </>
+  );
+
   return (
     <div className="space-y-4 max-w-5xl">
       <Link
@@ -1059,79 +1163,46 @@ function NewInsuranceForm() {
       <Section
         title={`5. ${kind === "life" ? "Life assured" : kind === "travel" ? "Travellers" : kind === "accident" ? "Insured persons" : "Insured member details"}`}
       >
-        <TableEditor
-          columns={
-            kind === "life"
-              ? [
-                  { key: "name", label: "Life assured" },
-                  { key: "gender", label: "Gender", width: "w-20" },
-                  { key: "dob", label: "DOB", width: "w-28" },
-                  { key: "age", label: "Age", width: "w-16" },
-                  { key: "relation", label: "Relation to policyholder", width: "w-40" },
-                ]
-              : kind === "travel"
-                ? [
-                    { key: "name", label: "Traveller" },
-                    { key: "gender", label: "Gender", width: "w-20" },
-                    { key: "dob", label: "DOB", width: "w-28" },
-                    { key: "passportNo", label: "Passport no.", width: "w-32" },
-                    { key: "relation", label: "Relation", width: "w-24" },
-                  ]
-                : kind === "accident"
-                  ? [
-                      { key: "name", label: "Insured person" },
-                      { key: "gender", label: "Gender", width: "w-20" },
-                      { key: "dob", label: "DOB", width: "w-28" },
-                      { key: "occupation", label: "Occupation", width: "w-32" },
-                      { key: "relation", label: "Relation", width: "w-24" },
-                      { key: "sumInsured", label: "Sum insured (₹)", width: "w-32" },
-                    ]
-                  : [
-                      {
-                        key: "name",
-                        label: "Member name",
-                        ...(clientMembers
-                          ? {
-                              width: "min-w-48",
-                              render: (r: Record<string, any>, i: number) => (
-                                <button
-                                  type="button"
-                                  onClick={() => setPicking({ index: i })}
-                                  className="input-base text-xs py-1 text-left w-full"
-                                  title="Choose from the Client list"
-                                >
-                                  {memberName(r) || <span className="text-muted-foreground">Choose client…</span>}
-                                  {memberName(r) && !r.investorId && (
-                                    <span className="block text-2xs text-amber-700">Not linked to a client — choose</span>
-                                  )}
-                                </button>
-                              ),
-                            }
-                          : {}),
-                      },
-                      ...(perMemberSum ? [{ key: "sumInsured", label: "Sum insured (₹)", width: "w-32" }] : []),
-                      { key: "customerId", label: "Customer ID", width: "w-28" },
-                      { key: "planOpted", label: "Plan opted", width: "w-28" },
-                      { key: "subPlanOpted", label: "Sub plan opted", width: "w-28" },
-                      { key: "gender", label: "Gender", width: "w-20" },
-                      { key: "dob", label: "DOB", width: "w-28" },
-                      { key: "age", label: "Age", width: "w-16" },
-                      { key: "relation", label: "Relation", width: "w-24" },
-                      { key: "firstInceptionDate", label: "First policy inception", width: "w-32" },
-                      // The nominee is for the whole policy (section Nominees); no address per member.
-                      ...(clientMembers
-                        ? []
-                        : [
-                            { key: "insuredAddress", label: "Insured address", width: "w-44", type: "textarea" as const },
-                            { key: "nominee", label: "Nominee & relation" },
-                          ]),
-                      ...(extraFields ? [MEMBER_PREMIUM_COLUMN] : []),
-                    ]
-          }
-          rows={rowsOf("insuredMembers")}
-          onChange={(r) => setD("insuredMembers", r)}
-          {...(clientMembers ? { onAdd: () => setPicking({ index: null }), addLabel: "Add member" } : {})}
-        />
+        {clientMembers ? (
+          <MemberDetailCards
+            members={rowsOf("insuredMembers")}
+            fields={memberColumns}
+            individual={perMemberSum}
+            coverLines={rowsOf("sumInsuredCovers")}
+            optionalCovers={rowsOf("optionalCovers")}
+            onMembers={(r) => setD("insuredMembers", r)}
+            onAdd={() => setPicking({ index: null })}
+            onRemove={removeMember}
+            onCoverLines={(r) => setD("sumInsuredCovers", r)}
+            onOptionalCovers={(r) => setD("optionalCovers", r)}
+          />
+        ) : (
+          <TableEditor
+            columns={memberColumns}
+            rows={rowsOf("insuredMembers")}
+            onChange={(r) => setD("insuredMembers", r)}
+          />
+        )}
+        {clientMembers && strayCoverLines.length > 0 && (
+          <div className="space-y-1">
+            <p className="text-xs text-muted-foreground">Cover lines not matched to a member — type a member’s name exactly to move a line onto their card.</p>
+            <TableEditor
+              columns={COVER_LINE_COLUMNS}
+              rows={strayCoverLines}
+              onChange={(r) => setD("sumInsuredCovers", [...splitCoverLines(rowsOf("sumInsuredCovers"), memberNames).owned, ...r])}
+            />
+          </div>
+        )}
+        {clientMembers && strayOptional.others.length > 0 && (
+          <div className="space-y-1">
+            <p className="text-xs text-muted-foreground">Optional covers not matched to a member — type a member’s name exactly to move a row onto their card.</p>
+            <TableEditor
+              columns={[{ key: "member", label: "Member name" }, ...strayOptional.covers.map((c) => ({ key: c, label: c }))]}
+              rows={strayOptional.others.map((r) => ({ ...r, member: coverRowMember(r) }))}
+              onChange={(r) => setD("optionalCovers", [...strayOptional.byMember.values(), ...r])}
+            />
+          </div>
+        )}
         {clientMembers && picking && (
           <MemberPickerDialog
             name={picking.index == null ? "" : memberName(rowsOf("insuredMembers")[picking.index])}
@@ -1139,6 +1210,13 @@ function NewInsuranceForm() {
             holderId={investor?.id ?? null}
             onClose={() => setPicking(null)}
             onPick={(member) => {
+              if (picking.index != null) {
+                const covers = renameMemberCovers(
+                  { sumInsuredCovers: rowsOf("sumInsuredCovers"), optionalCovers: rowsOf("optionalCovers") },
+                  memberNames, picking.index, member.name,
+                );
+                setDetails((s) => ({ ...s, ...covers }));
+              }
               setD("insuredMembers", placeMember(rowsOf("insuredMembers"), picking.index, member));
               setPicking(null);
               setErr(null);
@@ -1155,6 +1233,12 @@ function NewInsuranceForm() {
               "Enter each member’s sum insured."
             )}
           </p>
+        )}
+        {clientMembers && (
+          <div className="space-y-3 border-t pt-3">
+            <h3 className="text-sm font-semibold">Premium details</h3>
+            {premiumDetails}
+          </div>
         )}
       </Section>
       )}
@@ -1388,17 +1472,10 @@ function NewInsuranceForm() {
 
       {/* Sum insured & cover details (table) — health only: per-member covers,
           cumulative bonus and limits are a health schedule's layout. */}
-      {isHealth && (
+      {isHealth && !clientMembers && (
       <Section title="Sum insured & cover details">
         <TableEditor
-          columns={[
-            { key: "memberName", label: "Member name" },
-            { key: "cover", label: "Cover" },
-            { key: "sumInsured", label: "Sum insured", width: "w-32" },
-            { key: "cb", label: "CB", width: "w-20" },
-            { key: "cbAmount", label: "CB amount", width: "w-28" },
-            { key: "limit", label: "Limit / notes" },
-          ]}
+          columns={COVER_LINE_COLUMNS}
           rows={rowsOf("sumInsuredCovers")}
           onChange={(r) => setD("sumInsuredCovers", r)}
           headerRight={
@@ -1423,30 +1500,14 @@ function NewInsuranceForm() {
 
       {/* Optional covers — member rows × dynamic cover columns (matches the
           insurer's printed matrix). Health only; motor has its add-ons above. */}
-      {isHealth && (
+      {isHealth && !clientMembers && (
       <Section title="Optional covers">
         <OptionalCoversMatrix rows={rowsOf("optionalCovers")} onChange={(r) => setD("optionalCovers", r)} />
       </Section>
       )}
 
-      {/* Premium details (table) */}
-      <Section title="Premium details">
-        <TableEditor
-          columns={[
-            { key: "description", label: "Description" },
-            { key: "amount", label: "Amount (₹)", width: "w-32" },
-          ]}
-          rows={rowsOf("premiumBreakdown")}
-          onChange={setPremiumRows}
-        />
-        <div className="grid grid-cols-3 gap-3">
-          <Field label="Gross premium (₹)" type="number" placeholder="" value={d("grossPremium")} setValue={(v) => setD("grossPremium", v)} />
-          <Field label="Financial year" placeholder="YYYY-YYYY" value={d("financialYear")} setValue={(v) => setD("financialYear", v)} />
-          {isHealth && (
-            <Field label="80-D amount (₹)" type="number" placeholder="" value={d("eightyDAmount")} setValue={(v) => setD("eightyDAmount", v)} />
-          )}
-        </div>
-      </Section>
+      {/* Premium details (table) — inside section 5 for the Client-list firm */}
+      {!clientMembers && <Section title="Premium details">{premiumDetails}</Section>}
 
       {/* Exclusions (table) — health and travel schedules list them per member. */}
       {(isHealth || kind === "travel") && (
@@ -1678,6 +1739,15 @@ function DateField({ label, value, setValue }: { label: string; value: string; s
     </div>
   );
 }
+
+const COVER_LINE_COLUMNS = [
+  { key: "memberName", label: "Member name" },
+  { key: "cover", label: "Cover" },
+  { key: "sumInsured", label: "Sum insured", width: "w-32" },
+  { key: "cb", label: "CB", width: "w-20" },
+  { key: "cbAmount", label: "CB amount", width: "w-28" },
+  { key: "limit", label: "Limit / notes" },
+];
 
 /**
  * Total of the premium rows' amounts, or null when no row has a number yet. A
