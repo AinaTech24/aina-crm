@@ -36,6 +36,7 @@ import { useAttendance, findDay, isoDay as attIsoDay } from "../../../src/featur
 import { toast } from "../../../src/lib/toast";
 import { inr, initials, titleCase, fmtTime, num, arr, toNumber } from "../../../src/lib/format";
 import { SafeSection } from "../../../src/components/ErrorBoundaries";
+import { MyDayCard } from "../../../src/features/home/MyDayCard";
 import { spacing, palette, radius, fontWeight } from "../../../src/theme/tokens";
 import { toneColors, type Tone } from "../../../src/theme";
 import { asIcon } from "../../../src/lib/icons";
@@ -176,6 +177,9 @@ export default function Home() {
           <Feather name="chevron-right" size={18} color={palette.faint} />
         </Pressable>
       ) : null}
+
+      {/* MY DAY — yesterday / today / tomorrow at a glance. */}
+      <SafeSection label="my day"><MyDayCard /></SafeSection>
 
       {manager || operations ? <Card style={{ marginTop: spacing.lg }}>
         <Text variant="subtitle">{manager ? (roles.includes("owner") ? "Firm overview" : "Your branch") : operations ? "Operations desk" : "Your day, in focus"}</Text>
