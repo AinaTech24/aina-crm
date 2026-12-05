@@ -15,9 +15,12 @@ import { useOfflineQueue } from "../../../src/lib/offlineQueue";
 import { MENU, type MenuItem } from "../../../src/navigation/menu";
 import { useMenuLayout, arrange } from "../../../src/state/menuLayout";
 import { palette, spacing, radius, fontWeight } from "../../../src/theme/tokens";
+import { toneColors, type Tone } from "../../../src/theme";
 
 /** Menu entries that are bottom tabs now — listing them here would push a second copy. */
 const TAB_KEYS = new Set(["investors", "leads", "activities"]);
+
+const GROUP_TONES: Tone[] = ["brand", "info", "violet", "success", "warning"];
 
 const WORK: MenuItem[] = [
   { key: "tasks", label: "Tasks & follow-ups", icon: "check-square", route: "/tasks" },
@@ -43,6 +46,12 @@ export default function More() {
     ...MENU.map((g) => ({ title: g.title, items: g.items.filter((it) => !TAB_KEYS.has(it.key) && (!it.anyCap || hasAnyCap(caps, it.anyCap))) })),
   ].filter((g) => g.items.length > 0);
   const all = defaultGroups.flatMap((g) => g.items);
+  // Each group has its own colour (kept when the user re-arranges), so a
+  // module is found by colour as well as by name.
+  const toneOf = new Map<string, Tone>();
+  defaultGroups.forEach((g, gi) => g.items.forEach((it) => toneOf.set(it.key, GROUP_TONES[gi % GROUP_TONES.length])));
+  APP.forEach((it) => toneOf.set(it.key, "neutral"));
+  const chip = (k: string) => toneColors(toneOf.get(k) ?? "brand");
   const byKey = new Map(all.map((it) => [it.key, it]));
   const customised = layout.order !== null || layout.hidden.length > 0;
   const hidden = new Set(layout.hidden);
@@ -86,7 +95,7 @@ export default function More() {
             const off = draft.hidden.has(k);
             return (
               <View key={k} style={[styles.row, i < draft.order.length - 1 && styles.divider, { paddingVertical: spacing.xs, paddingHorizontal: spacing.md, gap: spacing.sm }]}>
-                <Feather name={it.icon} size={16} color={off ? palette.faint : palette.brandDark} />
+                <Feather name={it.icon} size={16} color={off ? palette.faint : chip(k).fg} />
                 <Text variant="body" numberOfLines={2} style={{ flex: 1, color: off ? palette.faint : palette.ink }}>{it.label}</Text>
                 <Pressable accessibilityRole="button" accessibilityLabel={`Move ${it.label} up`} disabled={i === 0} onPress={() => move(i, -1)} style={[styles.iconBtn, i === 0 && { opacity: 0.3 }]}>
                   <Feather name="arrow-up" size={17} color={palette.ink} />
@@ -128,7 +137,7 @@ export default function More() {
                   onPress={() => router.push(it.route as any)}
                   style={({ pressed }) => [styles.row, i < g.items.length - 1 && styles.divider, pressed && { backgroundColor: palette.surfaceSunken }]}
                 >
-                  <View style={styles.icon}><Feather name={it.icon} size={17} color={palette.brandDark} /></View>
+                  <View style={[styles.icon, { backgroundColor: chip(it.key).bg }]}><Feather name={it.icon} size={17} color={chip(it.key).fg} /></View>
                   <Text variant="body" style={{ flex: 1, color: palette.ink }}>{it.label}</Text>
                   {badge ? (
                     <View style={styles.badge}><Text variant="caption" dense style={{ color: palette.white, fontWeight: fontWeight.bold }}>{badge}</Text></View>

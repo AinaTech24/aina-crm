@@ -37,6 +37,7 @@ import { toast } from "../../../src/lib/toast";
 import { inr, initials, titleCase, fmtTime, num, arr, toNumber } from "../../../src/lib/format";
 import { SafeSection } from "../../../src/components/ErrorBoundaries";
 import { MyDayCard } from "../../../src/features/home/MyDayCard";
+import { HomeHero } from "../../../src/features/home/HomeHero";
 import { spacing, palette, radius, fontWeight } from "../../../src/theme/tokens";
 import { toneColors, type Tone } from "../../../src/theme";
 import { asIcon } from "../../../src/lib/icons";
@@ -150,33 +151,18 @@ export default function Home() {
     <View style={{ flex: 1 }}>
     {/* Bottom padding clears the "+" so it never covers the last row. */}
     <Screen scroll padded onRefresh={refetch} refreshing={me.isRefetching || dash.isRefetching || day.isRefetching} contentStyle={{ paddingTop: spacing.lg, paddingBottom: creates.length ? 96 : spacing["3xl"] }}>
-      {/* Greeting */}
+      {/* Greeting + the day's first action (clock in), in the firm's colour. */}
       <Animated.View entering={FadeInUp.duration(300)}>
-        {me.isLoading ? (
-          <View style={{ gap: spacing.sm }}><Skeleton width="55%" height={26} /><Skeleton width="35%" height={16} /></View>
-        ) : (
-          <>
-            <Text variant="title">{t("home.greeting", { name: firstName(me.data?.user.name) })}</Text>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm, marginTop: 6 }}>
-              <Text variant="body" tone="muted">{me.data?.user.roleLabel}</Text>
-              {me.data?.license?.status ? <StatusPill label={me.data.license.status.replace("_", " ")} tone={LICENSE_TONE[me.data.license.status] ?? "neutral"} size="sm" /> : null}
-            </View>
-          </>
-        )}
+        <HomeHero
+          loading={me.isLoading}
+          name={firstName(me.data?.user.name)}
+          role={me.data?.user.roleLabel}
+          license={me.data?.license?.status}
+          attendanceLoaded={!!attendance.data}
+          today={todayAttendance}
+        />
       </Animated.View>
 
-      {/* Clock-in nudge — only while the day is still unstarted, so it disappears
-          the moment it stops being useful rather than nagging all day. */}
-      {attendance.data && !todayAttendance?.clock_in_at && !OFF_DAY.has(String(todayAttendance?.status ?? "")) ? (
-        <Pressable style={styles.clockBanner} accessibilityRole="button" onPress={() => router.push("/m/attendance" as any)}>
-          <View style={styles.clockIcon}><Feather name="log-in" size={18} color={toneColors("success").fg} /></View>
-          <View style={{ flex: 1 }}>
-            <Text variant="body" style={{ fontWeight: fontWeight.semibold }}>You haven't clocked in</Text>
-            <Text variant="caption" tone="muted">Start your day</Text>
-          </View>
-          <Feather name="chevron-right" size={18} color={palette.faint} />
-        </Pressable>
-      ) : null}
 
       {/* MY DAY — yesterday / today / tomorrow at a glance. */}
       <SafeSection label="my day"><MyDayCard /></SafeSection>
@@ -225,8 +211,10 @@ export default function Home() {
       {/* WEEK STRIP — what's scheduled over the next 14 days; tap a day for its plan */}
       <View style={styles.stripHead}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.xs }}>
-          <Feather name="calendar" size={13} color={palette.muted} />
-          <Text variant="caption" tone="faint" style={{ letterSpacing: 0.6 }}>MY SCHEDULE</Text>
+          <View style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: toneColors("info").bg, alignItems: "center", justifyContent: "center" }}>
+            <Feather name="calendar" size={13} color={toneColors("info").fg} />
+          </View>
+          <Text variant="caption" style={{ letterSpacing: 0.6, color: palette.ink70, fontWeight: fontWeight.semibold }}>MY SCHEDULE</Text>
         </View>
         <Pressable onPress={() => router.push("/m/calendar" as any)} accessibilityRole="button" style={{ flexDirection: "row", alignItems: "center", gap: 2, minHeight: 44, paddingLeft: spacing.sm }}>
           <Text variant="caption" style={{ color: palette.brand, fontWeight: fontWeight.semibold }}>Full calendar</Text>
@@ -595,8 +583,18 @@ function RowActions({ phone, onCall, subject }: { phone?: string | null; onCall:
 function Stat({ label, value }: { label: string; value: string }) {
   return <View style={{ flex: 1, alignItems: "center" }}><Text style={{ fontSize: 16, fontWeight: fontWeight.bold }} numberOfLines={1}>{value}</Text><Text variant="caption" tone="muted" numberOfLines={1}>{label}</Text></View>;
 }
-function SectionLabel({ icon, text }: { icon: string; text: string }) {
-  return <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.xs, marginTop: spacing.xl, marginBottom: spacing.sm }}><Feather name={asIcon(icon)} size={13} color={palette.muted} /><Text variant="caption" tone="faint" style={{ letterSpacing: 0.6 }}>{text}</Text></View>;
+/** A section title with its icon in a small tinted circle — each section its own colour. */
+const SECTION_TONE: Record<string, Tone> = { sun: "warning", calendar: "info", gift: "violet", clock: "neutral", target: "success" };
+function SectionLabel({ icon, text, tone }: { icon: string; text: string; tone?: Tone }) {
+  const c = toneColors(tone ?? SECTION_TONE[icon] ?? "brand");
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm, marginTop: spacing.xl, marginBottom: spacing.sm }}>
+      <View style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: c.bg, alignItems: "center", justifyContent: "center" }}>
+        <Feather name={asIcon(icon)} size={13} color={c.fg} />
+      </View>
+      <Text variant="caption" style={{ letterSpacing: 0.6, color: palette.ink70, fontWeight: fontWeight.semibold }}>{text}</Text>
+    </View>
+  );
 }
 function PlanGroup({ title, children }: { title: string; children: React.ReactNode }) {
   return (

@@ -19,7 +19,7 @@
 
 import React from "react";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Pressable, type ColorValue } from "react-native";
+import { Pressable, View, type ColorValue } from "react-native";
 import { Tabs, useRouter } from "expo-router";
 import { useTranslation } from "react-i18next";
 import { Feather } from "@expo/vector-icons";
@@ -77,7 +77,12 @@ export default function TabsLayout() {
   const badges = useTabBadges();
 
   const icon = (name: React.ComponentProps<typeof Feather>["name"]) =>
-    ({ color, size }: { color: ColorValue; size: number }) => <Feather name={name} size={size} color={color} />;
+    ({ color, size, focused }: { color: ColorValue; size: number; focused: boolean }) => (
+      // The active tab sits in a soft pill of the firm's colour.
+      <View style={{ width: 54, height: 30, borderRadius: 15, alignItems: "center", justifyContent: "center", backgroundColor: focused ? brand + "22" : "transparent" }}>
+        <Feather name={name} size={size - 1} color={color} />
+      </View>
+    );
 
   const bottom = Math.max(insets.bottom, spacing.sm);
   const badgeStyle = { backgroundColor: palette.danger, color: palette.white, fontSize: 11, fontWeight: fontWeight.bold } as const;

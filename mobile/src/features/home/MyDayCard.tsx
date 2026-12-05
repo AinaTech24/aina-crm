@@ -41,8 +41,10 @@ export function MyDayCard() {
   return (
     <Card style={{ marginTop: spacing.lg, padding: spacing.md }}>
       <View style={styles.head}>
-        <Feather name="activity" size={14} color={palette.muted} />
-        <Text variant="caption" tone="faint" style={{ letterSpacing: 0.6, flex: 1 }}>MY DAY</Text>
+        <View style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: toneColors("brand").bg, alignItems: "center", justifyContent: "center" }}>
+          <Feather name="activity" size={13} color={toneColors("brand").fg} />
+        </View>
+        <Text variant="caption" style={{ letterSpacing: 0.6, flex: 1, color: palette.ink70, fontWeight: fontWeight.semibold }}>MY DAY</Text>
       </View>
       <Segmented<DayKey>
         options={[{ key: "yesterday", label: "Yesterday" }, { key: "today", label: "Today" }, { key: "tomorrow", label: "Tomorrow" }]}
@@ -68,8 +70,8 @@ export function MyDayCard() {
                 onPress={() => router.push(t.route as any)}
                 style={({ pressed }) => [styles.tile, t.alarm && !quiet && { backgroundColor: toneColors("danger").bg }, pressed && { opacity: 0.85 }]}
               >
-                <View style={[styles.chip, { backgroundColor: quiet ? palette.surfaceAlt : c.bg }]}>
-                  <Feather name={t.icon} size={14} color={quiet ? palette.faint : c.fg} />
+                <View style={[styles.chip, { backgroundColor: c.bg }]}>
+                  <Feather name={t.icon} size={15} color={c.fg} />
                 </View>
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <Text style={[styles.value, { color: quiet ? palette.faint : t.alarm ? toneColors("danger").fg : palette.ink }]} numberOfLines={1}>
@@ -88,10 +90,10 @@ export function MyDayCard() {
 }
 
 const styles = StyleSheet.create({
-  head: { flexDirection: "row", alignItems: "center", gap: spacing.xs, marginBottom: spacing.sm },
+  head: { flexDirection: "row", alignItems: "center", gap: spacing.sm, marginBottom: spacing.sm },
   grid: { flexDirection: "row", flexWrap: "wrap", marginTop: spacing.sm, marginHorizontal: -4 },
   cell: { width: "50%", padding: 4 },
-  tile: { flexDirection: "row", alignItems: "center", gap: spacing.sm, backgroundColor: palette.surfaceAlt, borderRadius: radius.md, paddingVertical: spacing.sm, paddingHorizontal: spacing.sm, minHeight: 62 },
-  chip: { width: 30, height: 30, borderRadius: 15, alignItems: "center", justifyContent: "center" },
+  tile: { flexDirection: "row", alignItems: "center", gap: spacing.sm, backgroundColor: palette.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: palette.line, borderRadius: radius.md, paddingVertical: spacing.sm, paddingHorizontal: spacing.sm, minHeight: 62 },
+  chip: { width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center" },
   value: { fontSize: 20, fontWeight: fontWeight.bold, lineHeight: 24 },
 });
