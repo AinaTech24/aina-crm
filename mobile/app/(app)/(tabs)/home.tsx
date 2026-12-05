@@ -176,7 +176,7 @@ export default function Home() {
       {manager || operations ? <Card style={{ marginTop: spacing.lg }}>
         <Text variant="subtitle">{manager ? (roles.includes("owner") ? "Firm overview" : "Your branch") : operations ? "Operations desk" : "Your day, in focus"}</Text>
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: spacing.md, marginTop: spacing.sm }}>
-          {(manager ? [{ label: "Monthly targets", route: "/m/mobile-targets" }, { label: "Team tasks", route: "/(app)/(tabs)/tasks?due=overdue" }, { label: "Business", route: "/m/business-entries" }]
+          {(manager ? [{ label: "Team today", route: "/m/team-today" }, { label: "Monthly targets", route: "/m/mobile-targets" }, { label: "Team tasks", route: "/(app)/(tabs)/tasks?due=overdue" }, { label: "Business", route: "/m/business-entries" }]
             : operations ? [{ label: "Enter business", route: "/m/business-entries?create=1" }, { label: "Service requests", route: "/m/service-requests" }, { label: "Tasks", route: "/(app)/(tabs)/tasks" }]
             : [{ label: "Overdue work", route: "/(app)/(tabs)/tasks?due=overdue" }, { label: "My targets", route: "/m/mobile-targets" }]).map(action => (
               <Pressable key={action.label} accessibilityRole="button" style={{ minHeight: 48, justifyContent: "center" }} onPress={() => router.push(action.route as any)}><Text tone="brand">{action.label}</Text></Pressable>
