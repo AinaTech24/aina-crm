@@ -5,6 +5,7 @@
  * interaction timeline (every activity for this client) right below.
  */
 
+import { SectionHeading } from "../../../../src/components/ui/SectionHeading";
 import React from "react";
 import { View, Pressable, Linking, StyleSheet } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
@@ -214,7 +215,7 @@ function Meta({ icon, text }: { icon: any; text: string }) {
   return <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}><Feather name={icon} size={12} color={palette.muted} /><Text variant="caption" tone="muted">{text}</Text></View>;
 }
 function SectionLabel({ text }: { text: string }) {
-  return <Text variant="caption" tone="faint" style={{ letterSpacing: 0.6, marginTop: spacing.xl, marginBottom: spacing.sm }}>{text}</Text>;
+  return <SectionHeading text={text} />;
 }
 
 const styles = StyleSheet.create({

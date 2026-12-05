@@ -10,6 +10,7 @@ import { Feather } from "@expo/vector-icons";
 import { Text } from "../ui/Text";
 import { palette, spacing, fontSize, fontWeight } from "../../theme/tokens";
 import { toneColors, type Tone } from "../../theme";
+import { sectionLook } from "../../theme/sectionLook";
 
 export function CollapsibleSection({
   title,
@@ -21,12 +22,15 @@ export function CollapsibleSection({
   footer,
   style,
   icon,
-  tone = "brand",
+  tone,
+  plain = false,
 }: {
   title?: string;
   /** A small icon in a tinted circle before the title. */
   icon?: React.ComponentProps<typeof Feather>["name"];
   tone?: Tone;
+  /** No icon even when titled (the look is otherwise automatic from the title). */
+  plain?: boolean;
   /** The folded line, e.g. "3 of 5 filled". */
   summary?: string;
   open: boolean;
@@ -39,8 +43,9 @@ export function CollapsibleSection({
 }) {
   const folds = collapsible && !!title && !!onToggle;
   const shown = !folds || open;
-  const tc = toneColors(tone);
-  const badge = icon ? <View style={[styles.icon, { backgroundColor: tc.bg }]}><Feather name={icon} size={14} color={tc.fg} /></View> : null;
+  const look = title && !plain ? sectionLook(title, icon, tone) : null;
+  const tc = toneColors(look?.tone ?? "brand");
+  const badge = look ? <View style={[styles.icon, { backgroundColor: tc.bg }]}><Feather name={look.icon as any} size={14} color={tc.fg} /></View> : null;
   return (
     <View style={[styles.section, style]}>
       {folds ? (
@@ -53,7 +58,7 @@ export function CollapsibleSection({
         >
           {badge}
           <View style={{ flex: 1, gap: 2 }}>
-            <Text style={[styles.title, icon && { color: palette.ink70 }]}>{title!.toUpperCase()}</Text>
+            <Text style={[styles.title, look && { color: palette.ink70 }]}>{title!.toUpperCase()}</Text>
             {!shown && summary ? <Text variant="caption" style={{ color: palette.ink70 }} numberOfLines={1}>{summary}</Text> : null}
           </View>
           <Feather name={shown ? "chevron-up" : "chevron-down"} size={18} color={palette.muted} />
@@ -61,7 +66,7 @@ export function CollapsibleSection({
       ) : title ? (
         <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm, marginBottom: spacing.md }}>
           {badge}
-          <Text style={[styles.title, icon && { color: palette.ink70 }]}>{title.toUpperCase()}</Text>
+          <Text style={[styles.title, look && { color: palette.ink70 }]}>{title.toUpperCase()}</Text>
         </View>
       ) : null}
       {shown ? children : null}

@@ -5,6 +5,7 @@
  * Organisation profile (owner-only). Reached from the header profile menu.
  */
 
+import { SectionHeading } from "../../components/ui/SectionHeading";
 import React from "react";
 import { View, ScrollView, StyleSheet } from "react-native";
 import { Image } from "expo-image";
@@ -102,7 +103,7 @@ export function FirmProfile() {
 }
 
 function Section({ title }: { title: string }) {
-  return <Text style={styles.section}>{title.toUpperCase()}</Text>;
+  return <SectionHeading text={title} />;
 }
 
 function Row({ label, value, note, last }: { label: string; value?: string | null; note?: string; last?: boolean }) {

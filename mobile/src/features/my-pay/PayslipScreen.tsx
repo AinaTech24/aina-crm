@@ -6,6 +6,7 @@
  * the page), so there is nothing to download here.
  */
 
+import { SectionHeading } from "../../components/ui/SectionHeading";
 import React from "react";
 import { View, StyleSheet } from "react-native";
 import { useLocalSearchParams } from "expo-router";
@@ -72,7 +73,7 @@ function Tile({ label, value }: { label: string; value: string }) {
 function Section({ title, lines, totalLabel, total }: { title: string; lines: PayLine[]; totalLabel?: string; total?: number }) {
   return (
     <View>
-      <Text variant="caption" tone="faint" style={styles.sectionTitle} accessibilityRole="header">{title.toUpperCase()}</Text>
+      <SectionHeading text={title} />
       <Card flat style={{ padding: 0, overflow: "hidden" }}>
         {lines.map((l, i) => (
           <View key={`${l.code}-${i}`} style={[styles.line, i < lines.length - 1 && styles.divider]}>

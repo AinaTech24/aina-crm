@@ -10,6 +10,7 @@
  * list ran out after a few days in a firm of 20+).
  */
 
+import { SectionHeading } from "../../../../src/components/ui/SectionHeading";
 import React from "react";
 import { View, Pressable, StyleSheet, ActivityIndicator, Linking } from "react-native";
 import { useRouter } from "expo-router";
@@ -310,7 +311,7 @@ function Metric({ label, value }: { label: string; value: string }) {
   return <View style={{ flex: 1, alignItems: "center" }}><Text style={{ fontSize: 18, fontWeight: fontWeight.bold }} numberOfLines={1}>{value}</Text><Text variant="caption" tone="muted" numberOfLines={1}>{label}</Text></View>;
 }
 function SectionLabel({ icon, text }: { icon: any; text: string }) {
-  return <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.xs, marginTop: spacing.xl, marginBottom: spacing.sm }}><Feather name={icon} size={13} color={palette.muted} /><Text variant="caption" tone="faint" style={{ letterSpacing: 0.6 }}>{text}</Text></View>;
+  return <SectionHeading text={text} icon={icon} />;
 }
 
 const styles = StyleSheet.create({

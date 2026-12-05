@@ -5,6 +5,7 @@
  * self-review; scopes firm-wide for managers, own-book for RMs.
  */
 
+import { SectionHeading } from "../../../../src/components/ui/SectionHeading";
 import React from "react";
 import { View, Pressable, StyleSheet } from "react-native";
 import { Feather } from "@expo/vector-icons";
@@ -138,7 +139,7 @@ function Mini({ label, value, tone }: { label: string; value: string; tone?: Ton
   return <View style={{ flex: 1 }}><Text variant="caption" tone="faint" numberOfLines={1}>{label}</Text><Text variant="caption" style={{ fontWeight: fontWeight.semibold, color: tone ? toneColors(tone).fg : palette.ink }} numberOfLines={1}>{value}</Text></View>;
 }
 function SectionLabel({ icon, text }: { icon: any; text: string }) {
-  return <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.xs, marginTop: spacing.xl, marginBottom: spacing.sm }}><Feather name={icon} size={13} color={palette.muted} /><Text variant="caption" tone="faint" style={{ letterSpacing: 0.6 }}>{text}</Text></View>;
+  return <SectionHeading text={text} icon={icon} />;
 }
 
 const styles = StyleSheet.create({

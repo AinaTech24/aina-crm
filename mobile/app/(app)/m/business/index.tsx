@@ -7,6 +7,7 @@
  * fresh book rather than a misleading zero-tile.
  */
 
+import { SectionHeading } from "../../../../src/components/ui/SectionHeading";
 import React from "react";
 import { View, StyleSheet } from "react-native";
 import { Feather } from "@expo/vector-icons";
@@ -160,7 +161,7 @@ function Bar({ slice, color, showInr }: { slice: PiSlice; color: string; showInr
   );
 }
 function SectionLabel({ icon, text }: { icon: any; text: string }) {
-  return <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.xs, marginTop: spacing.xl, marginBottom: spacing.sm }}><Feather name={icon} size={13} color={palette.muted} /><Text variant="caption" tone="faint" style={{ letterSpacing: 0.6 }}>{text}</Text></View>;
+  return <SectionHeading text={text} icon={icon} />;
 }
 function EmptyRow({ icon, text }: { icon: any; text: string }) {
   return <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.md, padding: spacing.md }}><Feather name={icon} size={18} color={palette.faint} /><Text variant="caption" tone="muted" style={{ flex: 1 }}>{text}</Text></View>;

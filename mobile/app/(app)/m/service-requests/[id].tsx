@@ -12,6 +12,7 @@
  * service_request.manage; without it the ticket is read-only.
  */
 
+import { SectionHeading } from "../../../../src/components/ui/SectionHeading";
 import React from "react";
 import { View, Pressable, StyleSheet } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
@@ -288,7 +289,7 @@ function SlaTile({ label, due, done }: { label: string; due?: string | null; don
 }
 
 function SectionLabel({ text }: { text: string }) {
-  return <Text variant="caption" tone="faint" style={{ letterSpacing: 0.6, marginTop: spacing.xl, marginBottom: spacing.sm }}>{text}</Text>;
+  return <SectionHeading text={text} />;
 }
 
 const styles = StyleSheet.create({
