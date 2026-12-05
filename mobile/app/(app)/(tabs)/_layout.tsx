@@ -20,7 +20,9 @@
 import React from "react";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Pressable, View, type ColorValue } from "react-native";
-import { Tabs, useRouter } from "expo-router";
+import { Tabs, useRouter, useFocusEffect } from "expo-router";
+import { setStatusBarStyle } from "expo-status-bar";
+import { useTopBarColor } from "../../../src/components/ui/topBar";
 import { useTranslation } from "react-i18next";
 import { Feather } from "@expo/vector-icons";
 import { palette, spacing, fontWeight, fontScale, TOUCH_MIN } from "../../../src/theme/tokens";
@@ -50,7 +52,7 @@ function BackButton() {
       accessibilityLabel="Back"
       style={{ width: TOUCH_MIN, height: TOUCH_MIN, justifyContent: "center", marginLeft: spacing.sm }}
     >
-      <Feather name="chevron-left" size={26} color={palette.ink} />
+      <Feather name="chevron-left" size={26} color={palette.white} />
     </Pressable>
   );
 }
@@ -75,6 +77,13 @@ export default function TabsLayout() {
   const userId = useMe().data?.user?.id ?? null;
   React.useEffect(() => { setSentryUser(userId); }, [userId]);
   const badges = useTabBadges();
+  const bar = useTopBarColor();
+  // Light status-bar icons over the coloured bar while the tabs are on screen;
+  // a screen pushed on top (white bar) gets the dark ones back.
+  useFocusEffect(React.useCallback(() => {
+    setStatusBarStyle("light");
+    return () => setStatusBarStyle("dark");
+  }, []));
 
   const icon = (name: React.ComponentProps<typeof Feather>["name"]) =>
     ({ color, size, focused }: { color: ColorValue; size: number; focused: boolean }) => (
@@ -95,10 +104,16 @@ export default function TabsLayout() {
         // Cross-fade+shift between tabs instead of an instant snap.
         animation: "shift",
         tabBarActiveTintColor: brand,
-        tabBarInactiveTintColor: palette.faint,
+        tabBarInactiveTintColor: palette.muted,
+        // White bar lifted off the content by a soft upward shadow.
         tabBarStyle: {
           backgroundColor: palette.surface,
           borderTopColor: palette.line,
+          shadowColor: "#0f172a",
+          shadowOpacity: 0.08,
+          shadowRadius: 10,
+          shadowOffset: { width: 0, height: -3 },
+          elevation: 12,
           height: TAB_CONTENT + TAB_TOP + bottom,
           paddingTop: TAB_TOP,
           paddingBottom: bottom,
@@ -107,13 +122,14 @@ export default function TabsLayout() {
         // The badge is a fixed-size bubble; letting its digits scale overflows it.
         tabBarAllowFontScaling: false,
         tabBarBadgeStyle: badgeStyle,
-        headerStyle: { backgroundColor: palette.surface, shadowColor: "transparent", elevation: 0, borderBottomWidth: 0 },
-        headerTitleStyle: { fontWeight: fontWeight.bold, color: palette.ink, fontSize: 18 },
+        headerStyle: { backgroundColor: bar, shadowColor: "transparent", elevation: 0, borderBottomWidth: 0 },
+        headerTitleStyle: { fontWeight: fontWeight.bold, color: palette.white, fontSize: 18 },
+        headerTintColor: palette.white,
         headerTitleAllowFontScaling: false,
         // Left-aligned on both platforms (iOS centres by default) so the Tabs
         // header lines up with ScreenHeader on the list tabs.
         headerTitleAlign: "left",
-        headerRight: () => <HeaderActions />,
+        headerRight: () => <HeaderActions onBrand />,
       }}
     >
       <Tabs.Screen name="home" options={{ title: t("tabs.home"), tabBarIcon: icon("home") }} />

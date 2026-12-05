@@ -16,8 +16,9 @@ import { useNotifications, unreadCount } from "../features/notifications/api";
 import { BirthdaysSheet, useAnniversaries } from "../features/birthdays/BirthdaysSheet";
 import { useBirthdays } from "../features/birthdays/api";
 
-export function HeaderActions() {
+export function HeaderActions({ onBrand = false }: { onBrand?: boolean } = {}) {
   const router = useRouter();
+  const ink = onBrand ? palette.white : palette.ink;
   const { data } = useNotifications();
   const unread = unreadCount(data);
   const [notifOpen, setNotifOpen] = useState(false);
@@ -34,7 +35,7 @@ export function HeaderActions() {
         accessibilityLabel="Search"
         style={styles.btn}
       >
-        <Feather name="search" size={20} color={palette.ink} />
+        <Feather name="search" size={20} color={ink} />
       </Pressable>
       <Pressable
         onPress={() => setBdayOpen(true)}
@@ -43,10 +44,10 @@ export function HeaderActions() {
         accessibilityLabel={bdayToday ? `Birthdays and anniversaries, ${bdayToday} today` : "Birthdays and anniversaries"}
         style={styles.btn}
       >
-        <MaterialCommunityIcons name="cake-variant-outline" size={22} color={palette.ink} />
+        <MaterialCommunityIcons name="cake-variant-outline" size={22} color={ink} />
         {bdayToday > 0 ? (
-          <View style={[styles.badge, { backgroundColor: palette.brand }]}>
-            <Text style={styles.badgeTxt} allowFontScaling={false}>{bdayToday > 9 ? "9+" : bdayToday}</Text>
+          <View style={[styles.badge, onBrand ? { backgroundColor: palette.white } : { backgroundColor: palette.brand }]}>
+            <Text style={[styles.badgeTxt, onBrand && { color: palette.brand }]} allowFontScaling={false}>{bdayToday > 9 ? "9+" : bdayToday}</Text>
           </View>
         ) : null}
       </Pressable>
@@ -57,7 +58,7 @@ export function HeaderActions() {
         accessibilityLabel={unread ? `Notifications, ${unread} unread` : "Notifications"}
         style={styles.btn}
       >
-        <Feather name="bell" size={20} color={palette.ink} />
+        <Feather name="bell" size={20} color={ink} />
         {unread > 0 ? (
           <View style={styles.badge}>
             {/* A fixed 16px bubble: its digits must not grow with the font setting. */}
@@ -65,7 +66,7 @@ export function HeaderActions() {
           </View>
         ) : null}
       </Pressable>
-      <HeaderProfileButton />
+      <HeaderProfileButton onBrand={onBrand} />
       <NotificationsSheet visible={notifOpen} onClose={() => setNotifOpen(false)} />
       <BirthdaysSheet visible={bdayOpen} onClose={() => setBdayOpen(false)} />
     </View>
