@@ -82,11 +82,13 @@ function ActivityCard({ a, onPress, onLong }: { a: Activity; onPress: () => void
 function StatTile({ icon, tone, label, value }: { icon: string; tone: string; label: string; value: number | null }) {
   return (
     <View style={styles.statTile}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-        <Feather name={asIcon(icon)} size={13} color={tone} />
+      <View style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: tone + "1F", alignItems: "center", justifyContent: "center" }}>
+        <Feather name={asIcon(icon)} size={15} color={tone} />
+      </View>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text style={{ fontSize: 20, lineHeight: 24, fontWeight: fontWeight.bold, color: value == null || value === 0 ? palette.faint : palette.ink }}>{value == null ? "—" : value}</Text>
         <Text variant="caption" tone="muted" numberOfLines={1}>{label}</Text>
       </View>
-      <Text style={{ fontSize: 20, fontWeight: fontWeight.bold, color: value == null || value === 0 ? palette.faint : palette.ink }}>{value == null ? "—" : value}</Text>
     </View>
   );
 }
@@ -123,12 +125,12 @@ export default function ActivitiesList({ embedded = false }: { embedded?: boolea
     <View style={{ gap: spacing.md, paddingBottom: spacing.sm }}>
       <CallLoggingCard />
       {stats ? (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.strip}>
+        <View style={styles.strip}>
           {!embedded ? <StatTile icon="activity" tone={palette.brand} label="Activities" value={stats.total} /> : null}
           <StatTile icon="phone" tone={palette.info} label="Calls today" value={stats.calls_today} />
           {!embedded ? <StatTile icon="map-pin" tone={palette.violet} label="Visits (7d)" value={stats.visits_week} /> : null}
           <StatTile icon="corner-up-right" tone={palette.warning} label="Follow-ups due" value={stats.followups_due} />
-        </ScrollView>
+        </View>
       ) : null}
       <SearchBar value={search} onChangeText={setSearch} placeholder="Search name, summary, notes…" />
       <View style={styles.toolbarRow}>
@@ -231,8 +233,8 @@ function EditActivitySheet({ row, onClose }: { row: Activity | null; onClose: ()
 }
 
 const styles = StyleSheet.create({
-  strip: { gap: spacing.sm, paddingTop: spacing.sm },
-  statTile: { width: 122, backgroundColor: palette.surface, borderWidth: 1, borderColor: palette.line, borderRadius: radius.md, padding: spacing.md, gap: 2 },
+  strip: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
+  statTile: { flexGrow: 1, flexBasis: "45%", flexDirection: "row", alignItems: "center", gap: spacing.sm, backgroundColor: palette.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: palette.line, borderRadius: radius.md, paddingVertical: spacing.sm, paddingHorizontal: spacing.md },
   toolbarRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   filterBtn: { flexDirection: "row", alignItems: "center", gap: spacing.xs, backgroundColor: palette.surface, borderWidth: 1, borderColor: palette.line, borderRadius: radius.md, paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
   checkinBtn: { flexDirection: "row", alignItems: "center", gap: spacing.xs, backgroundColor: palette.violet, borderRadius: radius.md, paddingHorizontal: spacing.md, paddingVertical: spacing.sm },

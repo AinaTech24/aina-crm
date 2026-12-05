@@ -70,29 +70,57 @@ const DROP_TARGETS = new Set<string>(MEETING_STATUS_CHOICES);
 /** The API returns at most this many rows. */
 const LIST_CAP = 500;
 
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** Day, month and time in India, for the date block. */
+function dateParts(iso?: string | null): { day: string; mon: string; time: string; today: boolean } | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return null;
+  const ist = new Date(d.getTime() + 330 * 60_000);
+  const nowIst = new Date(Date.now() + 330 * 60_000);
+  const h = ist.getUTCHours(), m = ist.getUTCMinutes();
+  return {
+    day: String(ist.getUTCDate()),
+    mon: MONTHS[ist.getUTCMonth()] + (ist.getUTCFullYear() !== nowIst.getUTCFullYear() ? ` '${String(ist.getUTCFullYear()).slice(2)}` : ""),
+    time: `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${h < 12 ? "am" : "pm"}`,
+    today: ist.toISOString().slice(0, 10) === nowIst.toISOString().slice(0, 10),
+  };
+}
+const MODE_ICON: Record<string, React.ComponentProps<typeof Feather>["name"]> = { online: "video", video: "video", phone: "phone", call: "phone", in_person: "map-pin", offline: "map-pin", office: "home", home_visit: "map-pin" };
+
 function MeetingCard({ meeting, onPress, onLong }: { meeting: Meeting; onPress: () => void; onLong: () => void }) {
   const st = meetingStatusBadge(meeting.status);
   const overdue = isOverdue(meeting);
   const who = meeting.subject_name ?? meeting.investor_name ?? meeting.lead_name;
+  const what = meeting.subject || titleCase(meeting.meeting_type) || "Meeting";
+  const dp = dateParts(meeting.meeting_date);
+  const done = meeting.status === "completed";
+  const block = toneColors(overdue ? "danger" : done ? "success" : dp?.today ? "brand" : "info");
+  const mode = meeting.meeting_mode ? String(meeting.meeting_mode).toLowerCase() : "";
   return (
     <Card onPress={onPress} onLongPress={onLong} style={{ marginBottom: spacing.md }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.md }}>
-        <View style={[styles.icon, overdue && { backgroundColor: palette.dangerBg }]}>
-          <Feather name="calendar" size={18} color={overdue ? palette.danger : palette.brandDark} />
+        <View style={[styles.dateBlock, { backgroundColor: block.bg }]}>
+          {dp ? (
+            <>
+              <Text style={{ color: block.fg, fontSize: 18, lineHeight: 21, fontWeight: fontWeight.bold }}>{dp.day}</Text>
+              <Text style={{ color: block.fg, fontSize: 11, fontWeight: fontWeight.semibold, textTransform: "uppercase" }}>{dp.today ? "Today" : dp.mon}</Text>
+            </>
+          ) : <Feather name="calendar" size={18} color={block.fg} />}
         </View>
-        <View style={{ flex: 1, gap: 3 }}>
-          <Text variant="subtitle" numberOfLines={1}>
-            {meeting.subject || titleCase(meeting.meeting_type) || "Meeting"}
-          </Text>
-          {who ? <Text variant="caption" tone="muted" numberOfLines={1}>{who}{meeting.lead_id ? " · Lead" : ""}</Text> : null}
-          <Text variant="caption" tone={overdue ? "danger" : "muted"} numberOfLines={1}>
-            {fmtMeetingWhen(meeting.meeting_date)}{meeting.meeting_mode ? ` · ${titleCase(meeting.meeting_mode)}` : ""}
-            {overdue ? " · overdue" : ""}
-          </Text>
-          <View style={{ flexDirection: "row", gap: spacing.sm, flexWrap: "wrap", marginTop: 2 }}>
-            <StatusPill label={statusLabel(meeting.status)} tone={st.tone} size="sm" />
+        <View style={{ flex: 1, gap: 3, minWidth: 0 }}>
+          <Text variant="subtitle" numberOfLines={1}>{who ?? what}</Text>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+            {mode ? <Feather name={MODE_ICON[mode] ?? "map-pin"} size={12} color={overdue ? palette.danger : palette.muted} /> : null}
+            <Text variant="caption" tone={overdue ? "danger" : "muted"} numberOfLines={1} style={{ flex: 1 }}>
+              {[who ? what : null, dp?.time ?? (meeting.meeting_date ? fmtMeetingWhen(meeting.meeting_date) : null), meeting.meeting_mode ? titleCase(meeting.meeting_mode) : null].filter(Boolean).join(" · ")}
+              {meeting.lead_id ? " · Lead" : ""}
+            </Text>
+          </View>
+          <View style={{ flexDirection: "row", gap: spacing.sm, flexWrap: "wrap", alignItems: "center", marginTop: 2 }}>
+            {overdue ? <StatusPill label="Overdue" tone="danger" size="sm" /> : <StatusPill label={statusLabel(meeting.status)} tone={st.tone} size="sm" />}
             {meeting.outcome ? <StatusPill label={titleCase(meeting.outcome)} tone={OUTCOME_TONE[meeting.outcome] ?? "neutral"} size="sm" dot={false} /> : null}
-            {meeting.rm_name ? <Text variant="caption" tone="faint" numberOfLines={1}>RM: {meeting.rm_name}</Text> : null}
+            {meeting.rm_name ? <Text variant="caption" tone="faint" numberOfLines={1}>RM {meeting.rm_name}</Text> : null}
           </View>
         </View>
       </View>
@@ -274,4 +302,5 @@ const styles = StyleSheet.create({
   toolbarRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   filterBtn: { flexDirection: "row", alignItems: "center", gap: spacing.xs, backgroundColor: palette.surface, borderWidth: 1, borderColor: palette.line, borderRadius: radius.md, paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
   icon: { width: 44, height: 44, borderRadius: radius.pill, backgroundColor: palette.brandLight, alignItems: "center", justifyContent: "center" },
+  dateBlock: { width: 50, height: 54, borderRadius: radius.md, alignItems: "center", justifyContent: "center" },
 });
