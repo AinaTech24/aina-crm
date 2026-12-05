@@ -15,6 +15,7 @@ import { View, StyleSheet } from "react-native";
 import { Card } from "../ui/Card";
 import { Text } from "../ui/Text";
 import { StatusPill } from "../ui/StatusPill";
+import { toneColors } from "../../theme";
 import { palette, radius, spacing, fontWeight } from "../../theme/tokens";
 import { stageMeta, leadSourceLabel, type Lead } from "../../features/leads/api";
 import { leadAmountLabel, leadFollowUp, leadStagePill, leadSubLine } from "../../features/leads/leadRow";
@@ -52,8 +53,16 @@ export function LeadCard({ lead, onPress, onLongPress, compact }: { lead: Lead; 
 
   const meta = stageMeta(lead.stage);
   const sub = leadSubLine(lead);
+  // The circle wears the stage's colour, like a client's wears its category.
+  const av = toneColors(meta?.tone ?? "neutral");
+  const initials = String(lead.name ?? "").trim().split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? "").join("") || "?";
   return (
     <Card onPress={onPress} onLongPress={onLongPress} padded={false} style={styles.card}>
+      <View style={[styles.avatar, { backgroundColor: av.bg }]}>
+        <Text style={{ color: av.fg, fontSize: 13, fontWeight: fontWeight.bold }} allowFontScaling={false}>{initials}</Text>
+        {fu?.overdue ? <View style={styles.overdueDot} /> : null}
+      </View>
+      <View style={{ flex: 1, minWidth: 0 }}>
       <View style={styles.line}>
         <Text variant="subtitle" numberOfLines={1} style={{ flex: 1 }}>{lead.name ?? "Lead"}</Text>
         <StatusPill label={leadStagePill(lead.stage)} tone={meta?.tone ?? "neutral"} size="sm" dot={false} />
@@ -65,12 +74,15 @@ export function LeadCard({ lead, onPress, onLongPress, compact }: { lead: Lead; 
           <Text variant="secondary" numberOfLines={1} style={fu.overdue ? { color: palette.danger, fontWeight: fontWeight.semibold } : undefined}>{fu.label}</Text>
         ) : null}
       </View>
+      </View>
     </Card>
   );
 }
 
 const styles = StyleSheet.create({
-  card: { marginBottom: spacing.sm, paddingHorizontal: spacing.md, paddingVertical: spacing.md - 2 },
+  card: { marginBottom: spacing.sm, paddingHorizontal: spacing.md, paddingVertical: spacing.md - 2, flexDirection: "row", alignItems: "center", gap: spacing.md },
+  avatar: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center" },
+  overdueDot: { position: "absolute", right: 0, bottom: 0, width: 11, height: 11, borderRadius: 6, backgroundColor: palette.danger, borderWidth: 2, borderColor: palette.surface },
   line: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
   sub: { marginTop: 2 },
   band: { paddingHorizontal: 6, paddingVertical: 1, borderRadius: radius.pill },
