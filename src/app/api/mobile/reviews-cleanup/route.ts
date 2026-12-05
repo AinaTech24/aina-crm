@@ -20,6 +20,9 @@ import { withTenant } from "@/db/client";
 import { requireSession } from "@/lib/auth/session";
 import { recordAudit } from "@/lib/audit";
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- raw SQL rows
+type Row = Record<string, any>;
+
 export const dynamic = "force-dynamic";
 
 function bookOf(session: { roles: string[]; branchId?: string | null }) {
@@ -42,7 +45,7 @@ export async function GET() {
       SELECT count(*)::int AS overdue,
              count(*) FILTER (WHERE next_review_at >= now() - interval '7 days')::int AS new_this_week,
              min(next_review_at) AS oldest
-      FROM investors WHERE ${overdueWhere(session.tenantId, book)}`)).rows[0] as any));
+      FROM investors WHERE ${overdueWhere(session.tenantId, book)}`)).rows[0] as Row | undefined));
     return NextResponse.json({ scope: book.kind, overdue: Number(row?.overdue) || 0, newThisWeek: Number(row?.new_this_week) || 0, oldest: row?.oldest ?? null });
   } catch (err) {
     return handleApiError(err);
@@ -81,7 +84,7 @@ export async function POST(req: NextRequest) {
           action: "investor.reviews_rescheduled",
           entityType: "investor",
           entityId: session.tenantId,
-          after: { count: n, weeks: parsed.data.weeks, scope: book.kind } as any,
+          after: { count: n, weeks: parsed.data.weeks, scope: book.kind },
         });
       }
       return n;

@@ -20,6 +20,9 @@ import { withTenant } from "@/db/client";
 import { requireSession } from "@/lib/auth/session";
 import { can } from "@/lib/auth/rbac";
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- raw SQL rows
+type Row = Record<string, any>;
+
 export const dynamic = "force-dynamic";
 
 export async function GET() {
@@ -34,7 +37,7 @@ export async function GET() {
 
     const data = await withTenant(session.tenantId, async (tx) => {
       const rows = async (q: any): Promise<any[]> => {
-        try { return (await tx.execute(q)).rows as any[]; } catch { return []; }
+        try { return (await tx.execute(q)).rows as Row[]; } catch { return []; }
       };
 
       const tasks = await rows(sql`

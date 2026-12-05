@@ -27,6 +27,9 @@ import { requireSession } from "@/lib/auth/session";
 import { worksOnSql } from "@/lib/tasks/collaborators-sql";
 import { subTaskAssignedToSql } from "@/lib/tasks/scope";
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- raw SQL rows
+type Row = Record<string, any>;
+
 export const dynamic = "force-dynamic";
 
 function indiaToday(): string {
@@ -48,7 +51,7 @@ export async function GET(req: NextRequest) {
       async (tx) => {
         const one = async (q: any): Promise<number | null> => {
           try {
-            const r = (await tx.execute(q)).rows as any[];
+            const r = (await tx.execute(q)).rows as Row[];
             const n = Number(r[0]?.n);
             return Number.isFinite(n) ? n : null;
           } catch {

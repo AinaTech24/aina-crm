@@ -20,6 +20,9 @@ import { sql } from "drizzle-orm";
 import { withTenant } from "@/db/client";
 import { requireSession } from "@/lib/auth/session";
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- raw SQL rows
+type Row = Record<string, any>;
+
 export const dynamic = "force-dynamic";
 
 export async function GET() {
@@ -62,7 +65,7 @@ export async function GET() {
       FROM users u
       WHERE u.tenant_id = ${t}::uuid AND u.id IN (${team})
       ORDER BY u.name ASC
-      LIMIT 200`)).rows as any[]);
+      LIMIT 200`)).rows as Row[]);
 
     const rows = people.map((p) => ({
       id: p.id, name: p.name, clockedIn: p.clocked_in ?? null,
