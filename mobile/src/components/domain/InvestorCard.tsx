@@ -3,8 +3,9 @@
  * fit a phone screen:
  *   ● Name ............................. AUM
  *     ••••••234F · RM Priya Shah    KYC Hold
- * The dot is the health band (grey ring: not scored). AUM with nothing on
- * record is "—", never ₹0. The KYC flag appears only when KYC needs action.
+ * The circle is the firm's client category (A / B / C / D); the small dot on
+ * it is the health band. AUM shows only when the client holds something —
+ * never a column of ₹0. The KYC pill appears only when KYC needs action.
  * Tap opens the 360° detail; long-press raises row actions. Call and WhatsApp
  * are a swipe away (features/lists/SwipeableClientRow).
  */
@@ -14,12 +15,20 @@ import { View, StyleSheet } from "react-native";
 import { Card } from "../ui/Card";
 import { Text } from "../ui/Text";
 import { palette, spacing, fontWeight } from "../../theme/tokens";
-import { toneColors } from "../../theme";
+import { toneColors, type Tone } from "../../theme";
 import { kycBadge } from "../../lib/status";
 import { aumLabel, clientSubLine, kycNeedsAttention } from "../../features/lists/clientRow";
 import type { Investor } from "../../features/investors/api";
 
 export const HEALTH_DOT: Record<string, string> = { green: palette.success, amber: palette.warning, red: palette.danger };
+
+/** The firm's A / B / C / D client category, each with its own soft tint. */
+const CATEGORY_TONE: Record<string, Tone> = { A: "brand", B: "info", C: "violet", D: "neutral" };
+
+export function categoryOf(v: unknown): string | null {
+  const c = typeof v === "string" ? v.trim().toUpperCase() : "";
+  return c ? c.slice(0, 2) : null;
+}
 
 export function InvestorCard({ investor, onPress, onLongPress, rmName }: {
   investor: Investor;
@@ -29,29 +38,50 @@ export function InvestorCard({ investor, onPress, onLongPress, rmName }: {
   rmName?: string | null;
 }) {
   const dot = investor.healthBand ? HEALTH_DOT[investor.healthBand] : undefined;
-  const aum = aumLabel(investor.aum);
+  // Nothing held reads as nothing — a column of ₹0 down the list is noise.
+  const aumNum = Number(investor.aum);
+  const aum = Number.isFinite(aumNum) && aumNum > 0 ? aumLabel(investor.aum) : null;
   const kyc = kycNeedsAttention(investor.kycStatus) ? kycBadge(investor.kycStatus) : null;
+  const cat = categoryOf(investor.clientCategory);
+  const tone = toneColors(cat ? CATEGORY_TONE[cat] ?? "neutral" : "neutral");
 
   return (
     <Card onPress={onPress} onLongPress={onLongPress} padded={false} style={styles.card}>
-      <View style={styles.line}>
-        <View style={[styles.dot, dot ? { backgroundColor: dot, borderColor: dot } : null]} />
-        <Text variant="subtitle" numberOfLines={1} style={{ flex: 1 }}>{investor.name}</Text>
-        <Text variant="subtitle" style={aum === "—" ? { color: palette.muted } : undefined} numberOfLines={1}>{aum}</Text>
+      <View
+        style={[styles.avatar, { backgroundColor: cat ? tone.bg : palette.surfaceAlt }]}
+        accessibilityLabel={cat ? `Category ${cat}` : "No category"}
+      >
+        <Text style={[styles.avatarTxt, { color: cat ? tone.fg : palette.faint }]} allowFontScaling={false}>{cat ?? "–"}</Text>
+        {dot ? <View style={[styles.health, { backgroundColor: dot }]} /> : null}
       </View>
-      <View style={[styles.line, styles.sub]}>
-        <Text variant="caption" tone="muted" numberOfLines={1} style={{ flex: 1 }}>{clientSubLine(investor.pan, rmName)}</Text>
-        {kyc ? <Text variant="caption" style={{ color: toneColors(kyc.tone).fg, fontWeight: fontWeight.semibold }} numberOfLines={1}>{kyc.label}</Text> : null}
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <View style={styles.line}>
+          <Text variant="body" numberOfLines={1} style={styles.name}>{investor.name}</Text>
+          {aum ? <Text variant="body" style={styles.aum} numberOfLines={1}>{aum}</Text> : null}
+        </View>
+        <View style={[styles.line, styles.sub]}>
+          <Text variant="caption" tone="muted" numberOfLines={1} style={{ flex: 1 }}>{clientSubLine(investor.pan, rmName)}</Text>
+          {kyc ? (
+            <View style={[styles.kyc, { backgroundColor: toneColors(kyc.tone).bg }]}>
+              <Text variant="caption" style={{ color: toneColors(kyc.tone).fg, fontWeight: fontWeight.semibold, fontSize: 11 }} numberOfLines={1}>{kyc.label}</Text>
+            </View>
+          ) : null}
+        </View>
       </View>
     </Card>
   );
 }
 
-const DOT = 10;
+const AV = 40;
 
 const styles = StyleSheet.create({
-  card: { marginBottom: spacing.sm, paddingHorizontal: spacing.md, paddingVertical: spacing.md - 2 },
+  card: { marginBottom: spacing.sm, paddingHorizontal: spacing.md, paddingVertical: spacing.md, flexDirection: "row", alignItems: "center", gap: spacing.md },
+  avatar: { width: AV, height: AV, borderRadius: AV / 2, alignItems: "center", justifyContent: "center" },
+  avatarTxt: { fontSize: 16, fontWeight: "700" },
+  health: { position: "absolute", right: -1, bottom: -1, width: 12, height: 12, borderRadius: 6, borderWidth: 2, borderColor: palette.surface },
   line: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
-  sub: { marginTop: 2, paddingLeft: DOT + spacing.sm },
-  dot: { width: DOT, height: DOT, borderRadius: DOT / 2, borderWidth: 1.5, borderColor: palette.line },
+  name: { flex: 1, fontWeight: fontWeight.semibold, color: palette.ink },
+  aum: { fontWeight: fontWeight.semibold, color: palette.ink },
+  sub: { marginTop: 3 },
+  kyc: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999 },
 });

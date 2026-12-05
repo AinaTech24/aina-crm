@@ -55,11 +55,13 @@ export function InvestorKpiStrip({ active = "", onSelect, variant = "tiles", ext
     );
     return (
       <CountChipRow>
-        <CountChip label="Clients" value={num(k.totalActive)} onPress={onSelect ? () => onSelect("") : undefined} accessibilityLabel={`Total clients: ${num(k.totalActive) ?? "unknown"}${active ? ". Tap to clear the filter" : ""}`} />
+        <CountChip label="Active" value={num(k.totalActive)} onPress={onSelect ? () => onSelect("") : undefined} accessibilityLabel={`Active clients: ${num(k.totalActive) ?? "unknown"}${active ? ". Tap to clear the filter" : ""}`} />
         {extra}
-        <CountChip label="AUM" value={money(k.totalAum)} />
-        <CountChip label="Monthly SIP" value={money(k.sipBook)} />
-        {chip("tier_a", "A-tier", k.tierA)}
+        {/* A firm with no registrar data yet would show ₹0 twice — leave them out until there is a figure. */}
+        {Number(k.totalAum) > 0 ? <CountChip label="AUM" value={money(k.totalAum)} /> : null}
+        {Number(k.sipBook) > 0 ? <CountChip label="Monthly SIP" value={money(k.sipBook)} /> : null}
+        {/* Service tier left the client master (2026-10-13), so a 0 here is not news. */}
+        {Number(k.tierA) > 0 || active === "tier_a" ? chip("tier_a", "A-tier", k.tierA) : null}
         {chip("reviews_due", "Reviews due", k.reviewsDue)}
         {chip("kyc_expiring", "KYC expiring 30d", k.kycExpiring)}
         {chip("no_nominee", "Nominee missing", k.nomineeMissing)}
