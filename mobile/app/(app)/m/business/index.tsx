@@ -25,6 +25,8 @@ import { inr, monthLabel, num as num0 } from "../../../../src/lib/format";
 import { ApiError } from "../../../../src/api/client";
 import { spacing, palette, radius, fontWeight } from "../../../../src/theme/tokens";
 import { toneColors, type Tone } from "../../../../src/theme";
+import { GradientFill, shade } from "../../../../src/components/ui/Gradient";
+import { useBrand } from "../../../../src/theme/brand";
 
 const CLASS_COLORS = ["#2563EB", "#7C3AED", "#16A34A", "#D97706", "#DC2626", "#0EA5E9", "#DB2777", "#64748B"];
 
@@ -36,6 +38,7 @@ const whyMissing = (e: unknown) =>
   e instanceof ApiError && e.status === 403 ? "Business reports need the Reports permission." : "Couldn't load this — pull to refresh.";
 
 export default function BusinessDashboard() {
+  const { brand } = useBrand();
   const period = React.useMemo(() => currentPeriod(), []);
   const kpis = useBusinessKpis();
   const netSales = useNetSales(period);
@@ -68,17 +71,18 @@ export default function BusinessDashboard() {
         {kpis.isLoading ? (
           <Card><Skeleton width="40%" height={14} /><Skeleton width="60%" height={30} style={{ marginTop: 8 }} /></Card>
         ) : (
-          <Card>
-            <Text variant="caption" tone="faint">TOTAL AUM</Text>
-            <Text style={styles.hero}>{fmtKpi(byKey("aum"))}</Text>
-            <View style={styles.kpiRow}>
+          // The book in the firm's colour — the same hero as Home and the client page.
+          <View style={styles.heroCard}>
+            <GradientFill from={brand} to={shade(brand, -0.35)} />
+            <View style={[styles.blob, { width: 150, height: 150, right: -45, top: -55 }]} pointerEvents="none" />
+            <Text variant="caption" style={{ color: "rgba(255,255,255,0.82)", fontWeight: fontWeight.semibold, letterSpacing: 0.5 }}>TOTAL AUM</Text>
+            <Text style={[styles.hero, { color: palette.white }]}>{fmtKpi(byKey("aum"))}</Text>
+            <View style={styles.heroTiles}>
               <Kpi label="Clients" value={fmtKpi(byKey("clients"))} />
-              <View style={styles.vline} />
               <Kpi label="Monthly SIP" value={fmtKpi(byKey("sipBook"))} />
-              <View style={styles.vline} />
               <Kpi label="Open Leads" value={fmtKpi(byKey("leadsOpen"))} />
             </View>
-          </Card>
+          </View>
         )}
 
         {/* This month's business */}
@@ -141,7 +145,7 @@ export default function BusinessDashboard() {
 
 // ── bits ──
 function Kpi({ label, value }: { label: string; value: string }) {
-  return <View style={{ flex: 1, alignItems: "center" }}><Text style={{ fontSize: 16, fontWeight: fontWeight.bold }} numberOfLines={1}>{value}</Text><Text variant="caption" tone="muted" numberOfLines={1}>{label}</Text></View>;
+  return <View style={styles.heroTile}><Text style={{ fontSize: 16, fontWeight: fontWeight.bold, color: palette.white }} numberOfLines={1}>{value}</Text><Text variant="caption" style={{ color: "rgba(255,255,255,0.8)" }} numberOfLines={1}>{label}</Text></View>;
 }
 function Big({ label, value, tone }: { label: string; value: string; tone: Tone }) {
   return <View style={{ flex: 1 }}><Text variant="caption" tone="muted" numberOfLines={1}>{label}</Text><Text style={{ fontSize: 15, fontWeight: fontWeight.bold, color: toneColors(tone).fg }} numberOfLines={1}>{value}</Text></View>;
@@ -169,6 +173,10 @@ function EmptyRow({ icon, text }: { icon: any; text: string }) {
 
 const styles = StyleSheet.create({
   hero: { fontSize: 32, fontWeight: fontWeight.bold, letterSpacing: -0.5, marginTop: 4 },
+  heroCard: { borderRadius: radius.lg + 4, overflow: "hidden", padding: spacing.lg },
+  blob: { position: "absolute", borderRadius: 999, backgroundColor: "rgba(255,255,255,0.09)" },
+  heroTiles: { flexDirection: "row", gap: spacing.sm, marginTop: spacing.lg },
+  heroTile: { flex: 1, backgroundColor: "rgba(255,255,255,0.14)", borderRadius: radius.md, paddingVertical: spacing.sm, paddingHorizontal: spacing.sm },
   kpiRow: { flexDirection: "row", alignItems: "center", marginTop: spacing.lg, paddingTop: spacing.md, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: palette.line },
   vline: { width: StyleSheet.hairlineWidth, height: 28, backgroundColor: palette.line },
   threeUp: { flexDirection: "row", gap: spacing.md },

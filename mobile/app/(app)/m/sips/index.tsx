@@ -5,6 +5,8 @@
  * high-priority recovery task) or open the client.
  */
 
+import { StatusHero } from "../../../../src/components/ui/StatusHero";
+import { EmptyState } from "../../../../src/components/states";
 import React from "react";
 import { View, Pressable, StyleSheet } from "react-native";
 import { useRouter } from "expo-router";
@@ -48,15 +50,15 @@ export default function SipTracker() {
   const header = (
     <View style={{ paddingBottom: spacing.sm }}>
       {/* Money at stake — the reason this screen exists */}
-      <Card style={{ marginBottom: spacing.md, borderLeftWidth: 3, borderLeftColor: b.atRisk.length ? toneColors("danger").fg : palette.line }}>
-        <Text variant="caption" tone="faint">AT RISK — BOUNCED MANDATES</Text>
-        <Text style={styles.hero}>{b.atRisk.length ? inr(atRiskValue) : "All clear"}</Text>
-        <Text variant="caption" tone="muted">
-          {b.atRisk.length
-            ? `${b.atRisk.length} SIP${b.atRisk.length === 1 ? "" : "s"} bouncing · ${b.live.length} live`
-            : `${b.live.length} live SIP${b.live.length === 1 ? "" : "s"} · nothing bouncing`}
-        </Text>
-      </Card>
+      <StatusHero
+        label="At risk — bounced mandates"
+        value={b.atRisk.length ? inr(atRiskValue) : "All clear"}
+        tone={b.atRisk.length ? "danger" : "success"}
+        icon={b.atRisk.length ? "alert-triangle" : "check-circle"}
+        sub={b.atRisk.length
+          ? `${b.atRisk.length} SIP${b.atRisk.length === 1 ? "" : "s"} bouncing · ${b.live.length} live`
+          : `${b.live.length} live SIP${b.live.length === 1 ? "" : "s"} · nothing bouncing`}
+      />
       <View style={styles.chips}>
         {TABS.map((t) => (
           <Chip key={t.key} label={`${t.label} (${b[t.key].length})`} selected={tab === t.key} onPress={() => setTab(t.key)} />
@@ -86,10 +88,7 @@ export default function SipTracker() {
           refreshing={isRefetching}
           onRefresh={() => refetch()}
           ListEmptyComponent={
-            <View style={{ alignItems: "center", paddingTop: spacing["2xl"], gap: spacing.md }}>
-              <Feather name={tab === "atRisk" ? "check-circle" : "repeat"} size={22} color={palette.faint} />
-              <Text variant="body" tone="muted">{tab === "atRisk" ? "No bounced SIPs — nice." : "Nothing here."}</Text>
-            </View>
+            <EmptyState icon={tab === "atRisk" ? "check-circle" : "repeat"} title={tab === "atRisk" ? "No bounced SIPs" : "No SIPs here"} />
           }
           renderItem={({ item }) => <SipRow s={item} onPress={() => setSheet(item)} />}
         />

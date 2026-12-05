@@ -10,6 +10,7 @@
  * "nothing past its SLA".
  */
 
+import { StatusHero } from "../../../../src/components/ui/StatusHero";
 import React from "react";
 import { View, Pressable, StyleSheet } from "react-native";
 import { useRouter } from "expo-router";
@@ -68,13 +69,13 @@ export default function ServiceRequestsList() {
 
   const header = (
     <View style={{ paddingBottom: spacing.sm }}>
-      <Card style={{ marginBottom: spacing.md, borderLeftWidth: 3, borderLeftColor: buckets.breached.length ? toneColors("danger").fg : palette.line }}>
-        <Text variant="caption" tone="faint">SLA BREACHED</Text>
-        <Text style={styles.hero}>{buckets.breached.length || "None"}</Text>
-        <Text variant="caption" tone="muted">
-          {buckets.open.length} open · {buckets.resolved.length} resolved
-        </Text>
-      </Card>
+      <StatusHero
+        label="SLA breached"
+        value={buckets.breached.length ? String(buckets.breached.length) : "None"}
+        tone={buckets.breached.length ? "danger" : "success"}
+        icon={buckets.breached.length ? "alert-triangle" : "check-circle"}
+        sub={`${buckets.open.length} open · ${buckets.resolved.length} resolved`}
+      />
       <View style={{ marginBottom: spacing.md }}><SearchBar value={q} onChangeText={setQ} placeholder="Search ticket, subject…" /></View>
       <View style={styles.chips}>
         <Chip label="Mine" selected={mine} onPress={() => setMine((v) => !v)} />

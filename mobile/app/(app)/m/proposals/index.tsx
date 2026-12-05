@@ -26,7 +26,7 @@ import { Segmented } from "../../../../src/components/ui/Segmented";
 import { SearchBar } from "../../../../src/components/ui/SearchBar";
 import { BottomSheet } from "../../../../src/components/ui/BottomSheet";
 import { FAB } from "../../../../src/components/ui/FAB";
-import { ErrorState } from "../../../../src/components/states";
+import { ErrorState, EmptyState, SearchEmptyState } from "../../../../src/components/states";
 import { useMe, hasCap } from "../../../../src/api/me";
 import { api } from "../../../../src/api/client";
 import { useTeam } from "../../../../src/features/team/api";
@@ -184,13 +184,9 @@ export default function ProposalsList() {
     </View>
   );
 
-  const empty = !anyProposal ? (
-    <View style={{ alignItems: "center", marginTop: spacing["2xl"], paddingHorizontal: spacing.lg }}>
-      <Feather name="file-text" size={28} color={palette.faint} />
-      <Text variant="body" style={{ marginTop: spacing.sm, fontWeight: fontWeight.semibold, color: palette.ink }}>No proposals yet.</Text>
-    </View>
-  ) : (
-    <Text variant="body" tone="muted" center style={{ marginTop: spacing["2xl"] }}>No {active.label.toLowerCase()} proposals{term ? " match this search" : ""}.</Text>
+  const empty = term ? <SearchEmptyState query={term} /> : (
+    <EmptyState icon="file-text" title={anyProposal ? `No ${active.label.toLowerCase()} proposals` : "No proposals yet"}
+      actionLabel={canCreate ? "New proposal" : undefined} onAction={canCreate ? () => router.push("/m/proposals/new" as any) : undefined} />
   );
 
   return (

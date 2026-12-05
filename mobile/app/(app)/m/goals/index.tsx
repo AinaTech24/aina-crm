@@ -67,8 +67,8 @@ function GoalCard({ g, onPress, onLong }: { g: Goal; onPress: () => void; onLong
 function StatTile({ tone, label, value: raw }: { tone: string; label: string; value: unknown }) {
   const value = Number(raw) || 0;
   return (
-    <View style={styles.statTile}>
-      <Text style={{ fontSize: 20, fontWeight: fontWeight.bold, color: value > 0 ? tone : palette.ink }}>{value}</Text>
+    <View style={[styles.statTile, { borderTopColor: tone, borderTopWidth: 3 }]}>
+      <Text style={{ fontSize: 20, fontWeight: fontWeight.bold, color: value > 0 ? tone : palette.faint }}>{value}</Text>
       <Text variant="caption" tone="muted" numberOfLines={1}>{label}</Text>
     </View>
   );
