@@ -2,8 +2,8 @@
  * Home — the field salesperson's daily cockpit. Greeting → book
  * at a glance → WEEK STRIP (tap any of the next 14 days to see its schedule) →
  * THE DAY'S PLAN (meetings, follow-ups, tasks — each actionable inline: call /
- * WhatsApp / complete / open) → THIS WEEK touchpoints (client birthdays &
- * investment anniversaries with a one-tap WhatsApp wish) → recently viewed.
+ * WhatsApp / complete / open) → my numbers this month → recently viewed.
+ * Birthdays and investment anniversaries live under the header cake only.
  * Data: /api/me + /api/dashboard/home + /api/dashboard/my-day?date=.
  *
  * Creating something is ONE "+" (bottom right) that opens a sheet — Log call,
@@ -303,18 +303,6 @@ export default function Home() {
           fast feedback; the month bars are what the RM is measured on. */}
       {perf.data?.me ? <SafeSection label="my numbers"><MyNumbers p={perf.data} /></SafeSection> : null}
 
-      {/* THIS WEEK — touchpoints (always relative to today, so only on the today view) */}
-      {isToday && (md?.touchpoints.length ?? 0) > 0 ? (
-        <>
-          <SectionLabel icon="gift" text="THIS WEEK · WISH YOUR CLIENTS" />
-          <Card flat style={{ padding: 0, overflow: "hidden" }}>
-            {md!.touchpoints.map((t, i) => (
-              <TouchpointRow key={`${t.kind}-${t.id}`} t={t} last={i === md!.touchpoints.length - 1} onOpen={() => router.push(`/m/investors/${t.id}` as any)} />
-            ))}
-          </Card>
-        </>
-      ) : null}
-
       {/* Recently viewed */}
       {recent.length > 0 ? (
         <>
@@ -424,17 +412,8 @@ function MyNumbers({ p }: { p: MyPerformance }) {
   const monthLabel = MONTHS_LONG[fromIsoDay(p.from).getMonth()];
   return (
     <>
-      <SectionLabel icon="target" text="MY NUMBERS" />
+      <SectionLabel icon="target" text="MY NUMBERS · THIS MONTH" />
       <Card>
-        {/* Today — the effort an RM controls directly */}
-        <View style={styles.statRow2}>
-          <Stat label="Calls today" value={String(p.today.calls)} />
-          <View style={styles.vline} />
-          <Stat label="Meetings" value={String(p.today.meetings)} />
-          <View style={styles.vline} />
-          <Stat label="Tasks done" value={String(p.today.tasks)} />
-        </View>
-
         {/* Month — what they're measured on */}
         <View style={styles.perfHead}>
           <Text variant="caption" tone="faint">{monthLabel.toUpperCase()} · KRA SCORE</Text>
@@ -548,28 +527,6 @@ function TaskRow({ t, busy, onDone, onOpen }: { t: DayTask; busy: boolean; onDon
   );
 }
 
-function TouchpointRow({ t, last, onOpen }: { t: Touchpoint; last: boolean; onOpen: () => void }) {
-  const when = t.days_until === 0 ? "Today" : t.days_until === 1 ? "Tomorrow" : `in ${t.days_until}d`;
-  const isBday = t.kind === "birthday";
-  const label = isBday ? "Birthday" : `${t.years ?? ""}yr anniversary`;
-  const msg = isBday
-    ? `Dear ${firstName(t.name)}, wishing you a very happy birthday! 🎉 May the year ahead bring you great health, happiness and prosperity.`
-    : `Dear ${firstName(t.name)}, congratulations on ${t.years ?? ""} ${t.years === 1 ? "year" : "years"} of your investment journey with us! 🎊 Thank you for your continued trust.`;
-  return (
-    <View style={[styles.row, !last && styles.divider]}>
-      <View style={[styles.roundIcon, { backgroundColor: isBday ? palette.pinkBg : palette.successBg }]}><Feather name={isBday ? "gift" : "award"} size={16} color={isBday ? palette.pink : palette.success} /></View>
-      <Pressable style={{ flex: 1, minHeight: 44, justifyContent: "center" }} onPress={onOpen} accessibilityRole="button">
-        <Text variant="body" numberOfLines={1}>{t.name ?? "Client"}</Text>
-        <Text variant="secondary">{label} · {when}</Text>
-      </Pressable>
-      <Pressable onPress={() => openWa(t.whatsapp_phone || t.phone, msg, { type: "investor", id: t.id, name: t.name, purpose: isBday ? "Birthday wish" : "Anniversary wish" })} style={styles.wishBtn} accessibilityRole="button" accessibilityLabel={`WhatsApp ${t.name ?? "client"} a wish`}>
-        <Feather name="message-circle" size={14} color={palette.white} />
-        <Text variant="caption" style={{ color: palette.white, fontWeight: fontWeight.semibold }}>Wish</Text>
-      </Pressable>
-    </View>
-  );
-}
-
 function RowActions({ phone, onCall, subject }: { phone?: string | null; onCall: () => void; subject?: { type: "investor" | "lead"; id: string | null; name?: string | null; purpose?: string } }) {
   if (!phone) return <Feather name="chevron-right" size={16} color={palette.faint} />;
   return (
@@ -620,7 +577,7 @@ const styles = StyleSheet.create({
   countPill: { minWidth: 20, height: 20, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", paddingHorizontal: 6 },
   moreRow: { paddingHorizontal: spacing.lg, paddingVertical: spacing.md, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: palette.lineSoft },
   statRow2: { flexDirection: "row", alignItems: "center" },
-  perfHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: spacing.lg, paddingTop: spacing.md, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: palette.line },
+  perfHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   barTrack: { height: 5, borderRadius: 3, backgroundColor: palette.surfaceSunken, marginTop: 5, overflow: "hidden" },
   barFill: { height: 5, borderRadius: 3 },
   // Bleed the strip past the Screen's padding so it reads as a full-width rail.

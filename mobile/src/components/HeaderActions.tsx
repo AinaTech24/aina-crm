@@ -13,7 +13,7 @@ import { palette, TOUCH_MIN } from "../theme/tokens";
 import { HeaderProfileButton } from "./HeaderProfileButton";
 import { NotificationsSheet } from "../features/notifications/NotificationsSheet";
 import { useNotifications, unreadCount } from "../features/notifications/api";
-import { BirthdaysSheet } from "../features/birthdays/BirthdaysSheet";
+import { BirthdaysSheet, useAnniversaries } from "../features/birthdays/BirthdaysSheet";
 import { useBirthdays } from "../features/birthdays/api";
 
 export function HeaderActions() {
@@ -23,7 +23,8 @@ export function HeaderActions() {
   const [notifOpen, setNotifOpen] = useState(false);
   const [bdayOpen, setBdayOpen] = useState(false);
   const bdays = useBirthdays();
-  const bdayToday = bdays.data?.today.length ?? 0;
+  const annivToday = useAnniversaries().filter((t) => t.days_until === 0).length;
+  const bdayToday = (bdays.data?.today.length ?? 0) + annivToday;
   return (
     <View style={{ flexDirection: "row", alignItems: "center" }}>
       <Pressable
@@ -39,7 +40,7 @@ export function HeaderActions() {
         onPress={() => setBdayOpen(true)}
         hitSlop={8}
         accessibilityRole="button"
-        accessibilityLabel={bdayToday ? `Birthdays, ${bdayToday} today` : "Birthdays"}
+        accessibilityLabel={bdayToday ? `Birthdays and anniversaries, ${bdayToday} today` : "Birthdays and anniversaries"}
         style={styles.btn}
       >
         <MaterialCommunityIcons name="cake-variant-outline" size={22} color={palette.ink} />

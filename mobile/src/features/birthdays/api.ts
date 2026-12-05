@@ -48,3 +48,9 @@ export function birthdayLabel(dob: string | null): string {
   const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   return `${Number(m[3])} ${months[Number(m[2]) - 1] ?? ""}`.trim();
 }
+
+/** The investment-anniversary greeting (moved here from Home's old "This week" list). */
+export function anniversaryText(name: string | null, years: number | null): string {
+  const first = (name ?? "").trim().split(/\s+/)[0] || "there";
+  return `Dear ${first}, congratulations on ${years ?? ""} ${years === 1 ? "year" : "years"} of your investment journey with us! 🎊 Thank you for your continued trust.`;
+}
