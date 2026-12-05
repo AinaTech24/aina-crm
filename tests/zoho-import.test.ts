@@ -359,6 +359,9 @@ describe("Zoho MF Transactions → Business Entries", () => {
     expect(mapPurchaseRow(pr("M1", { "Purchase/Redemption": "Switch In Our Code", "Purchase Amount": 9000 })).line).toMatchObject({ txnType: "switch", typeLabel: "Switch In Our Code" });
     expect(mapPurchaseRow(pr("M1", { "Purchase/Redemption": "Purchase", "Purchase Amount": 1000, Type: "Liquid" })).line).toMatchObject({ txnType: "lumpsum", assetClass: "liquid" });
     expect(mapPurchaseRow(pr("M1", { "Purchase/Redemption": "SIF", "Purchase Amount": 1e6 })).product).toBe("sif");
+    const sifOut = mapPurchaseRow(pr("M1", { "Purchase/Redemption": "SIF Redemption", "Redemption Amount": 990900 }));
+    expect(sifOut.product).toBe("sif");
+    expect(sifOut.line).toMatchObject({ txnType: "redemption", amount: 990900 });
   });
 
   it("STP and switch go from the source scheme into the To Scheme", () => {
