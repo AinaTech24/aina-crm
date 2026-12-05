@@ -17,11 +17,15 @@ import { isoDay } from "../../../../src/features/dashboard/api";
 const blank = () => ({ investorId: "", client: "", rmId: "", product: "sip", amount: "", name: "", provider: "", date: isoDay(new Date()), reference: "", notes: "" });
 export default function BusinessEntries() {
   const qc = useQueryClient(), router = useRouter(), insets = useSafeAreaInsets();
-  const params = useLocalSearchParams<{ create?: string }>();
+  const params = useLocalSearchParams<{ create?: string; investorId?: string; name?: string }>();
   const [mode, setMode] = useState<"list" | "entry" | "review" | "saved">(params.create === "1" ? "entry" : "list");
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
   const draft = useFormDraft("business-entry", blank, true);
   const form = draft.value, setForm = draft.setValue;
+  // Opened from a client ("Book business" on the client page): that client is already chosen.
+  useEffect(() => {
+    if (draft.ready && params.investorId && params.name) setForm((f) => ({ ...f, investorId: String(params.investorId), client: String(params.name) }));
+  }, [draft.ready, params.investorId, params.name]);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [filters, setFilters] = useState({ q: "", product: "", rmId: "", from: "", to: "" });
   const [search, setSearch] = useState("");

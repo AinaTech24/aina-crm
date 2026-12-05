@@ -81,6 +81,8 @@ const DOT_COLORS = { meetings: palette.brand, followups: palette.warning, tasks:
 const PLAN_COVERS = new Set(["tasks_overdue", "lead_followups", "meetings_today", "birthdays_today", "birthdays"]);
 /** Home worklist chips the day's plan already lists item by item (on today). */
 const PLAN_CHIPS = new Set(["tasksOverdue", "tasksToday", "followupsDue", "meetingsToday"]);
+/** Never chips on Home: overdue reviews are the "Needs you now" card, with the same count and the clients to open. */
+const NEVER_CHIPS = new Set(["reviewsDue"]);
 /** Days the attendance seed marks as not a working day — no clock-in nudge. */
 const OFF_DAY = new Set(["week_off", "holiday", "on_leave"]);
 
@@ -133,14 +135,14 @@ export default function Home() {
   const kpis = dash.data?.kpis ?? [];
   const byKey = (k: string): Kpi | undefined => kpis.find((x) => x.key === k);
   // A figure the server did not send is "—", never ₹0 / 0.
-  const fmt = (k?: Kpi): string => (!k ? "—" : k.format === "inr" ? inr(k.value) : num(k.value));
+  const fmt = (k?: Kpi): string => (!k || k.value == null ? "—" : k.format === "inr" ? inr(k.value) : num(k.value));
   const caps = me.data?.capabilities;
-  const creates = createActions(caps);
+  const creates = createActions(caps, me.data?.user.roles);
   const [createOpen, setCreateOpen] = React.useState(false);
   // Counts the day's plan doesn't already list (on today it lists overdue and
   // today's tasks, follow-ups and meetings one by one — the chip repeated them).
   const planShown = isToday && !day.isError && !!day.data;
-  const attention = (dash.data?.worklist ?? []).filter((w) => w.count > 0 && !!w.href && !(planShown && PLAN_CHIPS.has(w.key)));
+  const attention = (dash.data?.worklist ?? []).filter((w) => w.count > 0 && !!w.href && !NEVER_CHIPS.has(w.key) && !(planShown && PLAN_CHIPS.has(w.key)));
   const recent = useRecentlyViewed((s) => s.items);
 
   const md = day.data;
@@ -158,7 +160,8 @@ export default function Home() {
           loading={me.isLoading}
           name={firstName(me.data?.user.name)}
           role={me.data?.user.roleLabel}
-          license={me.data?.license?.status}
+          // The plan's state is the owner's business — an RM never sees "Trial".
+          license={me.data?.user.roles?.includes("owner") ? me.data?.license?.status : null}
           attendanceLoaded={!!attendance.data}
           today={todayAttendance}
         />
@@ -186,6 +189,7 @@ export default function Home() {
         <Card style={{ marginTop: spacing.xl }}>
           <Text variant="caption" tone="faint">{(byKey("aum")?.label ?? "TOTAL AUM").toUpperCase()}</Text>
           <Text style={styles.hero}>{fmt(byKey("aum"))}</Text>
+          {byKey("aum") && byKey("aum")!.value == null ? <Text variant="caption" tone="faint">No registrar data yet</Text> : null}
           <View style={styles.statRow}>
             <Stat label="Clients" value={fmt(byKey("clients"))} />
             <View style={styles.vline} />
@@ -239,9 +243,9 @@ export default function Home() {
         </Card>
       ) : (
         <>
-          {overdueTasks.length > 0 ? <PlanGroup title={`Overdue tasks (${overdueTasks.length})`}>
+          {overdueTasks.length > 0 ? <PlanGroup title={`Overdue tasks (${md?.overdueTasks ?? overdueTasks.length})`}>
             {overdueTasks.slice(0, 5).map(t => <TaskRow key={t.id} t={t} busy={complete.isPending} onDone={() => complete.mutate(t.id)} onOpen={() => router.push(`/m/tasks/${t.id}` as any)} />)}
-            <Pressable accessibilityRole="button" style={{ minHeight: 48, justifyContent: "center" }} onPress={() => router.push("/(app)/(tabs)/tasks?due=overdue" as any)}><Text tone="brand">Open overdue work</Text></Pressable>
+            <Pressable accessibilityRole="button" style={{ minHeight: 48, justifyContent: "center" }} onPress={() => router.push("/(app)/(tabs)/tasks?view=to_me&due=overdue" as any)}><Text tone="brand">See all {md?.overdueTasks ?? overdueTasks.length} overdue</Text></Pressable>
           </PlanGroup> : null}
           {(md?.meetings.length ?? 0) > 0 ? (
             <PlanGroup title={`Meetings (${md!.meetings.length})`}>
@@ -288,6 +292,7 @@ export default function Home() {
         <Card style={{ marginTop: spacing.xl }}>
           <Text variant="caption" tone="faint">{(byKey("aum")?.label ?? "TOTAL AUM").toUpperCase()}</Text>
           <Text style={styles.hero}>{fmt(byKey("aum"))}</Text>
+          {byKey("aum") && byKey("aum")!.value == null ? <Text variant="caption" tone="faint">No registrar data yet</Text> : null}
           <View style={styles.statRow}>
             <Stat label="Clients" value={fmt(byKey("clients"))} />
             <View style={styles.vline} />
@@ -343,12 +348,16 @@ export default function Home() {
 type CreateAction = { key: string; label: string; icon: React.ComponentProps<typeof Feather>["name"]; route: string };
 /** Only the creates the server will accept from this user — each gate is the
  *  capability its POST route checks (logging a call needs a client or lead in view). */
-function createActions(caps: string[] | undefined): CreateAction[] {
+function createActions(caps: string[] | undefined, roles: string[] | undefined): CreateAction[] {
   if (!caps) return [];
   const out: CreateAction[] = [];
   if (hasAnyCap(caps, ["investor.view.all", "investor.view.assigned", "lead.view.all", "lead.view.assigned"])) out.push({ key: "call", label: "Log call", icon: "phone", route: "/m/activities/new" });
   if (hasAnyCap(caps, ["task.edit.all", "task.edit.assigned"])) out.push({ key: "task", label: "New task", icon: "check-square", route: "/m/tasks/new" });
   if (hasAnyCap(caps, ["lead.edit.all", "lead.edit.assigned"])) out.push({ key: "lead", label: "New lead", icon: "trending-up", route: "/m/leads/new" });
+  if (hasAnyCap(caps, ["investor.edit.all", "investor.edit.assigned"])) out.push({ key: "client", label: "New client", icon: "user-plus", route: "/m/investors/new" });
+  // Booking is the CRM's business-entries rule: these roles may enter business.
+  if ((roles ?? []).some((r) => ["owner", "branch_head", "rm", "ops", "back_office"].includes(r))) out.push({ key: "business", label: "Book business", icon: "dollar-sign", route: "/m/business-entries?create=1" });
+  if (hasAnyCap(caps, ["investor.edit.all", "investor.edit.assigned"])) out.push({ key: "opportunity", label: "New opportunity", icon: "briefcase", route: "/m/opportunities?new=1" });
   if (hasAnyCap(caps, ["review_meeting.manage.all", "review_meeting.manage.assigned"])) out.push({ key: "meeting", label: "Schedule meeting", icon: "video", route: "/m/review-meetings/new" });
   if (hasAnyCap(caps, ["service_request.manage"])) out.push({ key: "sr", label: "Service request", icon: "life-buoy", route: "/m/service-requests/new" });
   return out;

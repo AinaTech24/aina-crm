@@ -13,7 +13,8 @@ const obj = (v: unknown): Record<string, any> => (v && typeof v === "object" && 
 export interface Kpi {
   key: string;
   label: string;
-  value: number;
+  /** null = not known (e.g. no registrar data yet) — shown as "—", never ₹0. */
+  value: number | null;
   format: "number" | "inr";
 }
 
@@ -42,7 +43,7 @@ export function normalizeHome(raw: unknown): DashboardHome {
     kpis: arr(r.kpis).filter((k) => k && typeof k === "object" && typeof k.key === "string").map((k: any) => ({
       key: k.key,
       label: str(k.label) ?? "",
-      value: toNumberOrNull(k.value) as number,
+      value: toNumberOrNull(k.value),
       format: k.format === "inr" ? "inr" : "number",
     })),
     worklist: arr(r.worklist).filter((w) => w && typeof w === "object" && typeof w.key === "string").map((w: any) => ({
@@ -100,6 +101,8 @@ export interface MyDay {
   tasks: DayTask[];
   touchpoints: Touchpoint[];
   agenda: AgendaDay[];
+  /** Every overdue task of mine — the rows stop at 50, this does not. Null on an older server. */
+  overdueTasks: number | null;
 }
 
 const withId = (v: unknown): v is Record<string, any> => !!v && typeof v === "object" && (typeof (v as any).id === "string" || typeof (v as any).id === "number");
@@ -126,6 +129,7 @@ export function normalizeMyDay(raw: unknown): MyDay {
     agenda: arr(r.agenda).filter((a: any) => a && typeof a.date === "string" && /^\d{4}-\d{2}-\d{2}/.test(a.date)).map((a: any) => ({
       date: a.date.slice(0, 10), meetings: toNumber(a.meetings), followups: toNumber(a.followups), tasks: toNumber(a.tasks),
     })),
+    overdueTasks: toNumberOrNull(r.overdueTasks),
   };
 }
 

@@ -45,6 +45,8 @@ type TaskView = "" | "to_me" | "by_me" | "approve";
 /** The board shows at most this many (the web's Kanban cap). */
 const BOARD_CAP = 300;
 const ALL_STATUSES = TASK_STATUSES.map((s) => s.key).join(",");
+/** The list's default — every unfinished task, the same set its count chips count. */
+const UNFINISHED = "open,in_progress,blocked";
 const STATUS_KEYS = new Set(TASK_STATUSES.map((s) => s.key));
 type Due = "" | "today" | "overdue" | "sla_risk";
 
@@ -56,7 +58,7 @@ function useDebounced<T>(value: T, delay = 350): T {
 
 export default function TasksTab() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ due?: string; approval?: string }>();
+  const params = useLocalSearchParams<{ due?: string; approval?: string; view?: string }>();
   const [search, setSearch] = useState("");
   const [view, setView] = useState<TaskView>("");
   const [layout, setLayout] = useState<"list" | "kanban">("list");
@@ -65,6 +67,8 @@ export default function TasksTab() {
   useEffect(() => { if (["today", "overdue", "sla_risk"].includes(params.due ?? "")) setDue(params.due as Due); }, [params.due]);
   // A sign-off request links to "Awaiting my approval".
   useEffect(() => { if (params.approval === "mine" || params.approval === "pending") setView("approve"); }, [params.approval]);
+  // Home's "Overdue tasks" opens the same list it counted: To me · Overdue.
+  useEffect(() => { if (params.view === "to_me" || params.view === "by_me") setView(params.view as TaskView); }, [params.view]);
   const [filters, setFilters] = useState<UiTaskFilters>({ ...EMPTY_TASK_FILTERS });
   const [sheetOpen, setSheetOpen] = useState(false);
   const debounced = useDebounced(search);
@@ -77,7 +81,7 @@ export default function TasksTab() {
     approval: view === "approve" ? "mine" as const : "" as const,
     due: isKanban ? "" as Due : due,
     // The board shows every status, like the web's.
-    status: filters.status.length ? filters.status.join(",") : isKanban ? ALL_STATUSES : "", priority: filters.priority.join(","), type: filters.type.join(","),
+    status: filters.status.length ? filters.status.join(",") : isKanban ? ALL_STATUSES : UNFINISHED, priority: filters.priority.join(","), type: filters.type.join(","),
     department: filters.department.join(","), assignee: filters.assignee.join(","),
     created_from: filters.created_from, created_to: filters.created_to, sort: filters.sort,
   }), [debounced, view, due, filters, isKanban]);

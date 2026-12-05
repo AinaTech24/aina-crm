@@ -28,8 +28,8 @@ export function MyDayCard() {
   const tiles: Tile[] = [];
   if (data) {
     if (day !== "tomorrow") tiles.push({ key: "tc", label: "Tasks completed", value: data.tasks.completed, icon: "check-circle", tone: "success", route: "/(app)/(tabs)/tasks?status=completed" });
-    tiles.push({ key: "tp", label: day === "yesterday" ? "Tasks left open" : "Tasks pending", value: data.tasks.pending, icon: "check-square", tone: day === "yesterday" ? "danger" : "warning", route: day === "today" ? "/(app)/(tabs)/tasks?due=today" : "/(app)/(tabs)/tasks", alarm: day === "yesterday" });
-    if (day === "today" && (data.tasks.overdue ?? 0) > 0) tiles.push({ key: "to", label: "Tasks overdue", value: data.tasks.overdue, icon: "alert-circle", tone: "danger", route: "/(app)/(tabs)/tasks?due=overdue", alarm: true });
+    tiles.push({ key: "tp", label: day === "yesterday" ? "Tasks left open" : "Tasks pending", value: data.tasks.pending, icon: "check-square", tone: day === "yesterday" ? "danger" : "warning", route: day === "today" ? "/(app)/(tabs)/tasks?view=to_me&due=today" : "/(app)/(tabs)/tasks?view=to_me", alarm: day === "yesterday" });
+    if (day === "today" && (data.tasks.overdue ?? 0) > 0) tiles.push({ key: "to", label: "Tasks overdue", value: data.tasks.overdue, icon: "alert-circle", tone: "danger", route: "/(app)/(tabs)/tasks?view=to_me&due=overdue", alarm: true });
     tiles.push({ key: "ms", label: "Meetings scheduled", value: data.meetings.scheduled, icon: "calendar", tone: "info", route: "/m/review-meetings" });
     if (day !== "tomorrow") tiles.push({ key: "mc", label: "Meetings completed", value: data.meetings.completed, icon: "check", tone: "success", route: "/m/review-meetings" });
     tiles.push({ key: "md", label: day === "yesterday" ? "Meetings not updated" : day === "today" ? "Meetings due" : "Meetings due", value: data.meetings.due, icon: "clock", tone: day === "yesterday" ? "danger" : "brand", route: "/m/review-meetings", alarm: day === "yesterday" });

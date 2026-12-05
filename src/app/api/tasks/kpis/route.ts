@@ -2,7 +2,8 @@
  * GET /api/tasks/kpis — the 4-card Tasks stats ribbon (mobile parity with the web
  * page): Open / Due today / Overdue / SLA-at-risk. Honours the SAME scope as the
  * list (view tab + search + priority/department/assignee + created range) so the
- * numbers move with the filters; each card pins status='open'.
+ * numbers move with the filters; each card pins status='open', or — with
+ * `unfinished=1` (the mobile app) — any unfinished status, matching its list.
  */
 
 import { handleApiError } from "@/lib/api/error-handler";
@@ -12,8 +13,8 @@ import { withTenant } from "@/db/client";
 import { requireSession } from "@/lib/auth/session";
 import { can, requireAny } from "@/lib/auth/rbac";
 import { tasks, users } from "@/db/schema";
-import { taskKpiSelect, normalizeTaskKpis } from "@/lib/tasks/kpis";
-import { taskScopeSql } from "@/lib/tasks/scope";
+import { taskKpiSelect, taskKpiSelectUnfinished, normalizeTaskKpis } from "@/lib/tasks/kpis";
+import { subTaskAssignedToSql, taskScopeSql } from "@/lib/tasks/scope";
 import { worksOnSql } from "@/lib/tasks/collaborators-sql";
 
 export const dynamic = "force-dynamic";
@@ -44,7 +45,7 @@ export async function GET(req: NextRequest) {
         if (!canViewAll) conds.push(or(worksOnSql(session.userId), eq(tasks.createdById, session.userId))!);
         // view.all reaches other people's tasks only when their client / lead is in scope.
         else conds.push(await taskScopeSql(tx, session, "tasks"));
-        if (view === "to_me") conds.push(worksOnSql(session.userId));
+        if (view === "to_me") conds.push(or(worksOnSql(session.userId), subTaskAssignedToSql(sql`${tasks.meta}`, session.userId))!);
         else if (view === "by_me") conds.push(eq(tasks.createdById, session.userId));
         if (q) conds.push(or(ilike(tasks.title, `%${q}%`), ilike(tasks.description, `%${q}%`), ilike(users.name, `%${q}%`))!);
         if (priorityFilter.length) conds.push(inArray(tasks.priority, priorityFilter as any));
@@ -54,7 +55,7 @@ export async function GET(req: NextRequest) {
         if (isDate(createdTo)) conds.push(sql`${tasks.createdAt} < (${createdTo}::date + interval '1 day')`);
 
         const r = await tx
-          .select(taskKpiSelect)
+          .select(g("unfinished") === "1" ? taskKpiSelectUnfinished : taskKpiSelect)
           .from(tasks)
           .leftJoin(users, eq(users.id, tasks.assigneeId))
           .where(and(...conds) as any);

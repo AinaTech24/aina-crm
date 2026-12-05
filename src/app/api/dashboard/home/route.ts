@@ -44,7 +44,7 @@ export async function GET() {
       const soft = async <T,>(p: Promise<T>, fallback: T): Promise<T> => p.catch(() => fallback);
       const count = (query: any) => soft(tx.execute(query).then((r) => Number((r.rows[0] as any)?.v ?? 0)), 0);
 
-      const [clients, aum, sip, leads, reviews, tasksOverdue, tasksToday, meetingsToday] = await Promise.all([
+      const [clients, aum, sip, leads, reviews, tasksOverdue, tasksToday, meetingsToday, holdings, sipRows] = await Promise.all([
         soft(getActiveClients(tx, scope), { clients: 0, active: 0, funded: 0 }),
         soft(getAUM(tx, scope), { aum: 0, funded: 0 }),
         soft(getSipBook(tx, scope), { monthly: 0, sips: 0, clients: 0, average: null }),
@@ -53,10 +53,14 @@ export async function GET() {
         count(sql`SELECT count(*)::int AS v FROM tasks WHERE tenant_id = ${session.tenantId}::uuid AND status IN ('open','in_progress','blocked') AND deleted_at IS NULL AND due_at < ${TASK_TODAY_START} AND ${taskScope}`),
         count(sql`SELECT count(*)::int AS v FROM tasks WHERE tenant_id = ${session.tenantId}::uuid AND status IN ('open','in_progress','blocked') AND deleted_at IS NULL AND due_at >= ${IST_DAY_START} AND due_at < ${IST_DAY_END} AND ${taskScope}`),
         count(sql`SELECT count(*)::int AS v FROM review_meetings m WHERE m.tenant_id = ${session.tenantId}::uuid AND m.status IN ('scheduled','confirmed','in_progress') AND m.meeting_date >= ${IST_DAY_START} AND m.meeting_date < ${IST_DAY_END} AND ${meetingScope}`),
+        // Has the FIRM any registrar data at all? With none, AUM and the SIP book
+        // are unknown, not ₹0 ("no data is not zero").
+        count(sql`SELECT (EXISTS (SELECT 1 FROM folios WHERE tenant_id = ${session.tenantId}::uuid))::int AS v`),
+        count(sql`SELECT (EXISTS (SELECT 1 FROM sips WHERE tenant_id = ${session.tenantId}::uuid))::int AS v`),
       ]);
 
       return {
-        clients: clients.active, aum: aum.aum, sipBook: sip.monthly, leadsOpen: leads.open,
+        clients: clients.active, aum: holdings ? aum.aum : null, sipBook: sipRows ? sip.monthly : null, leadsOpen: leads.open,
         followupsDue: leads.followUpDue, reviewsDue: reviews.overdue, tasksOverdue, tasksToday, meetingsToday,
       };
     }, { userId: session.userId, branchId: session.branchId, roles: session.roles });
@@ -64,6 +68,7 @@ export async function GET() {
     return NextResponse.json({
       scope: seesAll ? "firm" : session.mobile && roles.includes("branch_head") ? "branch" : "me",
       kpis: [
+        // null = the firm has no registrar data yet; the app shows "—", never ₹0.
         { key: "aum", label: "Total AUM", value: data.aum, format: "inr" },
         { key: "clients", label: "Active Clients", value: data.clients, format: "number" },
         { key: "sipBook", label: "Monthly SIP", value: data.sipBook, format: "inr" },

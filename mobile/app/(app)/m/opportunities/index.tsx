@@ -14,7 +14,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import { View, Pressable, ScrollView, StyleSheet } from "react-native";
-import { useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import { FlashList } from "@shopify/flash-list";
 import { Feather } from "@expo/vector-icons";
 import { toneColors, type Tone } from "../../../../src/theme";
@@ -54,12 +54,15 @@ export default function OpportunitiesList() {
   const [search, setSearch] = useState("");
   const [q, setQ] = useState("");
   const [picking, setPicking] = useState(false);
+  // Home's + "New opportunity" lands here with ?new=1 — straight to picking the client.
+  const newParam = useLocalSearchParams<{ new?: string }>().new;
   const [clientId, setClientId] = useState<string | null>(null);
   const [layout, setLayout] = useState<Layout>("list");
   useEffect(() => { const t = setTimeout(() => setQ(search), 300); return () => clearTimeout(t); }, [search]);
 
   const active = FILTERS.find((x) => x.key === filter)!;
   const { data, isLoading, isError, error, refetch, isRefetching } = useOpportunityBoard({ ...active.f, q });
+  useEffect(() => { if (newParam === "1" && data?.canWork) setPicking(true); }, [newParam, data?.canWork]);
   // The board's list endpoint ships with this app version; an older CRM server
   // answers 404. Each client's own Opportunities section works either way.
   const notOnServer = (error as any)?.status === 404;

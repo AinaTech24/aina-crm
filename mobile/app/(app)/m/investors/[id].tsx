@@ -67,7 +67,8 @@ export default function InvestorDetail() {
   const { id, opportunity, product } = useLocalSearchParams<{ id: string; opportunity?: string; product?: string }>();
   const router = useRouter();
   const { brand } = useBrand();
-  const caps = useMe().data?.capabilities;
+  const me = useMe();
+  const caps = me.data?.capabilities;
   const { data: d, isLoading, isError, error, refetch, isRefetching, dataUpdatedAt } = useInvestorFull(id);
   // No signal: show the copy saved on this phone (persisted cache, 24 h) instead of an error.
   const offline = useConnectivity((s) => !s.online);
@@ -278,6 +279,7 @@ export default function InvestorDetail() {
         <Button label="Edit client" variant="secondary" full icon={<Feather name="edit-2" size={15} color={palette.ink} />} onPress={() => { setActions(false); router.push(editHref() as any); }} style={{ marginBottom: spacing.sm }} />
         {/* Start work for this client: each form opens with the client already picked. */}
         {hasAnyCap(caps, ["task.edit.all", "task.edit.assigned"]) ? <Button label="New task" variant="secondary" full icon={<Feather name="check-square" size={15} color={palette.ink} />} onPress={() => { setActions(false); router.push(`/m/tasks/new?relatedInvestorId=${i.id}&name=${encodeURIComponent(i.name ?? "")}` as any); }} style={{ marginBottom: spacing.sm }} /> : null}
+        {(me.data?.user.roles ?? []).some((r) => ["owner", "branch_head", "rm", "ops", "back_office"].includes(r)) ? <Button label="Book business" variant="secondary" full icon={<Feather name="dollar-sign" size={15} color={palette.ink} />} onPress={() => { setActions(false); router.push(`/m/business-entries?create=1&investorId=${i.id}&name=${encodeURIComponent(i.name ?? "")}` as any); }} style={{ marginBottom: spacing.sm }} /> : null}
         {hasAnyCap(caps, ["review_meeting.manage.all", "review_meeting.manage.assigned"]) ? <Button label="Schedule meeting" variant="secondary" full icon={<Feather name="calendar" size={15} color={palette.ink} />} onPress={() => { setActions(false); router.push(`/m/review-meetings/new?investorId=${i.id}&name=${encodeURIComponent(i.name ?? "")}` as any); }} style={{ marginBottom: spacing.sm }} /> : null}
         {hasCap(caps, "service_request.manage") ? <Button label="Service request" variant="secondary" full icon={<Feather name="life-buoy" size={15} color={palette.ink} />} onPress={() => { setActions(false); router.push(`/m/service-requests/new?investorId=${i.id}&name=${encodeURIComponent(i.name ?? "")}` as any); }} style={{ marginBottom: spacing.sm }} /> : null}
         <Button label="Log activity" variant="secondary" full icon={<Feather name="edit-3" size={15} color={palette.ink} />} onPress={() => { setActions(false); router.push(`/m/activities/new?investorId=${i.id}&name=${encodeURIComponent(i.name ?? "")}` as any); }} style={{ marginBottom: spacing.sm }} />

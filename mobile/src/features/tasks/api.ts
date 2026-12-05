@@ -156,6 +156,8 @@ export function useTaskKpis(filters: TaskFilters) {
       api.get<TaskKpis>("/api/tasks/kpis", {
         q: filters.q || undefined, view: filters.view || undefined, priority: filters.priority || undefined,
         department: filters.department || undefined, assignee: filters.assignee || undefined,
+        // Every unfinished task (open, in progress, blocked) — what the list shows by default.
+        unfinished: "1",
       }),
     select: normalizeKpis,
     staleTime: 30_000,

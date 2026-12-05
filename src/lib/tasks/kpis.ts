@@ -15,6 +15,19 @@ export const taskKpiSelect = {
   slaRisk: sql<number>`count(*) filter (where ${tasks.status} = 'open' and ${tasks.slaDueAt} is not null and ${tasks.slaDueAt} < now() + interval '24 hours')::int`,
 } as const;
 
+/**
+ * The same four counts over every UNFINISHED task (open, in progress, blocked)
+ * — the mobile app's Tasks tab and Home, where "open" means "not done yet".
+ * The web page keeps taskKpiSelect.
+ */
+const UNFINISHED = sql`${tasks.status} in ('open','in_progress','blocked')`;
+export const taskKpiSelectUnfinished = {
+  open: sql<number>`count(*) filter (where ${UNFINISHED})::int`,
+  today: sql<number>`count(*) filter (where ${UNFINISHED} and ${tasks.dueAt}::date = current_date)::int`,
+  overdue: sql<number>`count(*) filter (where ${UNFINISHED} and ${tasks.dueAt} < ${TASK_TODAY_START})::int`,
+  slaRisk: sql<number>`count(*) filter (where ${UNFINISHED} and ${tasks.slaDueAt} is not null and ${tasks.slaDueAt} < now() + interval '24 hours')::int`,
+} as const;
+
 export type TaskKpis = { open: number; today: number; overdue: number; slaRisk: number };
 
 export function normalizeTaskKpis(row: any): TaskKpis {

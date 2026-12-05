@@ -49,7 +49,7 @@ export default function BusinessDashboard() {
   const refreshing = kpis.isRefetching || netSales.isRefetching || sip.isRefetching || pi.isRefetching;
 
   const byKey = (k: string): Kpi | undefined => kpis.data?.kpis?.find((x) => x.key === k);
-  const fmtKpi = (k?: Kpi) => (!k ? "—" : k.format === "inr" ? inr(k.value) : num0(k.value));
+  const fmtKpi = (k?: Kpi) => (!k || k.value == null ? "—" : k.format === "inr" ? inr(k.value) : num0(k.value));
   const kpiScope = kpis.data?.scope;
   const scope = kpiScope === "me" ? "Your book" : kpiScope === "branch" ? "Your branch" : kpiScope === "firm" ? "Firm-wide" : undefined;
 
