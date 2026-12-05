@@ -164,6 +164,19 @@ export default function Home() {
         )}
       </Animated.View>
 
+      {/* Clock-in nudge — only while the day is still unstarted, so it disappears
+          the moment it stops being useful rather than nagging all day. */}
+      {attendance.data && !todayAttendance?.clock_in_at && !OFF_DAY.has(String(todayAttendance?.status ?? "")) ? (
+        <Pressable style={styles.clockBanner} accessibilityRole="button" onPress={() => router.push("/m/attendance" as any)}>
+          <View style={styles.clockIcon}><Feather name="log-in" size={18} color={toneColors("success").fg} /></View>
+          <View style={{ flex: 1 }}>
+            <Text variant="body" style={{ fontWeight: fontWeight.semibold }}>You haven't clocked in</Text>
+            <Text variant="caption" tone="muted">Start your day</Text>
+          </View>
+          <Feather name="chevron-right" size={18} color={palette.faint} />
+        </Pressable>
+      ) : null}
+
       {manager || operations ? <Card style={{ marginTop: spacing.lg }}>
         <Text variant="subtitle">{manager ? (roles.includes("owner") ? "Firm overview" : "Your branch") : operations ? "Operations desk" : "Your day, in focus"}</Text>
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: spacing.md, marginTop: spacing.sm }}>
@@ -273,18 +286,6 @@ export default function Home() {
         </>
       ) : null}
 
-      {/* Clock-in nudge — only while the day is still unstarted, so it disappears
-          the moment it stops being useful rather than nagging all day. */}
-      {attendance.data && !todayAttendance?.clock_in_at && !OFF_DAY.has(String(todayAttendance?.status ?? "")) ? (
-        <Pressable style={styles.clockBanner} accessibilityRole="button" onPress={() => router.push("/m/attendance" as any)}>
-          <View style={styles.clockIcon}><Feather name="log-in" size={18} color={toneColors("success").fg} /></View>
-          <View style={{ flex: 1 }}>
-            <Text variant="body" style={{ fontWeight: fontWeight.semibold }}>You haven't clocked in</Text>
-            <Text variant="caption" tone="muted">Start your day</Text>
-          </View>
-          <Feather name="chevron-right" size={18} color={palette.faint} />
-        </Pressable>
-      ) : null}
 
       {!manager ? <>
       {/* Hero — book at a glance */}
@@ -603,7 +604,7 @@ function PlanGroup({ title, children }: { title: string; children: React.ReactNo
 }
 
 const styles = StyleSheet.create({
-  clockBanner: { flexDirection: "row", alignItems: "center", gap: spacing.md, marginTop: spacing.sm, backgroundColor: palette.successBg, borderRadius: radius.md, padding: spacing.md },
+  clockBanner: { flexDirection: "row", alignItems: "center", gap: spacing.md, marginTop: spacing.lg, backgroundColor: palette.successBg, borderRadius: radius.md, padding: spacing.md },
   clockIcon: { width: 38, height: 38, borderRadius: radius.pill, backgroundColor: palette.surface, alignItems: "center", justifyContent: "center" },
   createRow: { flexDirection: "row", alignItems: "center", gap: spacing.md, minHeight: 56, paddingVertical: spacing.sm },
   quickIcon: { width: 38, height: 38, borderRadius: radius.pill, backgroundColor: palette.brandLight, alignItems: "center", justifyContent: "center" },
