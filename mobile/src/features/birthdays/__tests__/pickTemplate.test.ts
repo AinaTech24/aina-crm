@@ -1,3 +1,4 @@
+jest.mock("../../../api/client", () => ({ api: { get: jest.fn(), post: jest.fn() } }));
 import { pickBirthdayTemplate } from "../api";
 
 describe("pickBirthdayTemplate", () => {
