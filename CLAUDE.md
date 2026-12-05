@@ -1062,6 +1062,9 @@ is chosen from the Client list, or the person is added there first (the ordinary
 a minor under their own or the guardian's PAN); the row keeps `investorId` and takes the client's gender and DOB. Names read
 off a document are marked "Not linked" and block Save until chosen; names a saved policy already held do not. The Insured
 address and Nominee columns are hidden (stored values are kept).
+**Relation fills itself** (`lib/insurance/member-relation.ts`, pure; `GET /api/insurance/member-relations`): each member's
+relation to the policyholder from the family mapping, nominee lists and a minor's guardian link, never from a name or age;
+unknown stays blank. Only blank or form-filled boxes are written; a typed relation stays.
 
 ## Policy upload → auto-fill (2026-11-05)
 

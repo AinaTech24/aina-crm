@@ -47,7 +47,7 @@ import {
   asksPolicyBasis, floaterValue, memberSumTotal, POLICY_BASIS_FLAG, POLICY_BASIS_LABEL, policyBasis,
 } from "@/lib/insurance/policy-basis";
 import {
-  keepLinks, memberName, MEMBERS_FROM_CLIENTS_FLAG, placeMember, rowsToLink, unlinkedNames, usesClientMembers,
+  fillRelations, keepLinks, memberName, MEMBERS_FROM_CLIENTS_FLAG, placeMember, rowsToLink, unlinkedNames, usesClientMembers,
 } from "@/lib/insurance/insured-members";
 import { MemberPickerDialog } from "@/components/insurance/MemberPickerDialog";
 import {
@@ -365,6 +365,31 @@ function NewInsuranceForm() {
       return { ...s, insuredMembers: [...cur, row] };
     });
   }
+  // The Relation box: each chosen client's relation to the policyholder, from the
+  // family mapping and the client master. Looked up again when either changes.
+  const filledRelations = useRef<Record<string, string>>({});
+  const holderId = investor?.id ?? "";
+  const memberIds = clientMembers
+    ? rowsOf("insuredMembers").flatMap((r) => (r?.investorId ? [String(r.investorId)] : [])).join(",")
+    : "";
+  useEffect(() => {
+    if (!holderId || !memberIds) return;
+    let live = true;
+    fetch(`/api/insurance/member-relations?holderId=${holderId}&memberIds=${memberIds}`, { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        if (!live || !j?.relations) return;
+        const before = filledRelations.current;
+        filledRelations.current = j.relations;
+        setDetails((s) => {
+          if (!Array.isArray(s.insuredMembers)) return s;
+          const rows = fillRelations(s.insuredMembers, j.relations, holderId, before);
+          return rows === s.insuredMembers ? s : { ...s, insuredMembers: rows };
+        });
+      })
+      .catch(() => { /* the box stays as it is — it can be typed */ });
+    return () => { live = false; };
+  }, [holderId, memberIds]);
   function addNomineeFromFamily(m: FamilyMemberLite, relation: string) {
     setDetails((s) => {
       const cur = (Array.isArray(s.nominees) ? s.nominees : []).filter(hasName);

@@ -58,6 +58,31 @@ export function rowsToLink(rows: MemberRow[], alreadySaved: Set<string>): number
   return rows.flatMap((r, i) => (!r?.investorId && memberName(r) && !alreadySaved.has(key(memberName(r))) ? [i] : []));
 }
 
+/**
+ * Put the looked-up relations on the rows. Only a blank box, a value the form
+ * filled itself (`filled`: investorId → relation), or "Self" left on someone who
+ * is no longer the policyholder is written; what a person typed stays.
+ */
+export function fillRelations(
+  rows: MemberRow[],
+  relations: Record<string, string>,
+  holderId: string,
+  filled: Record<string, string>,
+): MemberRow[] {
+  let changed = false;
+  const next = rows.map((r) => {
+    const id = r?.investorId ? String(r.investorId) : "";
+    if (!id) return r;
+    const cur = cellText(r.relation).trim();
+    const replaceable = cur === "" || cur === filled[id] || (cur === "Self" && id !== holderId);
+    const relation = relations[id] ?? "";
+    if (!replaceable || cur === relation) return r;
+    changed = true;
+    return { ...r, relation };
+  });
+  return changed ? next : rows;
+}
+
 export type NewMember = {
   name: string; dob: string; gender: string; pan: string;
   guardianName: string; guardianPan: string; phone: string; email: string;
