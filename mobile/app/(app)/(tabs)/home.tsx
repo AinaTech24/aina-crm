@@ -38,6 +38,7 @@ import { toast } from "../../../src/lib/toast";
 import { inr, initials, titleCase, fmtTime, num, arr, toNumber } from "../../../src/lib/format";
 import { SafeSection } from "../../../src/components/ErrorBoundaries";
 import { MyDayCard } from "../../../src/features/home/MyDayCard";
+import { useApprovals } from "../../../src/features/approvals/api";
 import { HomeHero } from "../../../src/features/home/HomeHero";
 import { spacing, palette, radius, fontWeight } from "../../../src/theme/tokens";
 import { toneColors, type Tone } from "../../../src/theme";
@@ -170,6 +171,7 @@ export default function Home() {
 
       {/* MY DAY — yesterday / today / tomorrow at a glance. */}
       <SafeSection label="my day"><MyDayCard /></SafeSection>
+      <ApprovalsBanner />
 
       {manager || operations ? <Card style={{ marginTop: spacing.lg }}>
         <Text variant="subtitle">{manager ? (roles.includes("owner") ? "Firm overview" : "Your branch") : operations ? "Operations desk" : "Your day, in focus"}</Text>
@@ -572,7 +574,24 @@ function PlanGroup({ title, children }: { title: string; children: React.ReactNo
   );
 }
 
+/** Something waits on my decision — claims, leave, task sign-offs. Hidden at zero. */
+function ApprovalsBanner() {
+  const router = useRouter();
+  const q = useApprovals();
+  const n = q.data?.items.length ?? 0;
+  if (!n) return null;
+  const tc = toneColors("warning");
+  return (
+    <Pressable accessibilityRole="button" onPress={() => router.push("/m/approvals" as any)} style={[styles.approvals, { backgroundColor: tc.bg, borderColor: tc.fg + "33" }]}>
+      <View style={[styles.roundIcon, { backgroundColor: palette.surface }]}><Feather name="check-circle" size={18} color={tc.fg} /></View>
+      <Text style={{ flex: 1, fontWeight: fontWeight.semibold, color: palette.ink }}>{n} {n === 1 ? "approval waits" : "approvals wait"} on you</Text>
+      <Feather name="chevron-right" size={18} color={tc.fg} />
+    </Pressable>
+  );
+}
+
 const styles = StyleSheet.create({
+  approvals: { flexDirection: "row", alignItems: "center", gap: spacing.md, marginTop: spacing.lg, padding: spacing.md, borderRadius: radius.lg, borderWidth: 1 },
   clockBanner: { flexDirection: "row", alignItems: "center", gap: spacing.md, marginTop: spacing.lg, backgroundColor: palette.successBg, borderRadius: radius.md, padding: spacing.md },
   clockIcon: { width: 38, height: 38, borderRadius: radius.pill, backgroundColor: palette.surface, alignItems: "center", justifyContent: "center" },
   createRow: { flexDirection: "row", alignItems: "center", gap: spacing.md, minHeight: 56, paddingVertical: spacing.sm },

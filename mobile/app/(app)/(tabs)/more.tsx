@@ -26,6 +26,7 @@ const WORK: MenuItem[] = [
   { key: "tasks", label: "Tasks & follow-ups", icon: "check-square", route: "/tasks" },
   { key: "business-entries", label: "Business entries", icon: "file-text", route: "/m/business-entries" },
   { key: "mobile-targets", label: "Targets & achievement", icon: "target", route: "/m/mobile-targets" },
+  { key: "approvals", label: "Approvals", icon: "check-circle", route: "/m/approvals" },
 ];
 const APP: MenuItem[] = [
   { key: "sync", label: "Offline sync", icon: "refresh-cw", route: "/sync" },
