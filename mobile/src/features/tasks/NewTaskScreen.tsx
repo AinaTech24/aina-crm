@@ -70,6 +70,7 @@ import { CollaboratorPicker } from "./CollaboratorPicker";
 import { cleanCollaborators } from "./collaborators";
 import { TASK_ATTACHMENTS_FLAG, addPickedFiles, fileSize, pickTaskFiles, uploadSummary, uploadTaskFiles, type PickSource, type PickedFile } from "./attachments";
 import { palette, radius, spacing, fontWeight } from "../../theme/tokens";
+import { toneColors, type Tone } from "../../theme";
 import { reminderIso } from "../../lib/due";
 import { arr, idStr, isObj, num as cnum, str } from "../work/coerce";
 import { parseDate } from "../../lib/format";
@@ -484,7 +485,7 @@ export function NewTaskScreen({ params }: { params: Record<string, string | unde
           </ScrollView>
         ) : null}
 
-        <CollapsibleSection open collapsible={false}>
+        <CollapsibleSection open collapsible={false} title="The task" icon="check-square" tone="brand">
           <Pick label={category === "general" ? "For client (optional)" : "For client"} value={client?.name} onPress={() => setPick("client")} onClear={client ? () => setClient(null) : undefined} />
           <TextField label="What needs doing" required value={title} onChangeText={(v) => { setTitle(v); setTitleTouched(true); }} />
 
@@ -516,22 +517,23 @@ export function NewTaskScreen({ params }: { params: Record<string, string | unde
             </>
           ) : (
             <>
+              <Text variant="label" tone="muted" style={{ marginBottom: spacing.xs }}>Kind</Text>
               <Segmented options={[{ key: "follow_up", label: "Follow-up" }, { key: "custom", label: "Custom" }]} value={kind} onChange={(v) => { typeTouched.current = true; setKind(v as any); }} />
               {kind === "custom" ? <View style={{ marginTop: spacing.md }}><TextField label="Kind of task" value={customType} onChangeText={(v) => { typeTouched.current = true; setCustomType(v); }} placeholder="e.g. Portfolio rebalance" /></View> : null}
             </>
           )}
         </CollapsibleSection>
 
-        <CollapsibleSection title="When & who" open={whenOpen} onToggle={() => setWhenOpen((v) => !v)} summary={whenSummary}>
+        <CollapsibleSection title="When & who" icon="clock" tone="info" open={whenOpen} onToggle={() => setWhenOpen((v) => !v)} summary={whenSummary}>
           <DateField label="Entry date" value={entryDate} onChange={setEntryDate} />
           <DueDateField label="Due" value={dueDate} onChange={setDueDate} extraChips={[{ label: "3 days", days: 3 }, { label: "1 week", days: 7 }]} />
           <SelectField label="Assign to" value={assigneeId} placeholder="Me" options={people} onChange={setAssigneeId} />
           <CollaboratorPicker label="Collaborators (optional)" value={collaboratorIds} onChange={setCollaboratorIds} people={people} exclude={assigneeId || me?.user?.id} />
           <Text variant="label" tone="muted" style={{ marginBottom: spacing.xs }}>Priority</Text>
-          <Segmented options={PRIORITIES} value={priority} onChange={(v) => { prioTouched.current = true; setPriority(v); }} />
+          <PriorityPicker value={priority} onChange={(v) => { prioTouched.current = true; setPriority(v); }} />
         </CollapsibleSection>
 
-        <CollapsibleSection title="More options" open={moreOpen} onToggle={() => setMoreOpen((v) => !v)} summary={moreSummary}>
+        <CollapsibleSection title="More options" icon="sliders" tone="violet" open={moreOpen} onToggle={() => setMoreOpen((v) => !v)} summary={moreSummary}>
           <TextField label="Description" value={description} onChangeText={setDescription} multiline />
           <SelectField label="Reminder" value={reminder} options={REMINDERS} onChange={setReminder} />
           <View style={styles.switchRow}>
@@ -558,7 +560,7 @@ export function NewTaskScreen({ params }: { params: Record<string, string | unde
         </CollapsibleSection>
 
         {filesOn ? (
-          <CollapsibleSection title="Attachments" open={filesOpen} onToggle={() => setFilesOpen((v) => !v)} summary={files.length ? `${files.length} file${files.length === 1 ? "" : "s"}` : "None"}>
+          <CollapsibleSection title="Attachments" icon="paperclip" tone="warning" open={filesOpen} onToggle={() => setFilesOpen((v) => !v)} summary={files.length ? `${files.length} file${files.length === 1 ? "" : "s"}` : "None"}>
             {files.map((f) => (
               <View key={`${f.name}|${f.size ?? ""}`} style={styles.item}>
                 <Feather name={f.mime.startsWith("image/") ? "image" : "file"} size={15} color={palette.muted} />
@@ -575,7 +577,7 @@ export function NewTaskScreen({ params }: { params: Record<string, string | unde
           </CollapsibleSection>
         ) : null}
 
-        <CollapsibleSection title="Sub-tasks" open={subOpen} onToggle={() => setSubOpen((v) => !v)} summary={subSummary}>
+        <CollapsibleSection title="Sub-tasks" icon="list" tone="success" open={subOpen} onToggle={() => setSubOpen((v) => !v)} summary={subSummary}>
           {checklist.map((c) => (
             <View key={c.id} style={styles.subtask}>
               <View style={styles.item}>
@@ -609,6 +611,30 @@ export function NewTaskScreen({ params }: { params: Record<string, string | unde
   );
 }
 
+const CATEGORY_ICON: Partial<Record<TaskCategory, React.ComponentProps<typeof Feather>["name"]>> = {
+  general: "check-square", financial: "trending-up", non_financial: "file-text", insurance: "shield",
+};
+const PRIORITY_TONE: Record<string, Tone> = { low: "neutral", normal: "info", high: "warning", urgent: "danger" };
+
+/** Priority as four chips, each in its own colour (urgent red, high amber). */
+function PriorityPicker({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  return (
+    <View style={{ flexDirection: "row", gap: spacing.sm, marginBottom: spacing.md }} accessibilityRole="radiogroup" accessibilityLabel="Priority">
+      {PRIORITIES.map((p) => {
+        const on = p.key === value;
+        const tc = toneColors(PRIORITY_TONE[p.key] ?? "neutral");
+        return (
+          <Pressable key={p.key} onPress={() => onChange(p.key)} accessibilityRole="radio" accessibilityState={{ checked: on }}
+            style={[styles.prio, on ? { backgroundColor: tc.bg, borderColor: tc.fg } : null]}>
+            <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: tc.fg }} />
+            <Text variant="label" style={{ color: on ? tc.fg : palette.muted, fontWeight: on ? fontWeight.bold : fontWeight.medium }} numberOfLines={1}>{p.label}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
 /** Type of task — the web's segmented control, wrapping to two rows when Insurance makes four. */
 function CategoryPicker({ options, value, onChange }: { options: Array<{ key: TaskCategory; label: string }>; value: TaskCategory; onChange: (c: TaskCategory) => void }) {
   return (
@@ -618,7 +644,8 @@ function CategoryPicker({ options, value, onChange }: { options: Array<{ key: Ta
         return (
           <Pressable key={o.key} onPress={() => onChange(o.key)} accessibilityRole="radio" accessibilityState={{ checked: on }}
             style={[styles.catItem, { minWidth: options.length > 3 ? "47%" : "30%" }, on && styles.catOn]}>
-            <Text variant="label" style={{ color: on ? palette.ink : palette.muted }} numberOfLines={1}>{o.label}</Text>
+            <Feather name={CATEGORY_ICON[o.key] ?? "check-square"} size={15} color={on ? palette.brand : palette.faint} />
+            <Text variant="label" style={{ color: on ? palette.brand : palette.muted }} numberOfLines={1}>{o.label}</Text>
           </Pressable>
         );
       })}
@@ -692,6 +719,7 @@ const styles = StyleSheet.create({
   item: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingVertical: spacing.sm, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: palette.lineSoft },
   rowBox: { borderWidth: 1, borderColor: palette.line, borderRadius: radius.md, padding: spacing.md, marginBottom: spacing.md, backgroundColor: palette.surface },
   catWrap: { flexDirection: "row", flexWrap: "wrap", gap: 3, backgroundColor: palette.surfaceSunken, borderRadius: radius.md, padding: 3 },
-  catItem: { flexGrow: 1, flexBasis: 0, alignItems: "center", paddingVertical: spacing.sm, borderRadius: radius.sm },
+  catItem: { flexGrow: 1, flexBasis: 0, alignItems: "center", gap: 3, paddingVertical: spacing.sm, borderRadius: radius.sm },
+  prio: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5, minHeight: 40, borderRadius: radius.pill, borderWidth: 1, borderColor: palette.line, backgroundColor: palette.surface },
   catOn: { backgroundColor: palette.surface, shadowColor: palette.shadow, shadowOpacity: 0.06, shadowRadius: 4, shadowOffset: { width: 0, height: 1 }, elevation: 1 },
 });

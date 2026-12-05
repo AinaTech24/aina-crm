@@ -9,6 +9,7 @@ import { View, Pressable, StyleSheet, type ViewStyle } from "react-native";
 import { Feather } from "@expo/vector-icons";
 import { Text } from "../ui/Text";
 import { palette, spacing, fontSize, fontWeight } from "../../theme/tokens";
+import { toneColors, type Tone } from "../../theme";
 
 export function CollapsibleSection({
   title,
@@ -19,8 +20,13 @@ export function CollapsibleSection({
   children,
   footer,
   style,
+  icon,
+  tone = "brand",
 }: {
   title?: string;
+  /** A small icon in a tinted circle before the title. */
+  icon?: React.ComponentProps<typeof Feather>["name"];
+  tone?: Tone;
   /** The folded line, e.g. "3 of 5 filled". */
   summary?: string;
   open: boolean;
@@ -33,6 +39,8 @@ export function CollapsibleSection({
 }) {
   const folds = collapsible && !!title && !!onToggle;
   const shown = !folds || open;
+  const tc = toneColors(tone);
+  const badge = icon ? <View style={[styles.icon, { backgroundColor: tc.bg }]}><Feather name={icon} size={14} color={tc.fg} /></View> : null;
   return (
     <View style={[styles.section, style]}>
       {folds ? (
@@ -43,14 +51,18 @@ export function CollapsibleSection({
           accessibilityState={{ expanded: shown }}
           accessibilityLabel={shown ? title : `${title}${summary ? `, ${summary}` : ""}`}
         >
+          {badge}
           <View style={{ flex: 1, gap: 2 }}>
-            <Text style={styles.title}>{title!.toUpperCase()}</Text>
-            {!shown && summary ? <Text variant="caption" tone="muted" numberOfLines={1}>{summary}</Text> : null}
+            <Text style={[styles.title, icon && { color: palette.ink70 }]}>{title!.toUpperCase()}</Text>
+            {!shown && summary ? <Text variant="caption" style={{ color: palette.ink70 }} numberOfLines={1}>{summary}</Text> : null}
           </View>
           <Feather name={shown ? "chevron-up" : "chevron-down"} size={18} color={palette.muted} />
         </Pressable>
       ) : title ? (
-        <Text style={[styles.title, { marginBottom: spacing.md }]}>{title.toUpperCase()}</Text>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm, marginBottom: spacing.md }}>
+          {badge}
+          <Text style={[styles.title, icon && { color: palette.ink70 }]}>{title.toUpperCase()}</Text>
+        </View>
       ) : null}
       {shown ? children : null}
       {footer}
@@ -70,6 +82,7 @@ const styles = StyleSheet.create({
   // 44pt tall, reaching into the card's padding so the visual stays compact.
   head: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 44, marginTop: -spacing.sm, marginBottom: -spacing.sm },
   headOpen: { marginBottom: spacing.xs },
+  icon: { width: 28, height: 28, borderRadius: 14, alignItems: "center", justifyContent: "center" },
   title: {
     fontSize: fontSize.xs,
     fontWeight: fontWeight.bold,
