@@ -57,7 +57,7 @@ export function LeadCard({ lead, onPress, onLongPress, compact }: { lead: Lead; 
       <View style={styles.line}>
         <Text variant="subtitle" numberOfLines={1} style={{ flex: 1 }}>{lead.name ?? "Lead"}</Text>
         <StatusPill label={leadStagePill(lead.stage)} tone={meta?.tone ?? "neutral"} size="sm" dot={false} />
-        <Text variant="subtitle" numberOfLines={1} style={amount === "—" ? { color: palette.muted } : undefined}>{amount}</Text>
+        {amount !== "—" ? <Text variant="subtitle" numberOfLines={1}>{amount}</Text> : null}
       </View>
       <View style={[styles.line, styles.sub]}>
         <Text variant="secondary" numberOfLines={1} style={{ flex: 1 }}>{sub || " "}</Text>

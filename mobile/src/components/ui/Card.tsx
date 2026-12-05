@@ -23,7 +23,10 @@ function baseStyle(padded: boolean, flat?: boolean): ViewStyle {
   return {
     backgroundColor: palette.surface,
     borderRadius: radius.lg,
-    padding: padded ? spacing.lg : 0,
+    // Only set when padded: a "padding: 0" here beats a caller's
+    // paddingHorizontal / paddingVertical on the web (shorthand vs longhand),
+    // which left every list row's text touching the card edge.
+    ...(padded ? { padding: spacing.lg } : {}),
     borderWidth: flat ? StyleSheet.hairlineWidth : 0,
     borderColor: palette.line,
     ...(flat ? {} : shadow.card),

@@ -8,17 +8,22 @@
 import React, { useState } from "react";
 import { View, Pressable, Text, StyleSheet } from "react-native";
 import { useRouter } from "expo-router";
-import { Feather } from "@expo/vector-icons";
+import { Feather, MaterialCommunityIcons } from "@expo/vector-icons";
 import { palette, TOUCH_MIN } from "../theme/tokens";
 import { HeaderProfileButton } from "./HeaderProfileButton";
 import { NotificationsSheet } from "../features/notifications/NotificationsSheet";
 import { useNotifications, unreadCount } from "../features/notifications/api";
+import { BirthdaysSheet } from "../features/birthdays/BirthdaysSheet";
+import { useBirthdays } from "../features/birthdays/api";
 
 export function HeaderActions() {
   const router = useRouter();
   const { data } = useNotifications();
   const unread = unreadCount(data);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [bdayOpen, setBdayOpen] = useState(false);
+  const bdays = useBirthdays();
+  const bdayToday = bdays.data?.today.length ?? 0;
   return (
     <View style={{ flexDirection: "row", alignItems: "center" }}>
       <Pressable
@@ -29,6 +34,20 @@ export function HeaderActions() {
         style={styles.btn}
       >
         <Feather name="search" size={20} color={palette.ink} />
+      </Pressable>
+      <Pressable
+        onPress={() => setBdayOpen(true)}
+        hitSlop={8}
+        accessibilityRole="button"
+        accessibilityLabel={bdayToday ? `Birthdays, ${bdayToday} today` : "Birthdays"}
+        style={styles.btn}
+      >
+        <MaterialCommunityIcons name="cake-variant-outline" size={22} color={palette.ink} />
+        {bdayToday > 0 ? (
+          <View style={[styles.badge, { backgroundColor: palette.brand }]}>
+            <Text style={styles.badgeTxt} allowFontScaling={false}>{bdayToday > 9 ? "9+" : bdayToday}</Text>
+          </View>
+        ) : null}
       </Pressable>
       <Pressable
         onPress={() => setNotifOpen(true)}
@@ -47,6 +66,7 @@ export function HeaderActions() {
       </Pressable>
       <HeaderProfileButton />
       <NotificationsSheet visible={notifOpen} onClose={() => setNotifOpen(false)} />
+      <BirthdaysSheet visible={bdayOpen} onClose={() => setBdayOpen(false)} />
     </View>
   );
 }

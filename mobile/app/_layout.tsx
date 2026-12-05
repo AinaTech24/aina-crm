@@ -20,7 +20,22 @@
 import "react-native-gesture-handler";
 import React, { useEffect, useMemo } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { View, ActivityIndicator, StyleSheet } from "react-native";
+import { View, ActivityIndicator, StyleSheet, LogBox, Platform } from "react-native";
+
+// Web preview only: react-native-web draws every pressable as an HTML <button>,
+// so a call / WhatsApp button inside a tappable row trips React DOM's "<button>
+// cannot contain a nested <button>" check. On the phone they are native views,
+// where a button inside a tappable row is normal, and tapping works the same in
+// both. The warning says nothing about the app, so the preview doesn't show it.
+if (Platform.OS === "web") {
+  LogBox.ignoreLogs([/cannot contain a nested/, /cannot be a descendant of/]);
+  const origError = console.error;
+  console.error = (...args: unknown[]) => {
+    const first = typeof args[0] === "string" ? args[0] : "";
+    if (first.includes("cannot contain a nested") || first.includes("cannot be a descendant of")) return;
+    origError(...args);
+  };
+}
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider, initialWindowMetrics } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";

@@ -11,7 +11,7 @@
  */
 
 import React from "react";
-import { View, Pressable, StyleSheet, ActivityIndicator } from "react-native";
+import { View, Pressable, StyleSheet, ActivityIndicator, Linking } from "react-native";
 import { useRouter } from "expo-router";
 import { Feather } from "@expo/vector-icons";
 import { Screen } from "../../../../src/components/ui/Screen";
@@ -25,7 +25,7 @@ import {
   useAttendance, useAttendanceSettings, useClock, findDay, isoDay, durationLabel, timeLabel,
   totalMinutes, isClockedIn, notClockedInYet, statusLabel, type AttendanceRow,
 } from "../../../../src/features/attendance/api";
-import { getCheckinLocation } from "../../../../src/features/activities/checkin";
+import { getPunchLocation, LOCATION_PROBLEM, mapUrl } from "../../../../src/features/attendance/location";
 import { useMe } from "../../../../src/api/me";
 import { toast } from "../../../../src/lib/toast";
 import { fmtDate, titleCase } from "../../../../src/lib/format";
@@ -35,14 +35,6 @@ import { ErrorState } from "../../../../src/components/states";
 import { errorMessage } from "../../../../src/lib/errors";
 
 const MANAGER_ROLES = ["owner", "branch_head"];
-
-/** GPS is a nicety: indoors, or with location off, a fix can take half a minute
- *  (plus the reverse-geocode call), and the punch used to wait for all of it. */
-const LOCATION_WAIT_MS = 6_000;
-const locationOrNull = () => Promise.race([
-  getCheckinLocation().catch(() => null),
-  new Promise<null>((resolve) => setTimeout(() => resolve(null), LOCATION_WAIT_MS)),
-]);
 
 export default function Attendance() {
   const me = useMe();
@@ -75,23 +67,45 @@ export default function Attendance() {
   const backIn = clockedIn && todayRow?.last_punch_kind === "in" && !!todayRow?.last_punch_at && todayRow.last_punch_at !== todayRow.clock_in_at;
   const todayStatus = todayRow ? statusLabel(todayRow, workEnd) : null;
 
-  const punch = async (action: "in" | "out") => {
-    if (busy || clock.isPending) return;
-    setBusy(true);
-    // Location is a nicety — never block the punch on it for long.
-    const loc = await locationOrNull();
+  // Location is recorded with every punch. If it can't be read, the screen
+  // says why and asks — never a silent punch without one. A firm that requires
+  // location (Attendance settings) gets no "without location" option.
+  const requireGeo = settings.data?.requireGeo === true;
+  const [locating, setLocating] = React.useState(false);
+  const [locProblem, setLocProblem] = React.useState<{ action: "in" | "out"; text: string } | null>(null);
+
+  const send = (action: "in" | "out", loc: { lat: number; lng: number } | null) => {
     clock.mutate(
       { action, ...(loc ? { lat: loc.lat, lng: loc.lng } : {}) },
       {
         onSuccess: (r) => {
           if (r?.error) return toast.error(r.error);
-          toast.success(action === "in" ? "Clocked in — have a good day" : "Clocked out");
+          setLocProblem(null);
+          toast.success(action === "in" ? (loc ? "Clocked in · location recorded" : "Clocked in") : (loc ? "Clocked out · location recorded" : "Clocked out"));
         },
         // The failure itself ("You're already clocked in.") is the global
         // mutation toast — a second one here showed it twice.
         onSettled: () => setBusy(false),
       }
     );
+  };
+
+  const punch = async (action: "in" | "out") => {
+    if (busy || clock.isPending) return;
+    setBusy(true);
+    setLocating(true);
+    setLocProblem(null);
+    const loc = await getPunchLocation();
+    setLocating(false);
+    if (loc.ok) return send(action, loc);
+    setBusy(false);
+    setLocProblem({ action, text: LOCATION_PROBLEM[loc.reason] });
+  };
+
+  const punchWithoutLocation = () => {
+    if (!locProblem || busy || clock.isPending) return;
+    setBusy(true);
+    send(locProblem.action, null);
   };
 
   // This month, from my rows.
@@ -145,7 +159,12 @@ export default function Attendance() {
                   accessibilityRole="button"
                   accessibilityLabel={clockedIn ? "Clock out" : "Clock in"}
                 >
-                  {busy || clock.isPending ? (
+                  {locating ? (
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm }}>
+                      <ActivityIndicator color={palette.white} />
+                      <Text style={styles.punchTxt}>Getting your location…</Text>
+                    </View>
+                  ) : busy || clock.isPending ? (
                     <ActivityIndicator color={palette.white} />
                   ) : (
                     <>
@@ -156,10 +175,30 @@ export default function Attendance() {
                 </Pressable>
               )}
 
-              {todayRow?.clock_in_lat ? (
-                <View style={styles.geoRow}>
-                  <Feather name="map-pin" size={12} color={palette.muted} />
-                  <Text variant="caption" tone="muted">Location recorded at clock-in</Text>
+              {locProblem ? (
+                <View style={styles.locWarn}>
+                  <View style={{ flexDirection: "row", gap: spacing.sm }}>
+                    <Feather name="map-pin" size={16} color={toneColors("warning").fg} style={{ marginTop: 2 }} />
+                    <Text variant="body" style={{ flex: 1, color: palette.ink }}>{locProblem.text}</Text>
+                  </View>
+                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: spacing.lg, marginTop: spacing.sm }}>
+                    <Pressable accessibilityRole="button" style={styles.linkBtn} onPress={() => punch(locProblem.action)}>
+                      <Text tone="brand" style={{ fontWeight: fontWeight.semibold }}>Try again</Text>
+                    </Pressable>
+                    {requireGeo ? null : (
+                      <Pressable accessibilityRole="button" style={styles.linkBtn} onPress={punchWithoutLocation}>
+                        <Text tone="muted">{locProblem.action === "in" ? "Clock in" : "Clock out"} without location</Text>
+                      </Pressable>
+                    )}
+                  </View>
+                  {requireGeo ? <Text variant="caption" tone="muted" style={{ marginTop: 4 }}>Your firm requires location for attendance.</Text> : null}
+                </View>
+              ) : null}
+
+              {todayRow?.clock_in_at ? (
+                <View style={{ marginTop: spacing.md, gap: 2 }}>
+                  <PunchPlace label="Clock-in" lat={todayRow.clock_in_lat} lng={todayRow.clock_in_lng} />
+                  {todayRow.clock_out_at ? <PunchPlace label="Clock-out" lat={todayRow.clock_out_lat} lng={todayRow.clock_out_lng} /> : null}
                 </View>
               ) : null}
             </Card>
@@ -249,6 +288,24 @@ function DayRow({ r, last, workEnd }: { r: AttendanceRow; last: boolean; workEnd
   );
 }
 
+/** Where a punch was made: a map link, or plainly "not recorded". */
+function PunchPlace({ label, lat, lng }: { label: string; lat: unknown; lng: unknown }) {
+  const url = mapUrl(lat, lng);
+  return (
+    <Pressable
+      accessibilityRole={url ? "link" : undefined}
+      disabled={!url}
+      onPress={() => { if (url) Linking.openURL(url).catch(() => {}); }}
+      style={styles.geoRow}
+    >
+      <Feather name="map-pin" size={12} color={url ? palette.brand : palette.faint} />
+      <Text variant="caption" style={{ color: url ? palette.brand : palette.muted }}>
+        {label} location {url ? "· view on map" : "not recorded"}
+      </Text>
+    </Pressable>
+  );
+}
+
 function Metric({ label, value }: { label: string; value: string }) {
   return <View style={{ flex: 1, alignItems: "center" }}><Text style={{ fontSize: 18, fontWeight: fontWeight.bold }} numberOfLines={1}>{value}</Text><Text variant="caption" tone="muted" numberOfLines={1}>{label}</Text></View>;
 }
@@ -257,11 +314,13 @@ function SectionLabel({ icon, text }: { icon: any; text: string }) {
 }
 
 const styles = StyleSheet.create({
+  locWarn: { marginTop: spacing.md, padding: spacing.md, borderRadius: radius.md, backgroundColor: toneColors("warning").bg },
+  linkBtn: { minHeight: 44, justifyContent: "center" },
   timer: { fontSize: 34, fontWeight: fontWeight.bold, letterSpacing: -0.6, marginTop: 6 },
   punchBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing.sm, borderRadius: radius.md, minHeight: 56, paddingVertical: spacing.lg, marginTop: spacing.lg },
   punchTxt: { color: palette.white, fontWeight: fontWeight.bold, fontSize: 16 },
   doneBox: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing.sm, borderRadius: radius.md, paddingVertical: spacing.lg, marginTop: spacing.lg },
-  geoRow: { flexDirection: "row", alignItems: "center", gap: 5, marginTop: spacing.md },
+  geoRow: { flexDirection: "row", alignItems: "center", gap: 5, minHeight: 32 },
   vline: { width: StyleSheet.hairlineWidth, height: 28, backgroundColor: palette.line },
   chips: { flexDirection: "row", gap: spacing.sm, marginTop: spacing.xl },
   row: { flexDirection: "row", alignItems: "center", gap: spacing.md, paddingVertical: spacing.md, paddingHorizontal: spacing.lg },

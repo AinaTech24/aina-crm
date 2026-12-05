@@ -79,9 +79,9 @@ export function useAttendance(params: { employee?: string; date?: string; from?:
 export function useAttendanceSettings() {
   return useQuery({
     queryKey: ["attendance-settings"],
-    queryFn: () => api.get<{ settings: { workStart?: string; workEnd?: string } }>("/api/attendance/settings").then((r) => {
+    queryFn: () => api.get<{ settings: { workStart?: string; workEnd?: string; requireGeo?: boolean } }>("/api/attendance/settings").then((r) => {
       const st: Record<string, unknown> = r?.settings && typeof r.settings === "object" ? r.settings : {};
-      return { workStart: strOrNull(st.workStart) ?? undefined, workEnd: strOrNull(st.workEnd) ?? undefined };
+      return { workStart: strOrNull(st.workStart) ?? undefined, workEnd: strOrNull(st.workEnd) ?? undefined, requireGeo: st.requireGeo === true };
     }),
     staleTime: 10 * 60_000,
   });
@@ -147,12 +147,15 @@ export function durationLabel(row: AttendanceRow | undefined, now = Date.now()):
   if (!row) return "—";
   // Closed sessions, plus the one running now (from the last clock-in).
   let mins = toNumberOrNull(row.total_minutes) ?? 0;
-  if (isClockedIn(row)) {
+  // Only TODAY's open session is running. A past day nobody clocked out of is
+  // a missed punch, not 400 hours of work.
+  const running = isClockedIn(row) && String(row.attendance_date).slice(0, 10) === isoDay(new Date(now));
+  if (running) {
     const since = row.last_punch_kind === "in" && row.last_punch_at ? row.last_punch_at : row.clock_in_at;
     const started = since ? (parseDate(since)?.getTime() ?? NaN) : NaN;
     if (isFinite(started)) mins += Math.max(0, Math.round((now - started) / 60000));
   }
-  if (!mins) return "—";
+  if (!mins) return running ? "0m" : "—";
   const h = Math.floor(mins / 60);
   const m = mins % 60;
   return h > 0 ? `${h}h ${m}m` : `${m}m`;
