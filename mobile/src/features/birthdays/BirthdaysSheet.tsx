@@ -5,9 +5,11 @@
  * the client's timeline. A row opens the client. Below them, this week's
  * investment anniversaries (from My day's touchpoints) with their own wish —
  * Home's separate "This week · wish your clients" list was folded in here.
+ * "Wish all" sends the firm's APPROVED birthday template to everyone left on
+ * Today, one dispatch() each (consent + compliance gate), after a confirm.
  */
 import React from "react";
-import { View, Pressable, StyleSheet, ScrollView } from "react-native";
+import { View, Pressable, StyleSheet, ScrollView, Alert } from "react-native";
 import { useRouter } from "expo-router";
 import { Feather } from "@expo/vector-icons";
 import { BottomSheet } from "../../components/ui/BottomSheet";
@@ -17,8 +19,11 @@ import { toast } from "../../lib/toast";
 import { openWhatsApp } from "../activities/whatsapp";
 import { palette, spacing, radius, fontWeight } from "../../theme/tokens";
 import { toneColors } from "../../theme";
-import { useBirthdays, wishText, birthdayLabel, anniversaryText, type BirthdayBucket, type BirthdayItem } from "./api";
+import { useBirthdays, pickBirthdayTemplate, wishText, birthdayLabel, anniversaryText, type BirthdayBucket, type BirthdayItem } from "./api";
 import { useMyDay, type Touchpoint } from "../dashboard/api";
+import { useInvestorTemplates } from "../investors/api";
+import { api } from "../../api/client";
+
 
 /** This week's investment anniversaries — My day's touchpoints, soonest first. */
 export function useAnniversaries(): Touchpoint[] {
@@ -33,6 +38,7 @@ export function BirthdaysSheet({ visible, onClose }: { visible: boolean; onClose
   const [tab, setTab] = React.useState<BirthdayBucket | null>(null);
   const [wished, setWished] = React.useState<Set<string>>(new Set());
   const annivs = useAnniversaries();
+  const [sending, setSending] = React.useState(false);
 
   const b = data ?? { today: [], tomorrow: [], past: [] };
   const firstWithPeople: BirthdayBucket = b.today.length ? "today" : b.tomorrow.length ? "tomorrow" : b.past.length ? "past" : "today";
@@ -40,6 +46,41 @@ export function BirthdaysSheet({ visible, onClose }: { visible: boolean; onClose
   const rows = b[current];
 
   React.useEffect(() => { if (!visible) setTab(null); }, [visible]);
+
+  // Templates are firm-wide; any of today's clients reads the list.
+  const tpls = useInvestorTemplates(b.today[0]?.id ?? "", visible && b.today.length > 0);
+  const tpl = pickBirthdayTemplate(Array.isArray(tpls.data) ? tpls.data : tpls.data?.templates);
+  const pending = b.today.filter((it) => !wished.has(it.id));
+
+  const wishAll = () => {
+    if (!tpl || !pending.length) return;
+    const how = tpl.channel === "whatsapp" ? "WhatsApp" : "email";
+    Alert.alert(
+      `Wish ${pending.length} ${pending.length === 1 ? "client" : "clients"}?`,
+      `Sends "${tpl.name}" by ${how} to everyone on Today. Clients who opted out are skipped.`,
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Send",
+          onPress: async () => {
+            setSending(true);
+            let sent = 0, skipped = 0;
+            const done = new Set(wished);
+            for (const it of pending) {
+              try {
+                await api.post(`/api/investors/${it.id}/dispatch`, { channel: tpl.channel, templateKey: tpl.key });
+                sent++; done.add(it.id);
+              } catch { skipped++; }
+            }
+            setWished(done);
+            setSending(false);
+            if (sent) toast.success(`Wished ${sent}${skipped ? ` · ${skipped} skipped` : ""}`);
+            else toast.error("None sent — check consent and mobile numbers");
+          },
+        },
+      ],
+    );
+  };
 
   const openClient = (it: BirthdayItem) => {
     onClose();
@@ -69,6 +110,19 @@ export function BirthdaysSheet({ visible, onClose }: { visible: boolean; onClose
         value={current}
         onChange={setTab}
       />
+
+      {current === "today" && tpl && pending.length > 1 ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Wish all ${pending.length} clients`}
+          disabled={sending}
+          onPress={wishAll}
+          style={[styles.wishAll, sending && { opacity: 0.6 }]}
+        >
+          <Feather name="gift" size={15} color={palette.white} />
+          <Text style={{ color: palette.white, fontWeight: fontWeight.bold }}>{sending ? "Sending…" : `Wish all ${pending.length}`}</Text>
+        </Pressable>
+      ) : null}
 
       {isLoading ? (
         <Text variant="body" tone="muted" style={styles.empty}>Loading…</Text>
@@ -153,5 +207,6 @@ const styles = StyleSheet.create({
   wishBtn: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 36, paddingHorizontal: spacing.md, borderRadius: radius.pill, backgroundColor: toneColors("success").bg },
   annHead: { flexDirection: "row", alignItems: "center", gap: spacing.sm, marginBottom: spacing.xs },
   annIcon: { width: 22, height: 22, borderRadius: 11, alignItems: "center", justifyContent: "center" },
+  wishAll: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, minHeight: 44, borderRadius: radius.pill, backgroundColor: toneColors("success").fg, marginTop: spacing.md },
   wished: { flexDirection: "row", alignItems: "center", gap: 4, minHeight: 36, paddingHorizontal: spacing.sm },
 });

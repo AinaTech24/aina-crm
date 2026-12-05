@@ -54,3 +54,10 @@ export function anniversaryText(name: string | null, years: number | null): stri
   const first = (name ?? "").trim().split(/\s+/)[0] || "there";
   return `Dear ${first}, congratulations on ${years ?? ""} ${years === 1 ? "year" : "years"} of your investment journey with us! 🎊 Thank you for your continued trust.`;
 }
+
+type Tpl = { key: string; channel: string; name: string };
+/** The firm's approved birthday template — WhatsApp first, else email. */
+export function pickBirthdayTemplate(list: Tpl[] | undefined): Tpl | null {
+  const bday = (list ?? []).filter((t) => /birth/i.test(`${t.key} ${t.name}`));
+  return bday.find((t) => t.channel === "whatsapp") ?? bday.find((t) => t.channel === "email") ?? null;
+}
