@@ -20,7 +20,7 @@ import { ScreenHeader } from "../../../../src/components/ui/ScreenHeader";
 import { SearchBar } from "../../../../src/components/ui/SearchBar";
 import { BottomSheet } from "../../../../src/components/ui/BottomSheet";
 import { FAB } from "../../../../src/components/ui/FAB";
-import { PermissionDeniedState } from "../../../../src/components/states";
+import { PermissionDeniedState, EmptyState, SearchEmptyState } from "../../../../src/components/states";
 import { LoadError } from "../../../../src/features/investors/LoadError";
 import { useRiskRegister, useRiskCaps } from "../../../../src/features/risk-profiles/api";
 import { RISK_BUCKETS, parseRiskBucket, type RiskBucket } from "../../../../src/features/risk-profiles/rules";
@@ -117,9 +117,7 @@ export default function RiskProfilesList() {
           onEndReached={book.loadMore}
           onEndReachedThreshold={0.4}
           ListEmptyComponent={
-            <Text variant="body" tone="muted" style={{ textAlign: "center", marginTop: spacing["2xl"] }}>
-              {q ? `No client matching “${q}” in this list.` : combined ? "No client here." : EMPTY[tabs[0]]}
-            </Text>
+            q ? <SearchEmptyState query={q} /> : <EmptyState icon="shield" title={combined ? "No client here" : "All clear"} message={combined ? undefined : EMPTY[tabs[0]]} />
           }
           renderItem={({ item }) => <RiskRowCard r={item} onPress={() => router.push(`/m/risk-profiles/${item.id}` as any)} />}
         />

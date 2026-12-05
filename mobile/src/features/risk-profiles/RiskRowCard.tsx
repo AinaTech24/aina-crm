@@ -58,9 +58,14 @@ export function MinorBadge() {
 
 export function RiskRowCard({ r, onPress }: { r: RiskRow; onPress: () => void }) {
   const pill = bucketPill(r.bucket);
+  const tc = toneColors(pill.tone);
+  const initials = (r.name || "?").trim().split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? "").join("");
   return (
-    <Card onPress={onPress} style={{ marginBottom: spacing.sm }}>
+    <Card onPress={onPress} style={{ marginBottom: spacing.sm, borderLeftWidth: 3, borderLeftColor: tc.fg }}>
       <View style={styles.top}>
+        <View style={[styles.avatar, { backgroundColor: tc.bg }]}>
+          <Text style={{ color: tc.fg, fontWeight: fontWeight.bold, fontSize: 13 }}>{initials}</Text>
+        </View>
         <View style={{ flex: 1, minWidth: 0 }}>
           <View style={styles.nameRow}>
             <Text variant="subtitle" numberOfLines={1} style={{ flexShrink: 1 }}>{r.name || "Unnamed client"}</Text>
@@ -70,7 +75,7 @@ export function RiskRowCard({ r, onPress }: { r: RiskRow; onPress: () => void })
         </View>
         <StatusPill label={pill.label} tone={pill.tone} size="sm" />
       </View>
-      <View style={styles.meta}>
+      <View style={[styles.meta, { marginLeft: 36 + spacing.sm }]}>
         <CategoryChip category={r.category} provisional={r.provisional} />
         {r.score != null ? <Text variant="caption" tone="muted">Score {r.score}</Text> : null}
         <Text variant="caption" tone="muted">{r.signedAt ? `Signed ${fmtDate(r.signedAt)}` : "Not yet signed"}</Text>
@@ -82,6 +87,7 @@ export function RiskRowCard({ r, onPress }: { r: RiskRow; onPress: () => void })
 
 const styles = StyleSheet.create({
   top: { flexDirection: "row", alignItems: "flex-start", gap: spacing.sm },
+  avatar: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },
   nameRow: { flexDirection: "row", alignItems: "center", gap: spacing.xs },
   mono: { fontFamily: Platform.select({ ios: "Menlo", default: "monospace" }), marginTop: 2 },
   meta: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: spacing.sm, marginTop: spacing.sm },

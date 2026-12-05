@@ -122,10 +122,12 @@ function EffortRowView({ row, last }: { row: EffortRow; last: boolean }) {
   return (
     <View style={[styles.effRow, !last && styles.divider]}>
       <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-        <Text variant="body" numberOfLines={1} style={{ flex: 1 }}>{row.label}</Text>
-        <Text variant="caption" style={{ color: palette.ink, fontWeight: fontWeight.semibold }}>
-          {actual}{planned > 0 ? <Text variant="caption" tone="faint"> / {planned}</Text> : null}
-        </Text>
+        <Text variant="label" numberOfLines={2} style={{ flex: 1, color: actual > 0 ? palette.ink : palette.ink70, paddingRight: spacing.sm }}>{row.label}</Text>
+        <View style={[styles.count, { backgroundColor: actual > 0 ? toneColors(planned > 0 ? tone : "brand").bg : palette.surfaceSunken }]}>
+          <Text variant="caption" style={{ color: actual > 0 ? toneColors(planned > 0 ? tone : "brand").fg : palette.faint, fontWeight: fontWeight.bold }}>
+            {actual}{planned > 0 ? <Text variant="caption" tone="faint"> / {planned}</Text> : null}
+          </Text>
+        </View>
       </View>
       {planned > 0 ? <View style={styles.track}><View style={[styles.fill, { width: `${Math.max(2, pct)}%`, backgroundColor: toneColors(tone).fg }]} /></View> : null}
     </View>
@@ -151,4 +153,5 @@ const styles = StyleSheet.create({
   divider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: palette.line },
   track: { height: 6, borderRadius: 3, backgroundColor: palette.surfaceSunken, overflow: "hidden" },
   fill: { height: 6, borderRadius: 3 },
+  count: { minWidth: 32, height: 24, borderRadius: 12, paddingHorizontal: 8, alignItems: "center", justifyContent: "center" },
 });
