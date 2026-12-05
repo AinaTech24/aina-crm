@@ -17,8 +17,10 @@ import { palette, spacing, fontWeight } from "../../theme/tokens";
 import { toneColors } from "../../theme";
 import { useTeam } from "./api";
 
-export function ChangeRmSheet({ visible, onClose, subject, id, currentId }: {
-  visible: boolean; onClose: () => void; subject: "investor" | "lead"; id: string; currentId?: string | null;
+export function ChangeRmSheet({ visible, onClose, subject, id, currentId, title, onPick }: {
+  visible: boolean; onClose: () => void; subject?: "investor" | "lead"; id?: string; currentId?: string | null;
+  /** Any other "pick a team member" (e.g. bulk reassign tasks): called instead of saving. */
+  title?: string; onPick?: (userId: string, name: string) => void;
 }) {
   const qc = useQueryClient();
   const team = useTeam();
@@ -41,7 +43,7 @@ export function ChangeRmSheet({ visible, onClose, subject, id, currentId }: {
   });
 
   return (
-    <BottomSheet visible={visible} onClose={onClose} title={subject === "investor" ? "Change RM" : "Change owner"}>
+    <BottomSheet visible={visible} onClose={onClose} title={title ?? (subject === "investor" ? "Change RM" : "Change owner")}>
       <SearchBar value={q} onChangeText={setQ} placeholder="Search the team…" />
       <ScrollView style={{ maxHeight: 380, marginTop: spacing.sm }} nestedScrollEnabled keyboardShouldPersistTaps="handled">
         {team.isLoading ? <Text tone="muted" style={{ padding: spacing.lg }}>Loading…</Text> : null}
@@ -54,7 +56,7 @@ export function ChangeRmSheet({ visible, onClose, subject, id, currentId }: {
               accessibilityRole="button"
               accessibilityLabel={`Assign to ${m.name}`}
               disabled={cur || save.isPending}
-              onPress={() => save.mutate(m.id)}
+              onPress={() => (onPick ? (onPick(m.id, m.name ?? ""), onClose()) : save.mutate(m.id))}
               style={({ pressed }) => [styles.row, pressed && { backgroundColor: palette.surfaceSunken }]}
             >
               <View style={[styles.avatar, { backgroundColor: tc.bg }]}><Text style={{ color: tc.fg, fontWeight: fontWeight.bold, fontSize: 12 }}>{initials(m.name)}</Text></View>

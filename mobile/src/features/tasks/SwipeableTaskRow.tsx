@@ -60,7 +60,7 @@ export async function undoTaskChange(qc: QueryClient, taskId: string, plan: Task
   }
 }
 
-export function SwipeableTaskRow({ task, hintCandidate }: { task: Task; /** The first open row: carries the one-time swipe hint. */ hintCandidate?: boolean }) {
+export function SwipeableTaskRow({ task, hintCandidate, onLongPress }: { task: Task; /** The first open row: carries the one-time swipe hint. */ hintCandidate?: boolean; /** Long-press starts bulk select. */ onLongPress?: () => void }) {
   const router = useRouter();
   const qc = useQueryClient();
   const ref = useRef<SwipeableMethods>(null);
@@ -68,7 +68,7 @@ export function SwipeableTaskRow({ task, hintCandidate }: { task: Task; /** The 
   // FlashList recycles rows: a row left open must not open on another task.
   useEffect(() => { ref.current?.reset(); }, [task.id]);
   const open = () => router.push(`/m/tasks/${task.id}` as any);
-  if (!OPEN.has(task.status ?? "open")) return <TaskCard task={task} onPress={open} />;
+  if (!OPEN.has(task.status ?? "open")) return <TaskCard task={task} onPress={open} onLongPress={onLongPress} />;
 
   const clientId = task.relatedInvestorId ?? (task.subjectType === "investor" ? task.subjectId : null);
   const leadId = task.relatedLeadId ?? (task.subjectType === "lead" ? task.subjectId : null);
@@ -142,7 +142,7 @@ export function SwipeableTaskRow({ task, hintCandidate }: { task: Task; /** The 
             else if (a === "record") openRecord();
           }}
         >
-          <TaskCard task={task} onPress={open} />
+          <TaskCard task={task} onPress={open} onLongPress={onLongPress} />
         </View>
       </ReanimatedSwipeable>
     </View>

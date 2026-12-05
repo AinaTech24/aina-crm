@@ -90,7 +90,7 @@ export interface TaskFilters {
   view?: "" | "to_me" | "by_me" | "kanban";
   /** "mine" = awaiting MY sign-off (the web's "Awaiting my approval" view). */
   approval?: "" | "pending" | "mine";
-  sort?: "created" | "created_asc" | "due" | "due_desc" | "priority";
+  sort?: "created" | "created_asc" | "due" | "due_desc" | "priority" | "sla";
   created_from?: string;
   created_to?: string;
 }

@@ -29,7 +29,11 @@ function subjectLine(task: Task): string {
   return [subj, task.type ? titleCase(task.type) : null, task.department ? titleCase(task.department) : null].filter(Boolean).join(" · ");
 }
 
-export function TaskCard({ task, onPress, compact }: { task: Task; onPress: () => void; compact?: boolean }) {
+export function TaskCard({ task, onPress, onLongPress, compact, selected }: {
+  task: Task; onPress: () => void; onLongPress?: () => void; compact?: boolean;
+  /** Bulk select: true / false shows a tick circle in place of the type icon. */
+  selected?: boolean;
+}) {
   const status = taskStatusBadge(task.status);
   const priTone = TASK_PRIORITY_TONE[task.priority ?? ""] ?? "neutral";
   const rail = toneColors(priTone).fg;
@@ -57,12 +61,18 @@ export function TaskCard({ task, onPress, compact }: { task: Task; onPress: () =
   }
 
   return (
-    <Card onPress={onPress} style={{ marginBottom: spacing.md, overflow: "hidden" }}>
+    <Card onPress={onPress} onLongPress={onLongPress} style={{ marginBottom: spacing.md, overflow: "hidden", ...(selected ? { borderWidth: 2, borderColor: palette.brand } : null) }}>
       <View style={[styles.rail, { backgroundColor: rail }]} />
       <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.md, paddingLeft: spacing.sm }}>
+        {selected !== undefined ? (
+          <View accessibilityLabel={selected ? "Selected" : "Not selected"} style={[styles.icon, { backgroundColor: selected ? palette.brand : palette.surfaceSunken, borderWidth: selected ? 0 : 1.5, borderColor: palette.line }]}>
+            {selected ? <Feather name="check" size={18} color={palette.white} /> : null}
+          </View>
+        ) : (
         <View style={[styles.icon, { backgroundColor: done ? toneColors("success").bg : toneColors(hot ? priTone : "info").bg }]}>
           <Feather name={done ? "check" : TYPE_ICON[task.type ?? "other"] ?? "check-square"} size={18} color={done ? palette.success : toneColors(hot ? priTone : "info").fg} />
         </View>
+        )}
         <View style={{ flex: 1, gap: 3 }}>
           <Text variant="subtitle" numberOfLines={2} style={done ? { textDecorationLine: "line-through", color: palette.faint } : undefined}>{task.title ?? "Task"}</Text>
           {subjectLine(task) ? <Text variant="caption" tone="muted" numberOfLines={1}>{subjectLine(task)}</Text> : null}

@@ -14,6 +14,8 @@ import { router as navRouter } from "expo-router";
 import React, { useState, useEffect, useMemo } from "react";
 import { View, Pressable, StyleSheet, ActivityIndicator } from "react-native";
 import { FlashList } from "@shopify/flash-list";
+import { useMe } from "../../../src/api/me";
+import { ChangeRmSheet } from "../../../src/features/team/ChangeRmSheet";
 import { useRouter, useLocalSearchParams } from "expo-router";
 import { Feather } from "@expo/vector-icons";
 import { SearchBar } from "../../../src/components/ui/SearchBar";
@@ -70,6 +72,10 @@ export default function TasksTab() {
   // Home's "Overdue tasks" opens the same list it counted: To me · Overdue.
   useEffect(() => { if (params.view === "to_me" || params.view === "by_me") setView(params.view as TaskView); }, [params.view]);
   const [filters, setFilters] = useState<UiTaskFilters>({ ...EMPTY_TASK_FILTERS });
+  // Operations works a queue: breached SLAs first, then today's (until they pick another sort).
+  const roles = useMe().data?.user.roles;
+  const opsDesk = !!roles?.some((r) => r === "ops" || r === "back_office" || r === "service_team");
+  useEffect(() => { if (opsDesk) setFilters((f) => (f.sort === "created" ? { ...f, sort: "sla" } : f)); }, [opsDesk]);
   const [sheetOpen, setSheetOpen] = useState(false);
   const debounced = useDebounced(search);
   const rmOptions = useTeam().data?.rows ?? [];
@@ -120,6 +126,36 @@ export default function TasksTab() {
 
   const toggleDue = (d: Due) => setDue((cur) => (cur === d ? "" : d));
 
+  // Bulk select: long-press a row, tap others, then Complete / Reassign / Snooze.
+  const [picked, setPicked] = useState<Set<string> | null>(null);
+  const [assignOpen, setAssignOpen] = useState(false);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const togglePick = (id: string) => setPicked((s) => {
+    const n = new Set(s ?? []);
+    if (n.has(id)) n.delete(id); else n.add(id);
+    return n;
+  });
+  const bulk = async (action: "status" | "assign" | "reschedule", value: string, done: string) => {
+    if (!picked?.size) return;
+    setBulkBusy(true);
+    try {
+      const r: any = await api.post("/api/tasks/bulk", { ids: [...picked], action, value });
+      const n = Number(r?.updated) || 0, gated = Number(r?.sentForApproval) || 0;
+      toast.success(`${done} ${n}${gated ? ` · ${gated} sent for approval` : ""}`);
+      setPicked(null);
+    } catch (e: any) {
+      toast.error(e?.message ?? "Couldn't update the tasks");
+    } finally {
+      setBulkBusy(false);
+      refreshTaskQueries(qc);
+    }
+  };
+  /** Snooze = tomorrow 10:00 India time. */
+  const snoozeTo = () => {
+    const d = new Date(Date.now() + 330 * 60_000 + 86_400_000).toISOString().slice(0, 10);
+    return new Date(`${d}T10:00:00+05:30`).toISOString();
+  };
+
   const header = (
     <View style={styles.controls}>
       {/* The board's column chips carry the counts there, and "due" does not
@@ -140,6 +176,11 @@ export default function TasksTab() {
           <Text style={{ fontWeight: fontWeight.medium, color: activeCount ? palette.brand : palette.ink }}>Filter & sort{activeCount ? ` · ${activeCount}` : ""}</Text>
         </Pressable>
         {activeCount > 0 ? <Pressable onPress={() => setFilters({ ...EMPTY_TASK_FILTERS })} hitSlop={8}><Text variant="caption" style={{ color: palette.danger }}>Clear</Text></Pressable> : null}
+        {!isKanban && tasks.length ? (
+          <Pressable accessibilityRole="button" onPress={() => setPicked((s) => (s ? null : new Set()))} hitSlop={8} style={{ minHeight: 36, justifyContent: "center", paddingHorizontal: spacing.xs }}>
+            <Text style={{ fontWeight: fontWeight.medium, color: picked ? palette.danger : palette.brand }}>{picked ? "Cancel" : "Select"}</Text>
+          </Pressable>
+        ) : null}
         <LayoutSwitch value={layout} onChange={setLayout} />
       </View>
     </View>
@@ -181,7 +222,10 @@ export default function TasksTab() {
             data={tasks}
             keyExtractor={(t) => t.id}
             // Swipe right to complete, left to snooze or open the client / lead.
-            renderItem={({ item }) => <SwipeableTaskRow task={item} hintCandidate={item.id === hintId} />}
+            renderItem={({ item }) => picked
+              ? <TaskCard task={item} selected={picked.has(item.id)} onPress={() => togglePick(item.id)} onLongPress={() => togglePick(item.id)} />
+              : <SwipeableTaskRow task={item} hintCandidate={item.id === hintId} onLongPress={() => togglePick(item.id)} />}
+            extraData={picked}
             {...ch.listProps}
             ListHeaderComponent={ch.spacer}
             contentContainerStyle={{ paddingHorizontal: spacing.lg, paddingBottom: 96 }}
@@ -197,7 +241,20 @@ export default function TasksTab() {
           <CollapsingHeader controller={ch} style={{ paddingHorizontal: spacing.lg }}>{header}</CollapsingHeader>
         </View>
       )}
-      <FAB label="New task" onPress={() => router.push("/m/tasks/new" as any)} />
+      {picked && !isKanban ? (
+        <View style={styles.bulkBar}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Cancel selection" onPress={() => setPicked(null)} hitSlop={8} style={styles.bulkX}>
+            <Feather name="x" size={18} color={palette.white} />
+          </Pressable>
+          <Text style={{ color: palette.white, fontWeight: fontWeight.bold, flex: 1 }}>{picked.size ? `${picked.size} selected` : "Tap tasks"}</Text>
+          <BulkBtn icon="check" label="Done" disabled={bulkBusy || !picked.size} onPress={() => bulk("status", "completed", "Completed")} />
+          <BulkBtn icon="user" label="Assign" disabled={bulkBusy || !picked.size} onPress={() => setAssignOpen(true)} />
+          <BulkBtn icon="clock" label="Tomorrow" disabled={bulkBusy || !picked.size} onPress={() => bulk("reschedule", snoozeTo(), "Moved to tomorrow:")} />
+        </View>
+      ) : (
+        <FAB label="New task" onPress={() => router.push("/m/tasks/new" as any)} />
+      )}
+      <ChangeRmSheet visible={assignOpen} onClose={() => setAssignOpen(false)} title={`Assign ${picked?.size ?? 0} tasks to`} onPick={(uid) => bulk("assign", uid, "Reassigned")} />
       <UndoToastHost />
       <TaskFilters visible={sheetOpen} onClose={() => setSheetOpen(false)} value={filters} onApply={setFilters} rmOptions={rmOptions} />
     </View>
@@ -205,6 +262,15 @@ export default function TasksTab() {
 }
 
 /** "Ravi +2" — the assignee and how many collaborators work on it with them (CRM 0301). */
+function BulkBtn({ icon, label, onPress, disabled }: { icon: React.ComponentProps<typeof Feather>["name"]; label: string; onPress: () => void; disabled?: boolean }) {
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={disabled} onPress={onPress} style={[styles.bulkBtn, disabled && { opacity: 0.5 }]}>
+      <Feather name={icon} size={16} color={palette.white} />
+      <Text variant="caption" style={{ color: palette.white, fontWeight: fontWeight.semibold }}>{label}</Text>
+    </Pressable>
+  );
+}
+
 function withWorkers(t: Task): string | null {
   const n = collaboratorsOf(t).filter((id) => id !== t.assigneeId).length;
   return t.assignee ? `${t.assignee}${n ? ` +${n}` : ""}` : n ? `+${n}` : null;
@@ -219,6 +285,9 @@ function toneColor(t: string): string {
 }
 
 const styles = StyleSheet.create({
+  bulkBar: { position: "absolute", left: spacing.lg, right: spacing.lg, bottom: spacing.lg, flexDirection: "row", alignItems: "center", gap: spacing.sm, backgroundColor: palette.ink, borderRadius: radius.lg, paddingVertical: spacing.sm, paddingHorizontal: spacing.md, shadowColor: palette.shadow, shadowOpacity: 0.2, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 6 },
+  bulkX: { width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center" },
+  bulkBtn: { alignItems: "center", justifyContent: "center", minWidth: 56, minHeight: 44, gap: 2, borderRadius: radius.md, paddingHorizontal: 6 },
   controls: { paddingTop: spacing.sm, paddingBottom: spacing.sm, gap: spacing.sm },
   toolbarRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   filterBtn: { flexDirection: "row", alignItems: "center", gap: spacing.xs, backgroundColor: palette.surface, borderWidth: 1, borderColor: palette.line, borderRadius: radius.md, paddingHorizontal: spacing.md, paddingVertical: spacing.sm },

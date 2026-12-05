@@ -190,7 +190,7 @@ export async function GET(req: NextRequest) {
     const approval = g("approval"); // "" | pending | mine  (awaiting sign-off)
     const view = g("view") === "assigned_to_me" ? "to_me" : g("view"); // "" | to_me | by_me | kanban
     const isKanban = view === "kanban";
-    const sortKey = (["created", "created_asc", "due", "due_desc", "priority"] as const).includes(g("sort") as any) ? g("sort") : "created";
+    const sortKey = (["created", "created_asc", "due", "due_desc", "priority", "sla"] as const).includes(g("sort") as any) ? g("sort") : "created";
     const createdFrom = g("created_from") || g("created");
     const createdTo = g("created_to") || g("created_end");
     const isDate = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s);
@@ -242,6 +242,11 @@ export async function GET(req: NextRequest) {
             : sortKey === "created" ? sql`${tasks.createdAt} desc`
             : sortKey === "created_asc" ? sql`${tasks.createdAt} asc`
             : sortKey === "due_desc" ? sql`${tasks.dueAt} desc nulls last, ${tasks.createdAt} desc`
+            // The ops queue: SLA breached first, then due today (India day), then
+            // the rest — each by its nearest deadline (SLA, else due date).
+            : sortKey === "sla" ? sql`case when ${tasks.slaDueAt} < now() then 0
+                when (coalesce(${tasks.slaDueAt}, ${tasks.dueAt}) AT TIME ZONE 'Asia/Kolkata')::date <= (now() AT TIME ZONE 'Asia/Kolkata')::date then 1
+                else 2 end asc, coalesce(${tasks.slaDueAt}, ${tasks.dueAt}) asc nulls last, ${tasks.createdAt} desc`
             : sql`${tasks.dueAt} asc nulls last, ${tasks.createdAt} desc`;
 
         // A task of mine about a client / lead outside my scope keeps its own
